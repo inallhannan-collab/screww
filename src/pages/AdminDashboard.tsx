@@ -126,13 +126,13 @@ const AdminDashboard = () => {
     setIsFetching(false);
   };
 
-  const approveContractor = async (id: string) => {
+  const verifyContractor = async (id: string) => {
     const { error } = await supabase
       .from("contractor_profiles")
       .update({ approval_status: "approved", is_verified: true })
       .eq("id", id);
     if (error) { toast.error(error.message); return; }
-    toast.success("Contractor approved!");
+    toast.success("Contractor verified successfully!");
     queryClient.invalidateQueries({ queryKey: ["contractors-list"] });
     fetchData();
   };
@@ -140,7 +140,7 @@ const AdminDashboard = () => {
   const rejectContractor = async (id: string) => {
     const { error } = await supabase
       .from("contractor_profiles")
-      .update({ approval_status: "rejected" })
+      .update({ approval_status: "rejected", is_verified: false })
       .eq("id", id);
     if (error) { toast.error(error.message); return; }
     toast.success("Contractor rejected.");
@@ -150,7 +150,7 @@ const AdminDashboard = () => {
   const blockContractor = async (id: string) => {
     const { error } = await supabase
       .from("contractor_profiles")
-      .update({ approval_status: "blocked" })
+      .update({ approval_status: "blocked", is_verified: false })
       .eq("id", id);
     if (error) { toast.error(error.message); return; }
     toast.success("Contractor blocked.");
@@ -177,13 +177,13 @@ const AdminDashboard = () => {
     fetchData();
   };
 
-  const approveSupplier = async (id: string) => {
+  const verifySupplier = async (id: string) => {
     const { error } = await supabase
       .from("supplier_profiles")
       .update({ approval_status: "approved", is_verified: true })
       .eq("id", id);
     if (error) { toast.error(error.message); return; }
-    toast.success("Supplier approved! They can now access their dashboard.");
+    toast.success("Supplier verified successfully!");
     queryClient.invalidateQueries({ queryKey: ["contractors-list"] }); // Suppliers might also be in some lists
     fetchData();
   };
@@ -191,7 +191,7 @@ const AdminDashboard = () => {
   const rejectSupplier = async (id: string) => {
     const { error } = await supabase
       .from("supplier_profiles")
-      .update({ approval_status: "rejected" })
+      .update({ approval_status: "rejected", is_verified: false })
       .eq("id", id);
     if (error) { toast.error(error.message); return; }
     toast.success("Supplier application rejected.");
@@ -201,7 +201,7 @@ const AdminDashboard = () => {
   const blockSupplier = async (id: string) => {
     const { error } = await supabase
       .from("supplier_profiles")
-      .update({ approval_status: "blocked" })
+      .update({ approval_status: "blocked", is_verified: false })
       .eq("id", id);
     if (error) { toast.error(error.message); return; }
     toast.success("Supplier blocked.");
@@ -212,8 +212,8 @@ const AdminDashboard = () => {
     return userRoles.find(r => r.user_id === userId)?.role || "unknown";
   };
 
-  const pendingContractors = contractors.filter(c => c.approval_status === "pending");
-  const pendingSuppliers = suppliers.filter(s => s.approval_status === "pending");
+  const pendingContractors = contractors.filter(c => (c.approval_status === "pending" || c.approval_status === "approved") && !c.is_verified);
+  const pendingSuppliers = suppliers.filter(s => (s.approval_status === "pending" || s.approval_status === "approved") && !s.is_verified);
   const totalPending = pendingContractors.length + pendingSuppliers.length;
   const unresolvedFlags = suspiciousLogs.filter(l => !l.resolved);
 
@@ -293,12 +293,12 @@ const AdminDashboard = () => {
               <Card>
                 <CardHeader className="pb-3">
                   <CardTitle className="text-lg flex items-center gap-2">
-                    <ShieldAlert className="h-5 w-5 text-accent" /> Pending Contractors
+                    <ShieldAlert className="h-5 w-5 text-accent" /> Contractors Pending Verification
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-3">
                   {pendingContractors.length === 0 ? (
-                    <p className="text-sm text-muted-foreground py-2 text-center border rounded-lg border-dashed">No pending contractors</p>
+                    <p className="text-sm text-muted-foreground py-2 text-center border rounded-lg border-dashed">No contractors pending verification</p>
                   ) : pendingContractors.slice(0, 5).map((c) => (
                     <div key={c.id} className="flex items-center justify-between p-3 rounded-lg bg-muted/50 border border-border/50">
                       <div>
@@ -306,10 +306,10 @@ const AdminDashboard = () => {
                         <p className="text-xs text-muted-foreground capitalize">{c.category.replace("_", " ")}</p>
                       </div>
                       <div className="flex gap-1">
-                        <Button size="sm" variant="ghost" className="h-8 w-8 p-0 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50" onClick={() => approveContractor(c.id)}>
+                        <Button size="sm" variant="ghost" className="h-8 w-8 p-0 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50" onClick={() => verifyContractor(c.id)} title="Verify Contractor">
                           <CheckCircle2 className="h-4 w-4" />
                         </Button>
-                        <Button size="sm" variant="ghost" className="h-8 w-8 p-0 text-destructive hover:text-destructive hover:bg-destructive/5" onClick={() => rejectContractor(c.id)}>
+                        <Button size="sm" variant="ghost" className="h-8 w-8 p-0 text-destructive hover:text-destructive hover:bg-destructive/5" onClick={() => rejectContractor(c.id)} title="Reject Application">
                           <XCircle className="h-4 w-4" />
                         </Button>
                       </div>
@@ -326,12 +326,12 @@ const AdminDashboard = () => {
               <Card>
                 <CardHeader className="pb-3">
                   <CardTitle className="text-lg flex items-center gap-2">
-                    <Package className="h-5 w-5 text-amber-500" /> Pending Suppliers
+                    <Package className="h-5 w-5 text-amber-500" /> Suppliers Pending Verification
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-3">
                   {pendingSuppliers.length === 0 ? (
-                    <p className="text-sm text-muted-foreground py-2 text-center border rounded-lg border-dashed">No pending suppliers</p>
+                    <p className="text-sm text-muted-foreground py-2 text-center border rounded-lg border-dashed">No suppliers pending verification</p>
                   ) : pendingSuppliers.slice(0, 5).map((s) => (
                     <div key={s.id} className="flex items-center justify-between p-3 rounded-lg bg-amber-500/5 border border-amber-500/10">
                       <div>
@@ -339,10 +339,10 @@ const AdminDashboard = () => {
                         <p className="text-xs text-muted-foreground truncate max-w-[120px]">{s.location || "No location"}</p>
                       </div>
                       <div className="flex gap-1">
-                        <Button size="sm" variant="ghost" className="h-8 w-8 p-0 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50" onClick={() => approveSupplier(s.id)}>
+                        <Button size="sm" variant="ghost" className="h-8 w-8 p-0 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50" onClick={() => verifySupplier(s.id)} title="Verify Supplier">
                           <CheckCircle2 className="h-4 w-4" />
                         </Button>
-                        <Button size="sm" variant="ghost" className="h-8 w-8 p-0 text-destructive hover:text-destructive hover:bg-destructive/5" onClick={() => rejectSupplier(s.id)}>
+                        <Button size="sm" variant="ghost" className="h-8 w-8 p-0 text-destructive hover:text-destructive hover:bg-destructive/5" onClick={() => rejectSupplier(s.id)} title="Reject Application">
                           <XCircle className="h-4 w-4" />
                         </Button>
                       </div>
@@ -459,14 +459,21 @@ const AdminDashboard = () => {
                         } className={c.approval_status === 'approved' ? 'bg-emerald-600' : ''}>
                           {c.approval_status}
                         </Badge>
-                        {c.approval_status === "pending" && (
+                        {c.approval_status === "approved" && (
+                          <Badge variant="outline" className={c.is_verified ? "bg-green-50 text-green-700 border-green-200" : "bg-amber-50 text-amber-700 border-amber-200"}>
+                            {c.is_verified ? "Verified" : "Unverified"}
+                          </Badge>
+                        )}
+                        {(c.approval_status === "pending" || (c.approval_status === "approved" && !c.is_verified)) && (
                           <div className="flex gap-1 ml-2">
-                            <Button size="sm" onClick={() => approveContractor(c.id)} className="bg-emerald-600 hover:bg-emerald-700 text-white h-8">
-                              <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Approve
+                            <Button size="sm" onClick={() => verifyContractor(c.id)} className="bg-emerald-600 hover:bg-emerald-700 text-white h-8">
+                              <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Verify
                             </Button>
-                            <Button size="sm" variant="destructive" onClick={() => rejectContractor(c.id)} className="h-8">
-                              <XCircle className="h-3.5 w-3.5 mr-1" /> Reject
-                            </Button>
+                            {c.approval_status === "pending" && (
+                              <Button size="sm" variant="destructive" onClick={() => rejectContractor(c.id)} className="h-8">
+                                <XCircle className="h-3.5 w-3.5 mr-1" /> Reject
+                              </Button>
+                            )}
                           </div>
                         )}
                         {c.approval_status === "approved" && (
@@ -475,7 +482,7 @@ const AdminDashboard = () => {
                           </Button>
                         )}
                         {c.approval_status === "blocked" && (
-                          <Button size="sm" variant="outline" className="h-8 text-emerald-600 border-emerald-500 px-2 ml-2" onClick={() => approveContractor(c.id)}>
+                          <Button size="sm" variant="outline" className="h-8 text-emerald-600 border-emerald-500 px-2 ml-2" onClick={() => verifyContractor(c.id)}>
                             <Unlock className="h-3.5 w-3.5 mr-1" /> Unblock
                           </Button>
                         )}
@@ -546,23 +553,30 @@ const AdminDashboard = () => {
                         } className={s.approval_status === "approved" ? "bg-emerald-600" : ""}>
                           {s.approval_status}
                         </Badge>
-                        {s.approval_status === "pending" && (
+                        {s.approval_status === "approved" && (
+                          <Badge variant="outline" className={s.is_verified ? "bg-green-50 text-green-700 border-green-200" : "bg-amber-50 text-amber-700 border-amber-200"}>
+                            {s.is_verified ? "Verified" : "Unverified"}
+                          </Badge>
+                        )}
+                        {(s.approval_status === "pending" || (s.approval_status === "approved" && !s.is_verified)) && (
                           <div className="flex gap-1 ml-2">
-                            <Button size="sm" onClick={() => approveSupplier(s.id)} className="bg-emerald-600 hover:bg-emerald-700 text-white h-8">
-                              <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Approve
+                            <Button size="sm" onClick={() => verifySupplier(s.id)} className="bg-emerald-600 hover:bg-emerald-700 text-white h-8">
+                              <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Verify
                             </Button>
-                            <Button size="sm" variant="destructive" onClick={() => rejectSupplier(s.id)} className="h-8">
-                              <XCircle className="h-3.5 w-3.5 mr-1" /> Reject
-                            </Button>
+                            {s.approval_status === "pending" && (
+                              <Button size="sm" variant="destructive" onClick={() => rejectSupplier(s.id)} className="h-8">
+                                <XCircle className="h-3.5 w-3.5 mr-1" /> Reject
+                              </Button>
+                            )}
                           </div>
                         )}
                         {s.approval_status === "approved" && (
-                          <Button size="sm" variant="outline" className="h-8 text-destructive border-destructive px-2" onClick={() => blockSupplier(s.id)}>
+                          <Button size="sm" variant="outline" className="h-8 text-destructive border-destructive px-2 ml-2" onClick={() => blockSupplier(s.id)}>
                             <Ban className="h-3.5 w-3.5 mr-1" /> Block
                           </Button>
                         )}
                         {s.approval_status === "blocked" && (
-                          <Button size="sm" variant="outline" className="h-8 text-emerald-600 border-emerald-500 px-2" onClick={() => approveSupplier(s.id)}>
+                          <Button size="sm" variant="outline" className="h-8 text-emerald-600 border-emerald-500 px-2 ml-2" onClick={() => verifySupplier(s.id)}>
                             <Unlock className="h-3.5 w-3.5 mr-1" /> Unblock
                           </Button>
                         )}

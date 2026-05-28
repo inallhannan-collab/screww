@@ -112,7 +112,7 @@ const SupplierOnboarding = () => {
           business_photo_url: businessPhotoUrl,
           logo_url: finalBrandLogoUrl,
           display_photo_url: finalDisplayPhotoUrl,
-          approval_status: "pending",
+          approval_status: "approved",
           onboarding_completed: true,
         }, { onConflict: "user_id" });
 
@@ -121,7 +121,7 @@ const SupplierOnboarding = () => {
       // Update phone in main profile
       await supabase.from("profiles").update({ phone, location }).eq("id", user.id);
 
-      toast.success("Application submitted! Awaiting admin approval.");
+      toast.success("Profile completed successfully! Welcome to SCREWW Suppliers.");
       navigate("/supplier-dashboard");
     } catch (error: any) {
       toast.error(error.message || "Something went wrong saving your profile.");
@@ -146,9 +146,7 @@ const SupplierOnboarding = () => {
       <header className="border-b border-border/50 bg-card/90 backdrop-blur-xl">
         <div className="container flex h-16 items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500 shadow-md">
-              <Package className="h-5 w-5 text-white" />
-            </div>
+            <img src="/screww-logo.png" alt="SCREWW Logo" className="h-9 w-auto object-contain" />
             <span className="font-display text-xl font-extrabold tracking-tight">SCREWW Suppliers</span>
           </div>
           <span className="text-sm text-muted-foreground">Step {currentStep + 1} of {STEPS.length}</span>

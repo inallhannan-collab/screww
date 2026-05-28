@@ -12,7 +12,7 @@ import {
   Star, MapPin, Phone, CheckCircle, Clock, HardHat, 
   Briefcase, Image as ImageIcon, MessageSquare, 
   ChevronLeft, Calendar, ShieldCheck, Award, 
-  TrendingUp, IndianRupee, Mail, ArrowRight, Loader2
+  TrendingUp, IndianRupee, Mail, ArrowRight, Loader2, AlertTriangle
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { toast } from "sonner";
@@ -193,9 +193,13 @@ const ContractorProfile = () => {
                 alt={contractor.business_name}
                 className="w-32 h-32 md:w-40 md:h-40 rounded-2xl object-cover border-4 border-white/10 shadow-2xl"
               />
-              {contractor.is_verified && (
-                <div className="absolute -bottom-3 -right-3 bg-green-500 text-white rounded-full p-2 shadow-lg border-2 border-primary">
+              {contractor.is_verified ? (
+                <div className="absolute -bottom-3 -right-3 bg-green-500 text-white rounded-full p-2 shadow-lg border-2 border-primary" title="Verified Professional">
                   <CheckCircle className="h-5 w-5" />
+                </div>
+              ) : (
+                <div className="absolute -bottom-3 -right-3 bg-amber-500 text-white rounded-full p-2 shadow-lg border-2 border-primary" title="Unverified Professional">
+                  <AlertTriangle className="h-5 w-5" />
                 </div>
               )}
             </motion.div>
@@ -444,7 +448,7 @@ const ContractorProfile = () => {
                     <div>
                       <p className="text-xs text-muted-foreground font-semibold uppercase tracking-wider">Phone</p>
                       <p className="font-bold text-foreground">
-                        {profile?.phone || "Private Contact"}
+                        {user ? (profile?.phone || "Private Contact") : "•••••••••• (Login to view)"}
                       </p>
                     </div>
                   </div>

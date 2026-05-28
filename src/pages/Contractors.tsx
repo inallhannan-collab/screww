@@ -1,16 +1,17 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import Layout from "@/components/Layout";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { trades, indianCities } from "@/data/seedData";
-import { Search, Star, MapPin, Phone, CheckCircle, Filter, ArrowRight, Loader2, Clock } from "lucide-react";
+import { Search, Star, MapPin, Phone, CheckCircle, Filter, ArrowRight, Loader2, Clock, AlertTriangle } from "lucide-react";
 import { motion } from "framer-motion";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import Loading from "@/components/Loading";
+import { getCookie, safeSetCookie, hasCookieConsent } from "@/lib/cookies";
 
 const fadeUp = {
   hidden: { opacity: 0, y: 20 },
@@ -18,9 +19,29 @@ const fadeUp = {
 };
 
 const Contractors = () => {
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(() => {
+    const urlParams = new URLSearchParams(window.location.search);
+    const q = urlParams.get("search");
+    return q || "";
+  });
   const [selectedTrade, setSelectedTrade] = useState("All Trades");
-  const [city, setCity] = useState("");
+  const [city, setCity] = useState(() => {
+    const urlParams = new URLSearchParams(window.location.search);
+    const c = urlParams.get("city");
+    if (c) return c;
+
+    if (!hasCookieConsent()) return "";
+    const saved = getCookie("screww_user_location");
+    return saved && saved !== "All Cities" ? saved : "";
+  });
+
+  useEffect(() => {
+    if (city) {
+      safeSetCookie("screww_user_location", city);
+    } else {
+      safeSetCookie("screww_user_location", "All Cities");
+    }
+  }, [city]);
   const { data: dbContractors, isLoading, error: queryError } = useQuery({
     queryKey: ["contractors-list"],
     queryFn: async () => {
@@ -64,7 +85,7 @@ const Contractors = () => {
       location: c.areas_served?.length > 0 ? c.areas_served.join(", ") : "Various Locations",
       rawAreas: c.areas_served || [],
       experience: c.years_experience ? `${c.years_experience} years` : "New",
-      verified: c.verification_level && c.verification_level > 0 ? true : false,
+      verified: c.is_verified ? true : false,
       image: c.contractor_portfolio?.[0]?.image_url || c.profiles?.avatar_url || "https://images.unsplash.com/photo-1541888086225-ee5137ff7fb0?auto=format&fit=crop&q=80&w=400",
       description: c.bio || "No description provided.",
       phone: c.profiles?.phone || "No phone listed"
@@ -160,9 +181,13 @@ const Contractors = () => {
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
                         <h3 className="font-display font-bold text-foreground truncate">{c.name}</h3>
-                        {c.verified && (
+                        {c.verified ? (
                           <span className="flex items-center gap-0.5 rounded-md bg-green-100 px-1.5 py-0.5 text-[10px] font-bold text-green-700 uppercase tracking-wider shrink-0">
                             <CheckCircle className="h-3 w-3" /> Verified
+                          </span>
+                        ) : (
+                          <span className="flex items-center gap-0.5 rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 uppercase tracking-wider shrink-0">
+                            <AlertTriangle className="h-3 w-3" /> Unverified
                           </span>
                         )}
                         <span className="flex items-center gap-0.5 rounded-md bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-700 uppercase tracking-wider shrink-0">
@@ -184,9 +209,6 @@ const Contractors = () => {
                   </div>
                   <p className="mt-3 text-sm text-muted-foreground line-clamp-2 leading-relaxed">{c.description}</p>
                   <div className="mt-5 flex gap-2">
-                    <Button size="sm" variant="outline" className="flex-1 font-medium">
-                      <Phone className="mr-1 h-3 w-3" /> {c.phone}
-                    </Button>
                     <Link to={`/contractor/${c.id}`} className="flex-1">
                       <Button size="sm" className="w-full bg-accent text-accent-foreground hover:bg-accent/90 font-semibold shadow-sm shadow-accent/20">
                         View Profile <ArrowRight className="ml-1 h-3 w-3" />

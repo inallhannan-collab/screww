@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
@@ -6,14 +6,16 @@ import { Card, CardContent } from "@/components/ui/card";
 import Layout from "@/components/Layout";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { contractors, testimonials } from "@/data/seedData";
+import { contractors, testimonials, indianCities } from "@/data/seedData";
 import {
   Search, HardHat, Package, BookOpen, Star, ArrowRight,
-  CheckCircle, MapPin, Phone, ChevronRight, Shield, Users, Building2, Calculator
+  CheckCircle, MapPin, Phone, ChevronRight, Shield, Users, Building2, Calculator, ShieldCheck, Clock, AlertTriangle
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { motion } from "framer-motion";
 import Loading from "@/components/Loading";
+import { getCookie, safeSetCookie, hasCookieConsent } from "@/lib/cookies";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 const fadeUp = {
   hidden: { opacity: 0, y: 30 },
@@ -28,22 +30,103 @@ const Index = () => {
   const { role, loading } = useAuth();
   const navigate = useNavigate();
   
+  const [homeSearch, setHomeSearch] = useState("");
+  const [homeCity, setHomeCity] = useState("All Cities");
+  const [recentSearches, setRecentSearches] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!hasCookieConsent()) return; // respect user preference
+
+    // Load city preference from cookie
+    const savedCity = getCookie("screww_user_location");
+    if (savedCity) setHomeCity(savedCity);
+
+    // Load recent searches from cookie
+    const savedSearches = getCookie("screww_recent_searches");
+    if (savedSearches) {
+      try {
+        const parsed = JSON.parse(savedSearches);
+        if (Array.isArray(parsed)) setRecentSearches(parsed);
+      } catch (e) {
+        console.error("Failed to parse recent searches", e);
+      }
+    }
+  }, []);
+
   const { data: featuredContractors } = useQuery({
-    queryKey: ["featured-contractors"],
+    queryKey: ["featured-contractors", homeCity],
     queryFn: async () => {
-      const { data, error } = await supabase
+      let query = supabase
         .from("contractor_profiles")
         .select(`
           *,
           profiles (avatar_url),
           contractor_reviews (rating)
         `)
-        .eq("approval_status", "approved")
-        .limit(3);
+        .eq("approval_status", "approved");
+      
+      // If location preference exists, query contractors serving that location
+      if (homeCity && homeCity !== "All Cities") {
+        query = query.contains("areas_served", [homeCity]);
+      }
+      
+      const { data, error } = await query.limit(3);
       if (error) throw error;
+      
+      // Fallback to any approved contractors if none serving this city
+      if (!data || data.length === 0) {
+        const { data: fallbackData, error: fallbackError } = await supabase
+          .from("contractor_profiles")
+          .select(`
+            *,
+            profiles (avatar_url),
+            contractor_reviews (rating)
+          `)
+          .eq("approval_status", "approved")
+          .limit(3);
+        if (fallbackError) throw fallbackError;
+        return fallbackData;
+      }
       return data;
     }
   });
+
+  const handleCityChange = (city: string) => {
+    setHomeCity(city);
+    safeSetCookie("screww_user_location", city);
+  };
+
+  const handleSearchSubmit = () => {
+    if (homeSearch.trim()) {
+      const query = homeSearch.trim();
+      const updated = [query, ...recentSearches.filter((s) => s !== query)].slice(0, 5);
+      setRecentSearches(updated);
+      safeSetCookie("screww_recent_searches", JSON.stringify(updated));
+    }
+
+    const params = new URLSearchParams();
+    if (homeSearch.trim()) params.append("search", homeSearch.trim());
+    if (homeCity && homeCity !== "All Cities") params.append("city", homeCity);
+
+    navigate(`/contractors?${params.toString()}`);
+  };
+
+  const handleTagSearch = (tag: string) => {
+    const updated = [tag, ...recentSearches.filter((s) => s !== tag)].slice(0, 5);
+    setRecentSearches(updated);
+    safeSetCookie("screww_recent_searches", JSON.stringify(updated));
+
+    const params = new URLSearchParams();
+    params.append("search", tag);
+    if (homeCity && homeCity !== "All Cities") params.append("city", homeCity);
+
+    navigate(`/contractors?${params.toString()}`);
+  };
+
+  const clearRecentSearches = () => {
+    setRecentSearches([]);
+    safeSetCookie("screww_recent_searches", JSON.stringify([]));
+  };
 
   useEffect(() => {
     if (!loading) {
@@ -94,23 +177,76 @@ const Index = () => {
             <motion.p variants={fadeUp} className="mx-auto mt-6 max-w-2xl text-lg text-primary-foreground/70 md:text-xl leading-relaxed">
               From foundation to finish — find verified contractors, source quality materials, estimate costs, and master construction knowledge.
             </motion.p>
-            <motion.div variants={fadeUp} className="mx-auto mt-10 flex max-w-xl items-center gap-2 rounded-2xl bg-card p-2 shadow-2xl shadow-black/20">
-              <Search className="ml-3 h-5 w-5 text-muted-foreground" />
-              <Input
-                placeholder="Search contractors, suppliers, or topics..."
-                className="border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 text-foreground"
-              />
-              <Button className="bg-accent text-accent-foreground hover:bg-accent/90 shadow-md shadow-accent/30 rounded-xl px-6 font-semibold">
+            <motion.div variants={fadeUp} className="mx-auto mt-10 flex max-w-2xl flex-col sm:flex-row items-center gap-2 rounded-2xl bg-card p-2 shadow-2xl shadow-black/25 border border-border/80">
+              <div className="flex w-full items-center flex-1">
+                <Search className="ml-3 h-5 w-5 text-muted-foreground shrink-0" />
+                <Input
+                  placeholder="Search contractors or trades..."
+                  value={homeSearch}
+                  onChange={(e) => setHomeSearch(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && handleSearchSubmit()}
+                  className="border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 text-foreground"
+                />
+              </div>
+              <div className="hidden sm:block w-px h-8 bg-border"></div>
+              <div className="flex w-full items-center flex-1 border-t sm:border-t-0 pt-2 sm:pt-0">
+                <MapPin className="ml-3 h-5 w-5 text-muted-foreground shrink-0" />
+                <Select value={homeCity} onValueChange={handleCityChange}>
+                  <SelectTrigger className="border-0 bg-transparent focus:ring-0 focus:ring-offset-0 w-full shadow-none text-foreground font-medium">
+                    <SelectValue placeholder="All Cities" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="All Cities">All Cities</SelectItem>
+                    {indianCities.map((c) => (
+                      <SelectItem key={c} value={c}>{c}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <Button 
+                onClick={handleSearchSubmit}
+                className="w-full sm:w-auto bg-accent text-accent-foreground hover:bg-accent/90 shadow-md shadow-accent/30 rounded-xl px-6 font-bold h-11"
+              >
                 Search
               </Button>
             </motion.div>
-            <motion.div variants={fadeUp} className="mt-5 flex flex-wrap justify-center gap-3 text-sm text-primary-foreground/50">
-              {["Plumber", "Electrician", "Cement Suppliers"].map((t) => (
-                <span key={t} className="rounded-full border border-primary-foreground/10 px-3 py-1 hover:bg-primary-foreground/5 cursor-pointer transition-colors">
-                  {t}
+            
+            {/* Recent Searches Suggestions (Cookies Integration) */}
+            {recentSearches.length > 0 ? (
+              <motion.div variants={fadeUp} className="mt-4 flex flex-wrap justify-center gap-2 items-center text-xs">
+                <span className="text-primary-foreground/60 font-semibold flex items-center gap-1">
+                  <Clock className="h-3 w-3" /> Recent Searches:
                 </span>
-              ))}
-            </motion.div>
+                {recentSearches.map((s) => (
+                  <span 
+                    key={s} 
+                    onClick={() => handleTagSearch(s)}
+                    className="bg-primary-foreground/10 hover:bg-primary-foreground/20 text-accent font-bold px-3 py-1 rounded-full cursor-pointer transition-all border border-primary-foreground/5"
+                  >
+                    {s}
+                  </span>
+                ))}
+                <button 
+                  onClick={clearRecentSearches}
+                  className="text-primary-foreground/45 hover:text-primary-foreground/70 font-semibold hover:underline ml-1"
+                >
+                  Clear history
+                </button>
+              </motion.div>
+            ) : (
+              <motion.div variants={fadeUp} className="mt-4 flex flex-wrap justify-center gap-2 text-xs text-primary-foreground/50">
+                <span className="font-semibold text-primary-foreground/60">Popular:</span>
+                {["Plumber", "Electrician", "Architect", "Carpenter"].map((t) => (
+                  <span 
+                    key={t} 
+                    onClick={() => handleTagSearch(t)}
+                    className="rounded-full border border-primary-foreground/10 px-3 py-1 hover:bg-primary-foreground/10 hover:text-accent cursor-pointer transition-colors"
+                  >
+                    {t}
+                  </span>
+                ))}
+              </motion.div>
+            )}
           </motion.div>
         </div>
       </section>
@@ -207,10 +343,14 @@ const Index = () => {
 
       {/* Featured Contractors */}
       <section className="container py-20">
-        <div className="flex items-end justify-between mb-10">
+        <div className="flex flex-col md:flex-row md:items-end justify-between mb-10 gap-4">
           <div>
-            <h2 className="font-display text-3xl font-bold text-foreground">Top-Rated Contractors</h2>
-            <p className="mt-2 text-muted-foreground">Verified professionals trusted by homeowners</p>
+            <h2 className="font-display text-3xl font-bold text-foreground">
+              {homeCity && homeCity !== "All Cities" ? `Top Contractors in ${homeCity}` : "Top-Rated Contractors"}
+            </h2>
+            <p className="mt-2 text-muted-foreground">
+              {homeCity && homeCity !== "All Cities" ? `Verified local professionals serving ${homeCity}` : "Verified professionals trusted by homeowners"}
+            </p>
           </div>
           <Link to="/contractors">
             <Button variant="outline" className="hidden md:flex font-semibold">
@@ -239,9 +379,13 @@ const Index = () => {
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2">
                           <h4 className="font-display font-bold text-foreground truncate">{c.business_name}</h4>
-                          {c.is_verified && (
-                            <span className="flex items-center gap-0.5 rounded-md bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-primary uppercase tracking-wider">
+                          {c.is_verified ? (
+                            <span className="flex items-center gap-0.5 rounded-md bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-primary uppercase tracking-wider shrink-0">
                               <CheckCircle className="h-3 w-3" /> Verified
+                            </span>
+                          ) : (
+                            <span className="flex items-center gap-0.5 rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 uppercase tracking-wider shrink-0">
+                              <AlertTriangle className="h-3 w-3" /> Unverified
                             </span>
                           )}
                         </div>

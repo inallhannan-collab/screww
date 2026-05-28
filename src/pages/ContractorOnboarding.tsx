@@ -122,6 +122,7 @@ const ContractorOnboarding = () => {
           reference_contacts: [ref1, ref2].filter((r) => r.name && r.phone),
           verification_level: govtIdFile ? 2 : 1,
           onboarding_completed: true,
+          approval_status: 'approved',
         }, { onConflict: 'user_id' })
         .select()
         .single();
@@ -151,7 +152,7 @@ const ContractorOnboarding = () => {
       });
 
       toast.success("Profile created! Welcome to SCREWW.");
-      navigate("/");
+      navigate("/dashboard");
     } catch (error: any) {
       toast.error(error.message || "Something went wrong");
     }
@@ -160,7 +161,15 @@ const ContractorOnboarding = () => {
 
   const canProceed = () => {
     if (currentStep === 0) return businessName && category;
-    if (currentStep === 1) return yearsExperience;
+    if (currentStep === 1) {
+      if (!yearsExperience) return false;
+      const min = parseFloat(pricingMin);
+      const max = parseFloat(pricingMax);
+      if (!isNaN(min) && !isNaN(max) && max <= min) {
+        return false;
+      }
+      return true;
+    }
     return true;
   };
 
@@ -176,9 +185,7 @@ const ContractorOnboarding = () => {
       <header className="border-b border-border/50 bg-card/90 backdrop-blur-xl">
         <div className="container flex h-16 items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary shadow-md">
-              <Wrench className="h-5 w-5 text-primary-foreground" />
-            </div>
+            <img src="/screww-logo.png" alt="SCREWW Logo" className="h-9 w-auto object-contain" />
             <span className="font-display text-xl font-extrabold tracking-tight">SCREWW</span>
           </div>
           <span className="text-sm text-muted-foreground">Step {currentStep + 1} of {STEPS.length}</span>
@@ -276,21 +283,28 @@ const ContractorOnboarding = () => {
                     </Select>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label>Min Price (₹)</Label>
-                    <div className="relative">
-                      <IndianRupee className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-                      <Input type="number" placeholder="5,000" className="pl-10" value={pricingMin} onChange={(e) => setPricingMin(e.target.value)} />
+                <div className="space-y-2">
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label>Min Price (₹)</Label>
+                      <div className="relative">
+                        <IndianRupee className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+                        <Input type="number" placeholder="5,000" className="pl-10" value={pricingMin} onChange={(e) => setPricingMin(e.target.value)} />
+                      </div>
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Max Price (₹)</Label>
+                      <div className="relative">
+                        <IndianRupee className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+                        <Input type="number" placeholder="50,000" className="pl-10" value={pricingMax} onChange={(e) => setPricingMax(e.target.value)} />
+                      </div>
                     </div>
                   </div>
-                  <div className="space-y-2">
-                    <Label>Max Price (₹)</Label>
-                    <div className="relative">
-                      <IndianRupee className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-                      <Input type="number" placeholder="50,000" className="pl-10" value={pricingMax} onChange={(e) => setPricingMax(e.target.value)} />
-                    </div>
-                  </div>
+                  {pricingMin && pricingMax && parseFloat(pricingMax) <= parseFloat(pricingMin) && (
+                    <p className="text-destructive text-xs font-semibold animate-in fade-in slide-in-from-top-1 duration-200">
+                      Max price must be greater than min price.
+                    </p>
+                  )}
                 </div>
               </div>
             </motion.div>

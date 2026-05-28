@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { Wrench } from "lucide-react";
+import { Wrench, Mail, MapPin } from "lucide-react";
 
 const Footer = () => (
   <footer className="border-t bg-foreground text-background">
@@ -26,8 +26,15 @@ const Footer = () => (
         </div>
         <div>
           <h4 className="mb-4 font-display font-bold text-sm uppercase tracking-wider text-background/50">Contact</h4>
-          <div className="flex flex-col gap-2.5 text-sm text-background/70">
-            <span>teamscreww@gmail.com</span>
+          <div className="flex flex-col gap-3.5 text-sm text-background/70">
+            <span className="flex items-center gap-2">
+              <Mail className="h-4 w-4 text-accent shrink-0" />
+              <a href="mailto:info@screww.in" className="hover:text-accent transition-colors">info@screww.in</a>
+            </span>
+            <span className="flex items-start gap-2">
+              <MapPin className="h-4 w-4 text-accent shrink-0 mt-0.5" />
+              <span>Visakhapatnam, Andhra Pradesh</span>
+            </span>
           </div>
         </div>
       </div>

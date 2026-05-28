@@ -56,6 +56,8 @@ const ContractorDashboard = () => {
     business_name: "",
     bio: "",
     years_experience: 0,
+    pricing_min: 0,
+    pricing_max: 0,
     areas_served: [] as string[],
     avatar_url: "",
     portfolio_images: [] as string[]
@@ -68,6 +70,13 @@ const ContractorDashboard = () => {
       fetchRequests();
     }
   }, [user]);
+
+  // Redirect unauthenticated users instead of hanging
+  useEffect(() => {
+    if (!authLoading && !user) {
+      navigate("/auth");
+    }
+  }, [user, authLoading, navigate]);
 
   const fetchRequests = async () => {
     try {
@@ -102,6 +111,8 @@ const ContractorDashboard = () => {
           business_name: contractorInfo.business_name || "",
           bio: contractorInfo.bio || "",
           years_experience: contractorInfo.years_experience || 0,
+          pricing_min: contractorInfo.pricing_min || 0,
+          pricing_max: contractorInfo.pricing_max || 0,
           areas_served: contractorInfo.areas_served || [],
           avatar_url: (Array.isArray(contractorInfo.profiles) ? contractorInfo.profiles[0]?.avatar_url : (contractorInfo.profiles as any)?.avatar_url) || "",
           portfolio_images: contractorInfo.portfolio_images || []
@@ -257,6 +268,8 @@ const ContractorDashboard = () => {
           business_name: profileData.business_name,
           bio: profileData.bio,
           years_experience: profileData.years_experience,
+          pricing_min: profileData.pricing_min,
+          pricing_max: profileData.pricing_max,
           areas_served: profileData.areas_served,
           portfolio_images: profileData.portfolio_images
         })
@@ -308,7 +321,7 @@ const ContractorDashboard = () => {
     ? (reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length).toFixed(1)
     : "New";
 
-  if (loading) {
+  if (authLoading || loading) {
     return (
       <Layout>
         <div className="container py-32 flex justify-center items-center">
@@ -319,49 +332,80 @@ const ContractorDashboard = () => {
   }
 
   if (approvalStatus !== "approved") {
+    const isBlocked = approvalStatus === "blocked";
+    const isRejected = approvalStatus === "rejected";
+    const isNotFound = approvalStatus === "not_found";
+    const accentColor = (isBlocked || isRejected) ? "red" : "blue" in {} && isNotFound ? "blue" : "amber";
+    const cardBg = isBlocked || isRejected ? "bg-red-100" : isNotFound ? "bg-blue-100" : "bg-amber-100";
+    const iconColor = isBlocked || isRejected ? "text-red-600" : isNotFound ? "text-blue-600" : "text-amber-600";
+
     return (
       <Layout>
         <div className="container py-16 md:py-24 max-w-2xl">
           <Card className="border-border shadow-xl text-center overflow-hidden">
-            <div className={`${approvalStatus === 'not_found' ? 'bg-blue-100' : 'bg-amber-100'} h-2 w-full`} />
+            <div className={`${cardBg} h-2 w-full`} />
             <CardHeader className="pt-8">
-              <div className={`mx-auto ${approvalStatus === 'not_found' ? 'bg-blue-100' : 'bg-amber-100'} w-16 h-16 rounded-full flex items-center justify-center mb-4`}>
-                {approvalStatus === "not_found" ? (
-                  <User className="h-8 w-8 text-blue-600" />
+              <div className={`mx-auto ${cardBg} w-16 h-16 rounded-full flex items-center justify-center mb-4`}>
+                {isNotFound ? (
+                  <User className={`h-8 w-8 ${iconColor}`} />
+                ) : (isBlocked || isRejected) ? (
+                  <XCircle className={`h-8 w-8 ${iconColor}`} />
                 ) : (
-                  <Clock className="h-8 w-8 text-amber-600" />
+                  <Clock className={`h-8 w-8 ${iconColor}`} />
                 )}
               </div>
               <CardTitle className="font-display text-3xl font-bold text-foreground">
-                {approvalStatus === "not_found" 
-                  ? "Finish Your Profile" 
-                  : "Account Pending Verification"}
+                {isNotFound
+                  ? "Finish Your Profile"
+                  : isBlocked
+                  ? "Account Suspended"
+                  : isRejected
+                  ? "Application Not Approved"
+                  : "Account Under Review"}
               </CardTitle>
             </CardHeader>
             <CardContent className="pb-10 space-y-6 text-lg text-muted-foreground">
-              {approvalStatus === "not_found" ? (
+              {isNotFound ? (
                 <>
                   <p>
                     It looks like you haven't completed your contractor profile yet. To start receiving project requests, please finish the onboarding process.
                   </p>
-                  <Button 
-                    onClick={() => navigate("/onboarding")} 
+                  <Button
+                    onClick={() => navigate("/onboarding")}
                     className="w-full bg-primary text-primary-foreground hover:bg-primary/90 font-semibold py-6 text-lg mt-4"
                   >
                     Complete Onboarding <ArrowRight className="ml-2 h-5 w-5" />
                   </Button>
                 </>
+              ) : isBlocked ? (
+                <>
+                  <p>Your contractor account has been <strong>suspended</strong> by an administrator. If you believe this is an error, please contact our support team.</p>
+                  <div className="pt-4">
+                    <Badge variant="outline" className="px-4 py-2 text-sm bg-red-50 text-red-700 border-red-200 uppercase tracking-widest font-semibold">
+                      Status: Suspended
+                    </Badge>
+                  </div>
+                </>
+              ) : isRejected ? (
+                <>
+                  <p>Your contractor application was <strong>not approved</strong> at this time. Please review the requirements and contact support if you believe this is an error.</p>
+                  <div className="pt-4">
+                    <Badge variant="outline" className="px-4 py-2 text-sm bg-red-50 text-red-700 border-red-200 uppercase tracking-widest font-semibold">
+                      Status: Not Approved
+                    </Badge>
+                  </div>
+                </>
               ) : (
                 <>
                   <p>
-                    Thanks for completing your onboarding! Our team is currently reviewing your application and verifying your details.
+                    Your account is active! Our team may still be reviewing your documents for the verified badge. You can already use your dashboard.
                   </p>
                   <p>
-                    This manual verification process ensures we maintain a high-quality network of professionals for our homeowners. It typically takes 1-2 business days.
+                    This typically takes 1–2 business days. We'll notify you once verification is complete.
                   </p>
                   <div className="pt-4">
                     <Badge variant="outline" className="px-4 py-2 text-sm bg-amber-50 text-amber-700 border-amber-200 uppercase tracking-widest font-semibold">
-                      Status: {approvalStatus === "pending" || !approvalStatus ? "Manual Verification Pending" : approvalStatus}
+                      Status: {approvalStatus === "pending" || !approvalStatus ? "Under Review" : approvalStatus}
                     </Badge>
                   </div>
                 </>
@@ -815,6 +859,42 @@ const ContractorDashboard = () => {
                 />
               </div>
 
+              <div className="grid grid-cols-3 gap-3">
+                <div className="grid gap-2">
+                  <Label htmlFor="years_experience">Experience (Yrs)</Label>
+                  <Input 
+                    id="years_experience" 
+                    type="number"
+                    value={profileData.years_experience}
+                    onChange={(e) => setProfileData({...profileData, years_experience: parseInt(e.target.value) || 0})}
+                  />
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="pricing_min">Min Price (₹)</Label>
+                  <Input 
+                    id="pricing_min" 
+                    type="number"
+                    value={profileData.pricing_min}
+                    onChange={(e) => setProfileData({...profileData, pricing_min: parseFloat(e.target.value) || 0})}
+                  />
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="pricing_max">Max Price (₹)</Label>
+                  <Input 
+                    id="pricing_max" 
+                    type="number"
+                    value={profileData.pricing_max}
+                    onChange={(e) => setProfileData({...profileData, pricing_max: parseFloat(e.target.value) || 0})}
+                  />
+                </div>
+              </div>
+
+              {profileData.pricing_min > 0 && profileData.pricing_max > 0 && profileData.pricing_max <= profileData.pricing_min && (
+                <p className="text-destructive text-xs font-semibold animate-in fade-in slide-in-from-top-1 duration-200">
+                  Max price must be greater than min price.
+                </p>
+              )}
+
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <Label>Work Portfolio (Gallery)</Label>
@@ -894,7 +974,12 @@ const ContractorDashboard = () => {
 
           <DialogFooter>
             <Button variant="outline" onClick={() => setEditingProfile(false)}>Cancel</Button>
-            <Button onClick={saveProfile}>Save Profile</Button>
+            <Button 
+              onClick={saveProfile}
+              disabled={profileData.pricing_min > 0 && profileData.pricing_max > 0 && profileData.pricing_max <= profileData.pricing_min}
+            >
+              Save Profile
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

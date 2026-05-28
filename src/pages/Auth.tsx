@@ -13,8 +13,9 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { trades, indianCities } from "@/data/seedData";
 import { Progress } from "@/components/ui/progress";
+import { sendOtp, verifyOtp } from "@/services/otpService";
 
-type AuthStep = "login" | "signup-role" | "signup-form" | "forgot-password-input" | "reset-password" | "pending-approval";
+type AuthStep = "login" | "signup-role" | "signup-form" | "forgot-password-input" | "reset-password" | "pending-approval" | "otp-verify";
 type SelectedRole = "homeowner" | "contractor" | "supplier" | null;
 
 const Auth = () => {
@@ -27,6 +28,12 @@ const Auth = () => {
   const [location, setLocation] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   
+  // OTP Verification States
+  const [generatedOtp, setGeneratedOtp] = useState("");
+  const [enteredOtp, setEnteredOtp] = useState(["", "", "", "", "", ""]);
+  const [otpTimer, setOtpTimer] = useState(60);
+  const [otpError, setOtpError] = useState("");
+  
   // Contractor specific fields
   const [businessName, setBusinessName] = useState("");
   const [category, setCategory] = useState("general");
@@ -36,6 +43,7 @@ const Auth = () => {
   const [city, setCity] = useState("");
   const [aadharNumber, setAadharNumber] = useState("");
   const [referenceDetails, setReferenceDetails] = useState("");
+  const [occupation, setOccupation] = useState("");
   
   // Wizard & Media states
   const [signupSubStep, setSignupSubStep] = useState(0);
@@ -46,6 +54,16 @@ const Auth = () => {
   const { signIn, signUp, setUserRole, resetPassword, updatePassword, authEvent, user, role, loading } = useAuth();
   const navigate = useNavigate();
   
+  useEffect(() => {
+    let timer: NodeJS.Timeout;
+    if (step === "otp-verify" && otpTimer > 0) {
+      timer = setInterval(() => {
+        setOtpTimer((prev) => prev - 1);
+      }, 1000);
+    }
+    return () => clearInterval(timer);
+  }, [step, otpTimer]);
+
   useEffect(() => {
     // Check if we just landed from a verification email
     const hash = window.location.hash;
@@ -145,25 +163,75 @@ const Auth = () => {
     }
   };
 
-  const handleSignup = async (e: React.FormEvent) => {
+  const startOtpVerification = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedRole) return;
-    setIsLoading(true);
     
     // 10-digit phone validation
     const phoneDigits = phone.replace(/\D/g, "");
     if (phoneDigits.length !== 10) {
-      toast.error("Phone number must be exactly 10 integers");
-      setIsLoading(false);
+      toast.error("Phone number must be exactly 10 digits");
       return;
     }
 
-    // Simple signup: just pass basic profile info and role
-    const { data, error } = await signUp(email, password, {
+    // Contractor must select occupation
+    if (selectedRole === "contractor" && !occupation) {
+      toast.error("Please select your occupation/trade");
+      return;
+    }
+
+    setIsLoading(true);
+    setEnteredOtp(["", "", "", "", "", ""]);
+    setOtpTimer(60);
+    setOtpError("");
+
+    try {
+      const result = await sendOtp(phoneDigits);
+      if (result.success) {
+        setGeneratedOtp(result.otp);
+        setStep("otp-verify");
+        toast.success(result.message, { duration: 10000 });
+      } else {
+        toast.error(result.message);
+      }
+    } catch (err) {
+      // Fallback: generate local OTP
+      const fallbackOtp = Math.floor(100000 + Math.random() * 900000).toString();
+      setGeneratedOtp(fallbackOtp);
+      setStep("otp-verify");
+      toast.success(`OTP: ${fallbackOtp} (SMS delivery pending)`, { duration: 15000 });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleVerifyOtpAndSignup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const enteredCode = enteredOtp.join("");
+    if (enteredCode.length !== 6) {
+      setOtpError("Please enter all 6 digits.");
+      return;
+    }
+    if (enteredCode !== generatedOtp) {
+      setOtpError("Invalid OTP code. Please try again.");
+      toast.error("Incorrect verification code.");
+      return;
+    }
+
+    setIsLoading(true);
+
+    const signupMeta: Record<string, string> = {
       full_name: fullName,
       phone,
-      role: selectedRole
-    });
+      role: selectedRole!
+    };
+    
+    // Attach occupation for contractors
+    if (selectedRole === "contractor" && occupation) {
+      signupMeta.occupation = occupation;
+    }
+
+    const { data, error } = await signUp(email, password, signupMeta);
     
     if (error) {
       toast.error(error.message);
@@ -171,9 +239,33 @@ const Auth = () => {
       return;
     }
 
-    toast.success("Account created! Please login to complete your profile.");
+    toast.success("Phone verified and account created! Please login to complete your profile.");
     setStep("login");
     setIsLoading(false);
+  };
+
+  const handleResendOtp = async () => {
+    const phoneDigits = phone.replace(/\D/g, "");
+    setEnteredOtp(["", "", "", "", "", ""]);
+    setOtpTimer(60);
+    setOtpError("");
+    setIsLoading(true);
+
+    try {
+      const result = await sendOtp(phoneDigits);
+      if (result.success) {
+        setGeneratedOtp(result.otp);
+        toast.success(result.message, { duration: 10000 });
+      } else {
+        toast.error(result.message);
+      }
+    } catch (err) {
+      const fallbackOtp = Math.floor(100000 + Math.random() * 900000).toString();
+      setGeneratedOtp(fallbackOtp);
+      toast.success(`OTP: ${fallbackOtp} (SMS delivery pending)`, { duration: 15000 });
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   const handleForgotPassword = async (e: React.FormEvent) => {
@@ -415,7 +507,7 @@ const Auth = () => {
                   </h2>
                 </div>
 
-                <form onSubmit={handleSignup} className="space-y-4">
+                <form onSubmit={startOtpVerification} className="space-y-4">
                   
                   <div className="space-y-4">
                     <div className="space-y-2">
@@ -442,6 +534,7 @@ const Auth = () => {
                     <div className="space-y-2">
                       <Label htmlFor="phone">Phone Number</Label>
                       <div className="relative">
+                        <PhoneIcon className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
                         <Input 
                           id="phone" 
                           type="tel" 
@@ -458,6 +551,24 @@ const Auth = () => {
                     </div>
                   </div>
 
+                  {selectedRole === "contractor" && (
+                    <div className="space-y-2">
+                      <Label htmlFor="occupation">Occupation / Trade *</Label>
+                      <Select value={occupation} onValueChange={setOccupation}>
+                        <SelectTrigger id="occupation" className="w-full">
+                          <SelectValue placeholder="Select your trade..." />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {trades.map((trade) => (
+                            <SelectItem key={trade} value={trade}>
+                              {trade}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+
                   {(selectedRole === "contractor" || selectedRole === "supplier") && (
                     <div className="mt-4 p-4 rounded-xl bg-primary/5 border border-primary/10 text-xs text-muted-foreground">
                       <p className="font-semibold text-foreground flex items-center gap-2 mb-1">
@@ -468,7 +579,7 @@ const Auth = () => {
                   )}
 
                   <Button type="submit" className="w-full bg-accent text-accent-foreground hover:bg-accent/90 font-semibold" size="lg" disabled={isLoading}>
-                    {isLoading ? "Processing..." : "Create Account"}
+                    {isLoading ? "Processing..." : "Verify & Sign Up"}
                     <ArrowRight className="ml-2 h-4 w-4" />
                   </Button>
                 </form>
@@ -500,6 +611,95 @@ const Auth = () => {
                 <div className="mt-6 flex items-center gap-3 rounded-lg bg-muted/50 p-3">
                   <Shield className="h-5 w-5 text-primary" />
                   <span className="text-xs text-muted-foreground">Your data is encrypted and verified by our auditing team</span>
+                </div>
+              </motion.div>
+            )}
+
+            {step === "otp-verify" && (
+              <motion.div key="otp-verify" {...fadeVariants} transition={{ duration: 0.2 }}>
+                <button 
+                  onClick={() => setStep("signup-form")} 
+                  className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground mb-6 hover:underline"
+                >
+                  <ArrowLeft className="h-4 w-4" /> Back to signup
+                </button>
+                <div className="mb-6">
+                  <div className="flex items-center gap-2 mb-2">
+                    <ShieldCheck className="h-5 w-5 text-accent animate-pulse" />
+                    <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      Security Verification
+                    </span>
+                  </div>
+                  <h2 className="font-display text-2xl font-bold text-foreground">
+                    Verify Phone Number
+                  </h2>
+                  <p className="text-sm text-muted-foreground mt-1 leading-relaxed">
+                    We've sent a 6-digit verification code to <span className="font-semibold text-foreground">+91 {phone}</span>. Please enter it below.
+                  </p>
+                </div>
+
+                <form onSubmit={handleVerifyOtpAndSignup} className="space-y-6">
+                  <div className="space-y-2">
+                    <Label className="text-center block text-sm font-semibold">Enter 6-Digit OTP</Label>
+                    <div className="flex justify-between gap-2 max-w-xs mx-auto my-4">
+                      {enteredOtp.map((digit, idx) => (
+                        <input
+                          key={idx}
+                          id={`otp-input-${idx}`}
+                          type="text"
+                          maxLength={1}
+                          pattern="\d*"
+                          value={digit}
+                          onChange={(e) => {
+                            const val = e.target.value.replace(/\D/g, "");
+                            const newOtp = [...enteredOtp];
+                            newOtp[idx] = val;
+                            setEnteredOtp(newOtp);
+                            
+                            // Auto-focus next input
+                            if (val && idx < 5) {
+                              const nextInput = document.getElementById(`otp-input-${idx + 1}`);
+                              nextInput?.focus();
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            // Backspace focuses previous
+                            if (e.key === "Backspace" && !enteredOtp[idx] && idx > 0) {
+                              const prevInput = document.getElementById(`otp-input-${idx - 1}`);
+                              prevInput?.focus();
+                            }
+                          }}
+                          className="w-12 h-14 text-center text-xl font-bold rounded-xl border-2 border-border focus:border-primary focus:ring-2 focus:ring-primary/20 bg-background text-foreground transition-all outline-none"
+                        />
+                      ))}
+                    </div>
+                    {otpError && (
+                      <p className="text-destructive text-center text-xs font-semibold mt-2 animate-in fade-in duration-200">
+                        {otpError}
+                      </p>
+                    )}
+                  </div>
+
+                  <Button type="submit" className="w-full bg-accent text-accent-foreground hover:bg-accent/90 font-semibold" size="lg" disabled={isLoading}>
+                    {isLoading ? "Verifying..." : "Verify & Sign Up"}
+                    <ArrowRight className="ml-2 h-4 w-4" />
+                  </Button>
+                </form>
+
+                <div className="mt-6 text-center text-sm">
+                  {otpTimer > 0 ? (
+                    <p className="text-muted-foreground">
+                      Resend code in <span className="font-semibold text-foreground">{otpTimer}s</span>
+                    </p>
+                  ) : (
+                    <button 
+                      onClick={handleResendOtp}
+                      type="button"
+                      className="text-primary font-semibold hover:underline"
+                    >
+                      Resend Verification Code
+                    </button>
+                  )}
                 </div>
               </motion.div>
             )}

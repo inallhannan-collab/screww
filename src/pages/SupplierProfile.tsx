@@ -11,7 +11,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { 
   Star, MapPin, Phone, CheckCircle, Clock, Package, 
   Truck, ShieldCheck, Mail, ArrowRight, Loader2,
-  ChevronLeft, Building2, ShoppingBag, Globe, Info, Image as ImageIcon
+  ChevronLeft, Building2, ShoppingBag, Globe, Info, Image as ImageIcon, AlertTriangle
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { toast } from "sonner";
@@ -211,9 +211,13 @@ const SupplierProfile = () => {
                 )}
               </div>
 
-              {supplier.is_verified && (
-                <div className="absolute -top-3 -right-3 bg-green-500 text-white rounded-full p-2 shadow-lg border-2 border-primary z-30">
+              {supplier.is_verified ? (
+                <div className="absolute -top-3 -right-3 bg-green-500 text-white rounded-full p-2 shadow-lg border-2 border-primary z-30" title="Verified Supplier">
                   <CheckCircle className="h-5 w-5" />
+                </div>
+              ) : (
+                <div className="absolute -top-3 -right-3 bg-amber-500 text-white rounded-full p-2 shadow-lg border-2 border-primary z-30" title="Unverified Supplier">
+                  <AlertTriangle className="h-5 w-5" />
                 </div>
               )}
             </motion.div>
@@ -435,7 +439,7 @@ const SupplierProfile = () => {
                     <div>
                       <p className="text-xs text-muted-foreground font-semibold uppercase tracking-wider">Phone</p>
                       <p className="font-bold text-foreground">
-                        {supplier.phone || profile?.phone || "Private Contact"}
+                        {user ? (supplier.phone || profile?.phone || "Private Contact") : "•••••••••• (Login to view)"}
                       </p>
                     </div>
                   </div>

@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { suppliers as seedSuppliers, materialCategories, indianCities } from "@/data/seedData";
 import { Link } from "react-router-dom";
-import { Search, Star, MapPin, Phone, Filter, Package, ArrowRight, Loader2, CheckCircle, Clock } from "lucide-react";
+import { Search, Star, MapPin, Phone, Filter, Package, ArrowRight, Loader2, CheckCircle, Clock, AlertTriangle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { motion } from "framer-motion";
 import { useQuery } from "@tanstack/react-query";
@@ -184,9 +184,13 @@ const Suppliers = () => {
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 mb-1">
                           <h3 className="font-display font-bold text-foreground truncate">{s.name}</h3>
-                          {s.verified && (
+                          {s.verified ? (
                             <span className="flex items-center gap-0.5 rounded-md bg-green-100 px-1.5 py-0.5 text-[10px] font-bold text-green-700 uppercase tracking-wider shrink-0">
                               <CheckCircle className="h-3 w-3" /> Verified
+                            </span>
+                          ) : (
+                            <span className="flex items-center gap-0.5 rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 uppercase tracking-wider shrink-0">
+                              <AlertTriangle className="h-3 w-3" /> Unverified
                             </span>
                           )}
                         </div>

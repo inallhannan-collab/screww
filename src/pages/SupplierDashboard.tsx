@@ -78,6 +78,13 @@ export default function SupplierDashboard() {
     }
   }, [user, role, loading, navigate]);
 
+  // Redirect unauthenticated users to prevent infinite spinner
+  useEffect(() => {
+    if (!loading && !user) {
+      navigate("/auth");
+    }
+  }, [user, loading, navigate]);
+
   useEffect(() => {
     const fetchAllData = async () => {
       if (!user) return;
@@ -146,6 +153,7 @@ export default function SupplierDashboard() {
         setIsLoadingProfile(false);
         setIsLoadingMaterials(false);
         setIsLoadingRequests(false);
+        setIsLoadingReviews(false);
       }
     };
 
@@ -392,20 +400,36 @@ export default function SupplierDashboard() {
   }
 
   if (profile.approval_status !== "approved") {
+    const isBlocked = profile.approval_status === "blocked";
+    const isRejected = profile.approval_status === "rejected";
+    const cardBg = (isBlocked || isRejected) ? "border-red-500/20 bg-red-500/5" : "border-amber-500/20 bg-amber-500/5";
+    const iconBg = (isBlocked || isRejected) ? "bg-red-100" : "bg-amber-100";
+    const iconColor = (isBlocked || isRejected) ? "text-red-600" : "text-amber-600";
+    const statusBg = (isBlocked || isRejected) ? "text-red-600 bg-red-100" : "text-amber-600 bg-amber-100";
+
     return (
       <Layout>
         <div className="container max-w-4xl py-16 px-4">
-          <Card className="border-2 border-amber-500/20 bg-amber-500/5">
+          <Card className={`border-2 ${cardBg}`}>
             <CardContent className="flex flex-col items-center justify-center py-12 text-center">
-              <div className="rounded-full bg-amber-100 p-4 mb-6">
-                <ShieldAlert className="h-12 w-12 text-amber-600" />
+              <div className={`rounded-full ${iconBg} p-4 mb-6`}>
+                <ShieldAlert className={`h-12 w-12 ${iconColor}`} />
               </div>
-              <h2 className="font-display text-2xl font-bold text-foreground mb-2">Account Pending Verification</h2>
+              <h2 className="font-display text-2xl font-bold text-foreground mb-2">
+                {isBlocked
+                  ? "Account Suspended"
+                  : isRejected
+                  ? "Application Not Approved"
+                  : "Account Under Review"}
+              </h2>
               <p className="text-muted-foreground max-w-md mx-auto mb-6">
-                Your supplier application for <strong>{profile.business_name}</strong> is currently under review by our team.
-                You will receive an email once your account is fully activated.
+                {isBlocked
+                  ? <>Your supplier account for <strong>{profile.business_name}</strong> has been <strong>suspended</strong> by an administrator. Please contact support for assistance.</>
+                  : isRejected
+                  ? <>Your supplier application for <strong>{profile.business_name}</strong> was <strong>not approved</strong>. Please contact support if you believe this is an error.</>
+                  : <>Your supplier application for <strong>{profile.business_name}</strong> is under review by our team. You will receive an email once your account is fully activated.</>}
               </p>
-              <div className="flex items-center gap-2 text-sm font-medium text-amber-600 bg-amber-100 px-4 py-2 rounded-full">
+              <div className={`flex items-center gap-2 text-sm font-medium ${statusBg} px-4 py-2 rounded-full`}>
                 Status: {profile.approval_status.charAt(0).toUpperCase() + profile.approval_status.slice(1)}
               </div>
             </CardContent>

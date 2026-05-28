@@ -82,7 +82,7 @@ BEGIN
       NEW.raw_user_meta_data->>'aadhar_number',
       NEW.raw_user_meta_data->>'reference_details',
       NEW.raw_user_meta_data->>'bio',
-      'pending'
+      'approved'
     )
     ON CONFLICT (user_id) DO NOTHING;
   END IF;
@@ -101,7 +101,7 @@ BEGIN
       COALESCE(NEW.raw_user_meta_data->>'business_name', 'My Shop'),
       NEW.raw_user_meta_data->>'phone',
       NEW.raw_user_meta_data->>'city',
-      'pending'
+      'approved'
     )
     ON CONFLICT (user_id) DO NOTHING;
   END IF;
