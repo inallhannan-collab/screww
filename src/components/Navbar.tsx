@@ -33,9 +33,13 @@ const Navbar = () => {
   return (
     <header className="sticky top-0 z-50 border-b border-border/50 bg-card/90 backdrop-blur-xl">
       <div className="container flex h-16 items-center justify-between">
-        <Link to="/" className="flex items-center gap-2.5">
-          <img src="/screww-logo.png" alt="SCREWW Logo" className="h-9 w-auto object-contain" />
-          <span className="font-display text-xl font-extrabold tracking-tight text-foreground">
+        <Link to="/" className="flex items-center gap-1.5 group -ml-3">
+          <img 
+            src="/screww-logo.png" 
+            alt="SCREWW Logo" 
+            className="h-24 md:h-28 w-auto object-contain transition-transform group-hover:scale-105 shrink-0" 
+          />
+          <span className="font-display text-2xl md:text-3xl font-black tracking-tight text-foreground">
             SCREWW
           </span>
         </Link>
@@ -69,7 +73,7 @@ const Navbar = () => {
                 </Button>
               )}
               {role === "supplier" && (
-                <Button variant="ghost" size="sm" className="text-amber-500 font-medium gap-1" onClick={() => navigate("/supplier-dashboard")}>
+                <Button variant="ghost" size="sm" className="text-primary font-medium gap-1" onClick={() => navigate("/supplier-dashboard")}>
                   <Package className="h-4 w-4" /> Dashboard
                 </Button>
               )}
@@ -85,10 +89,10 @@ const Navbar = () => {
             </>
           ) : (
             <>
-              <Button variant="ghost" size="sm" className="font-medium" onClick={() => navigate("/auth")}>
+              <Button variant="ghost" size="sm" className="font-medium" onClick={() => navigate("/auth?mode=login")}>
                 Log In
               </Button>
-              <Button size="sm" className="bg-accent text-accent-foreground hover:bg-accent/90 shadow-md shadow-accent/25 font-semibold" onClick={() => navigate("/auth")}>
+              <Button size="sm" className="bg-accent text-accent-foreground hover:bg-accent/90 shadow-md shadow-accent/25 font-semibold" onClick={() => navigate("/auth?mode=signup")}>
                 Sign Up Free
               </Button>
             </>
@@ -132,7 +136,7 @@ const Navbar = () => {
                   </Button>
                 )}
                 {role === "supplier" && (
-                  <Button variant="ghost" size="sm" className="flex-none text-amber-500" onClick={() => { setMobileOpen(false); navigate("/supplier-dashboard"); }}>
+                  <Button variant="ghost" size="sm" className="flex-none text-primary" onClick={() => { setMobileOpen(false); navigate("/supplier-dashboard"); }}>
                     <Package className="h-4 w-4 mr-1" /> Dashboard
                   </Button>
                 )}
@@ -147,8 +151,8 @@ const Navbar = () => {
               </>
             ) : (
               <>
-                <Button variant="ghost" size="sm" className="flex-1 font-medium" onClick={() => { setMobileOpen(false); navigate("/auth"); }}>Log In</Button>
-                <Button size="sm" className="flex-1 bg-accent text-accent-foreground hover:bg-accent/90 font-semibold" onClick={() => { setMobileOpen(false); navigate("/auth"); }}>Sign Up Free</Button>
+                <Button variant="ghost" size="sm" className="flex-1 font-medium" onClick={() => { setMobileOpen(false); navigate("/auth?mode=login"); }}>Log In</Button>
+                <Button size="sm" className="flex-1 bg-accent text-accent-foreground hover:bg-accent/90 font-semibold" onClick={() => { setMobileOpen(false); navigate("/auth?mode=signup"); }}>Sign Up Free</Button>
               </>
             )}
           </div>

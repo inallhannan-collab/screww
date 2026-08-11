@@ -145,9 +145,9 @@ const SupplierOnboarding = () => {
       {/* Header */}
       <header className="border-b border-border/50 bg-card/90 backdrop-blur-xl">
         <div className="container flex h-16 items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <img src="/screww-logo.png" alt="SCREWW Logo" className="h-9 w-auto object-contain" />
-            <span className="font-display text-xl font-extrabold tracking-tight">SCREWW Suppliers</span>
+          <div className="flex items-center gap-1">
+            <img src="/screww-logo.png" alt="SCREWW Logo" className="h-20 w-auto object-contain" />
+            <span className="font-display text-xl font-extrabold tracking-tight -ml-1">SCREWW Suppliers</span>
           </div>
           <span className="text-sm text-muted-foreground">Step {currentStep + 1} of {STEPS.length}</span>
         </div>
@@ -159,9 +159,9 @@ const SupplierOnboarding = () => {
           <Progress value={progress} className="h-2 mb-6" />
           <div className="flex justify-between">
             {STEPS.map((s, i) => (
-              <div key={s.label} className={`flex items-center gap-2 text-xs font-medium ${i <= currentStep ? "text-amber-600" : "text-muted-foreground"}`}>
+              <div key={s.label} className={`flex items-center gap-2 text-xs font-medium ${i <= currentStep ? "text-primary" : "text-muted-foreground"}`}>
                 <div className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
-                  i < currentStep ? "bg-amber-500 text-white" : i === currentStep ? "bg-amber-100 text-amber-600 border-2 border-amber-500" : "bg-muted text-muted-foreground"
+                  i < currentStep ? "bg-primary text-white" : i === currentStep ? "bg-primary/10 text-primary border-2 border-primary" : "bg-muted text-muted-foreground"
                 }`}>
                   {i < currentStep ? <CheckCircle2 className="h-4 w-4" /> : <s.icon className="h-4 w-4" />}
                 </div>
@@ -258,7 +258,7 @@ const SupplierOnboarding = () => {
 
                 <div className="space-y-4">
                   <Label className="text-foreground font-bold flex items-center gap-2">
-                    <Building2 className="h-4 w-4 text-amber-500" /> Business Photo (Storefront/Office)
+                    <Building2 className="h-4 w-4 text-primary" /> Business Photo (Storefront/Office)
                   </Label>
                   <div className="flex items-center gap-6">
                     <div className="h-32 w-48 rounded-xl border-2 border-dashed border-border overflow-hidden flex items-center justify-center bg-muted/30">
@@ -272,7 +272,7 @@ const SupplierOnboarding = () => {
                       ) }
                     </div>
                     <label className="cursor-pointer">
-                      <div className="bg-amber-500/10 text-amber-600 px-4 py-2 rounded-lg text-sm font-semibold hover:bg-amber-500/20 transition-colors flex items-center gap-2 border border-amber-500/20">
+                      <div className="bg-primary/10 text-primary px-4 py-2 rounded-lg text-sm font-semibold hover:bg-primary/20 transition-colors flex items-center gap-2 border border-primary/20">
                         <Upload className="h-4 w-4" /> Upload Business Photo
                       </div>
                       <input 
@@ -297,7 +297,7 @@ const SupplierOnboarding = () => {
                 <div className="space-y-4 pt-4 border-t border-border/50">
                   <div className="flex items-center justify-between">
                     <Label className="text-foreground font-bold flex items-center gap-2">
-                      <ImageIcon className="h-4 w-4 text-amber-500" /> Company Logo
+                      <ImageIcon className="h-4 w-4 text-primary" /> Company Logo
                     </Label>
                     <div className="flex items-center gap-2 bg-muted/50 p-1 rounded-lg">
                       <button 
@@ -361,7 +361,7 @@ const SupplierOnboarding = () => {
                 <div className="space-y-4 pt-4 border-t border-border/50">
                   <div className="flex items-center justify-between">
                     <Label className="text-foreground font-bold flex items-center gap-2">
-                      <Camera className="h-4 w-4 text-amber-500" /> Company Profile Photo (DP)
+                      <Camera className="h-4 w-4 text-primary" /> Company Profile Photo (DP)
                     </Label>
                     <div className="flex items-center gap-2 bg-muted/50 p-1 rounded-lg">
                       <button 
@@ -438,7 +438,7 @@ const SupplierOnboarding = () => {
             <Button
               onClick={() => setCurrentStep((s) => s + 1)}
               disabled={!canProceed()}
-              className="bg-amber-500 text-white hover:bg-amber-600 font-semibold px-8"
+              className="bg-primary text-white hover:bg-primary/90 font-semibold px-8"
               size="lg"
             >
               Continue <ArrowRight className="ml-2 h-4 w-4" />
@@ -447,7 +447,7 @@ const SupplierOnboarding = () => {
             <Button
               onClick={handleComplete}
               disabled={isLoading || !verificationDoc || !businessPhoto}
-              className="bg-amber-500 text-white hover:bg-amber-600 font-semibold px-8 shadow-lg shadow-amber-500/20"
+              className="bg-primary text-white hover:bg-primary/90 font-semibold px-8 shadow-lg shadow-primary/20"
               size="lg"
             >
               {isLoading ? "Submitting..." : "Submit for Verification"} <CheckCircle2 className="ml-2 h-4 w-4" />

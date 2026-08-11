@@ -176,6 +176,9 @@ const SupplierProfile = () => {
       {/* Hero Section */}
       <section className="relative bg-primary pt-12 pb-24 md:pt-16 md:pb-32 overflow-hidden">
         <div className="absolute inset-0 bg-gradient-to-br from-primary via-primary to-[hsl(224,58%,22%)]" />
+        <div className="absolute inset-0 opacity-[0.04]" style={{
+          backgroundImage: `url("data:image/svg+xml,%3Csvg width='40' height='40' viewBox='0 0 40 40' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%23ffffff' fill-opacity='1'%3E%3Cpath d='M20 20h20v20H20zM0 0h20v20H0z'/%3E%3C/g%3E%3C/svg%3E")`,
+        }} />
         <div className="container relative z-10">
           <Button 
             variant="ghost" 
@@ -212,11 +215,11 @@ const SupplierProfile = () => {
               </div>
 
               {supplier.is_verified ? (
-                <div className="absolute -top-3 -right-3 bg-green-500 text-white rounded-full p-2 shadow-lg border-2 border-primary z-30" title="Verified Supplier">
+                <div className="absolute -top-3 -right-3 bg-primary text-primary-foreground rounded-full p-2 shadow-lg border-2 border-primary z-30" title="Verified Supplier">
                   <CheckCircle className="h-5 w-5" />
                 </div>
               ) : (
-                <div className="absolute -top-3 -right-3 bg-amber-500 text-white rounded-full p-2 shadow-lg border-2 border-primary z-30" title="Unverified Supplier">
+                <div className="absolute -top-3 -right-3 bg-primary/10 text-primary rounded-full p-2 shadow-lg border-2 border-primary z-30" title="Unverified Supplier">
                   <AlertTriangle className="h-5 w-5" />
                 </div>
               )}
@@ -233,7 +236,7 @@ const SupplierProfile = () => {
                   </Badge>
                       <div className="flex flex-wrap gap-2 pt-2">
                         {supplier.delivery_time && (
-                          <Badge className="bg-emerald-50 text-emerald-700 border-emerald-100 flex items-center gap-1">
+                          <Badge className="bg-primary/10 text-primary border-primary/20 flex items-center gap-1">
                             <Truck className="h-3 w-3" /> Delivery: {supplier.delivery_time}
                           </Badge>
                         )}
@@ -327,9 +330,9 @@ const SupplierProfile = () => {
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       {supplier.supplier_materials && supplier.supplier_materials.length > 0 ? (
                         supplier.supplier_materials.map((item: any, idx: number) => (
-                          <div key={idx} className="flex items-center justify-between p-4 rounded-xl border bg-card/50 shadow-sm group hover:border-amber-500/30 transition-colors">
+                          <div key={idx} className="flex items-center justify-between p-4 rounded-xl border bg-card/50 shadow-sm group hover:border-primary/30 transition-colors">
                             <div className="flex items-center gap-3">
-                              <div className={`p-2 rounded-lg ${item.is_out_of_stock ? 'bg-muted text-muted-foreground' : 'bg-amber-50 text-amber-600'}`}>
+                              <div className={`p-2 rounded-lg ${item.is_out_of_stock ? 'bg-muted text-muted-foreground' : 'bg-primary/10 text-primary'}`}>
                                 <Package className="h-5 w-5" />
                               </div>
                               <span className="font-bold text-foreground/80">{item.name}</span>
@@ -338,7 +341,7 @@ const SupplierProfile = () => {
                               {item.is_out_of_stock ? (
                                 <Badge variant="secondary" className="bg-muted text-muted-foreground border-none">Out of Stock</Badge>
                               ) : (
-                                <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-100">In Stock</Badge>
+                                <Badge variant="outline" className="bg-primary/10 text-primary border-primary/20">In Stock</Badge>
                               )}
                             </div>
                           </div>
@@ -462,7 +465,7 @@ const SupplierProfile = () => {
                   disabled={isInquiring || hasInquired}
                   className={`w-full font-bold h-12 rounded-xl mt-6 transition-all ${
                     hasInquired 
-                      ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-100 cursor-default" 
+                      ? "bg-primary/15 text-primary hover:bg-primary/15 cursor-default" 
                       : "bg-primary text-primary-foreground"
                   }`}
                 >

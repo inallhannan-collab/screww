@@ -336,8 +336,8 @@ const ContractorDashboard = () => {
     const isRejected = approvalStatus === "rejected";
     const isNotFound = approvalStatus === "not_found";
     const accentColor = (isBlocked || isRejected) ? "red" : "blue" in {} && isNotFound ? "blue" : "amber";
-    const cardBg = isBlocked || isRejected ? "bg-red-100" : isNotFound ? "bg-blue-100" : "bg-amber-100";
-    const iconColor = isBlocked || isRejected ? "text-red-600" : isNotFound ? "text-blue-600" : "text-amber-600";
+    const cardBg = isBlocked || isRejected ? "bg-primary/10" : isNotFound ? "bg-blue-100" : "bg-primary/10";
+    const iconColor = isBlocked || isRejected ? "text-primary" : isNotFound ? "text-blue-600" : "text-primary";
 
     return (
       <Layout>
@@ -404,7 +404,7 @@ const ContractorDashboard = () => {
                     This typically takes 1–2 business days. We'll notify you once verification is complete.
                   </p>
                   <div className="pt-4">
-                    <Badge variant="outline" className="px-4 py-2 text-sm bg-amber-50 text-amber-700 border-amber-200 uppercase tracking-widest font-semibold">
+                    <Badge variant="outline" className="px-4 py-2 text-sm bg-primary/10 text-primary border-primary/20 uppercase tracking-widest font-semibold">
                       Status: {approvalStatus === "pending" || !approvalStatus ? "Under Review" : approvalStatus}
                     </Badge>
                   </div>
@@ -419,19 +419,28 @@ const ContractorDashboard = () => {
 
   return (
     <Layout>
-      <div className="container py-12 md:py-16">
-        <div className="mb-10 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div>
-            <h1 className="font-display text-3xl font-extrabold text-foreground md:text-4xl">
-              Contractor Dashboard
-            </h1>
-            <p className="text-muted-foreground text-lg mt-2">
-              Overview of your active projects and requests
-            </p>
+      <div className="container py-8 md:py-12">
+        <div className="relative overflow-hidden rounded-3xl bg-primary p-8 md:p-10 mb-10 shadow-2xl text-primary-foreground border border-primary-foreground/10">
+          <div className="absolute inset-0 bg-gradient-to-br from-primary via-primary to-[hsl(224,58%,22%)]" />
+          <div className="absolute inset-0 opacity-[0.04]" style={{
+            backgroundImage: `url("data:image/svg+xml,%3Csvg width='40' height='40' viewBox='0 0 40 40' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%23ffffff' fill-opacity='1'%3E%3Cpath d='M20 20h20v20H20zM0 0h20v20H0z'/%3E%3C/g%3E%3C/svg%3E")`,
+          }} />
+          <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
+            <div>
+              <div className="inline-flex items-center gap-2 rounded-full border border-primary-foreground/20 bg-primary-foreground/10 px-4 py-1 text-sm text-primary-foreground/80 mb-3 backdrop-blur-sm">
+                <HardHat className="h-4 w-4 text-accent" /> Contractor Portal
+              </div>
+              <h1 className="font-display text-3xl font-extrabold tracking-tight text-primary-foreground md:text-4xl">
+                Contractor <span className="text-accent">Dashboard</span>
+              </h1>
+              <p className="text-primary-foreground/80 text-lg mt-2 max-w-xl">
+                Overview of your active projects, client requests, and contractor score
+              </p>
+            </div>
+            <Button onClick={() => setEditingProfile(true)} className="bg-accent text-accent-foreground hover:bg-accent/90 shadow-lg shadow-accent/25 font-bold h-12 px-6 rounded-xl shrink-0">
+              <User className="w-4 h-4 mr-2" /> Edit Profile
+            </Button>
           </div>
-          <Button onClick={() => setEditingProfile(true)} className="bg-primary text-primary-foreground font-semibold">
-            <User className="w-4 h-4 mr-2" /> Edit Profile
-          </Button>
         </div>
 
         {/* Top KPIs */}
@@ -441,7 +450,7 @@ const ContractorDashboard = () => {
               <CardTitle className="text-sm font-medium text-muted-foreground">
                 New Requests
               </CardTitle>
-              <Clock className="h-4 w-4 text-amber-500" />
+              <Clock className="h-4 w-4 text-primary" />
             </CardHeader>
             <CardContent>
               <div className="text-3xl font-display font-bold">{pendingRequests.length}</div>
@@ -524,7 +533,7 @@ const ContractorDashboard = () => {
                             </span>
                           </CardDescription>
                           </div>
-                          <Badge variant="secondary" className="bg-amber-100 text-amber-800 border-amber-200">Pending</Badge>
+                          <Badge variant="secondary" className="bg-primary/10 text-primary border-primary/20">Pending</Badge>
                         </div>
                       </CardHeader>
                       <CardContent>
@@ -532,7 +541,7 @@ const ContractorDashboard = () => {
                         <div className="flex gap-2">
                           <Button 
                             onClick={() => handleUpdateStatus(req.id, "accepted")}
-                            className="w-full bg-emerald-600 hover:bg-emerald-700"
+                            className="w-full bg-primary hover:bg-primary/90"
                           >
                             <CheckCircle2 className="w-4 h-4 mr-2" /> Accept
                           </Button>
@@ -634,7 +643,7 @@ const ContractorDashboard = () => {
                     <CardHeader className="pb-3">
                       <div className="flex justify-between items-start gap-2">
                         <CardTitle className="text-base font-bold">{req.title}</CardTitle>
-                        <Badge className="bg-emerald-100 text-emerald-800 border-none text-[10px] shrink-0">COMPLETED</Badge>
+                        <Badge className="bg-primary/10 text-primary border-none text-[10px] shrink-0">COMPLETED</Badge>
                       </div>
                     </CardHeader>
                     <CardContent className="space-y-4">

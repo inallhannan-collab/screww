@@ -146,8 +146,6 @@ const Index = () => {
     );
   }
 
-  // If we have a role and it's not homeowner, we should have redirected already. 
-  // If we reach here, either the role is homeowner or redirection is pending.
   if (role && role !== "homeowner") {
     console.log("Index: Role detected, pending redirect to:", role);
     return (
@@ -161,20 +159,21 @@ const Index = () => {
     <Layout>
       {/* Hero */}
       <section className="relative overflow-hidden bg-primary py-24 md:py-32">
-        <div className="absolute inset-0 bg-gradient-to-br from-primary via-primary to-[hsl(224,58%,22%)]" />
-        <div className="absolute inset-0 opacity-[0.04]" style={{
-          backgroundImage: `url("data:image/svg+xml,%3Csvg width='40' height='40' viewBox='0 0 40 40' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%23ffffff' fill-opacity='1'%3E%3Cpath d='M20 20h20v20H20zM0 0h20v20H0z'/%3E%3C/g%3E%3C/svg%3E")`,
+        <div className="absolute inset-0 bg-gradient-to-br from-primary via-primary/95 to-[hsl(224,58%,18%)]" />
+        {/* Blue Tiles pattern */}
+        <div className="absolute inset-0 opacity-10 pointer-events-none" style={{
+          backgroundImage: `url("data:image/svg+xml,%3Csvg width='48' height='48' viewBox='0 0 48 48' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%2360a5fa' fill-opacity='0.4'%3E%3Cpath d='M0 0h24v24H0zM24 24h24v24H24z'/%3E%3Cpath d='M24 0h24v24H24zM0 24h24v24H0z' fill='%233b82f6' fill-opacity='0.2'/%3E%3C/g%3E%3C/svg%3E")`,
         }} />
-        <div className="container relative">
+        <div className="container relative z-10">
           <motion.div initial="hidden" animate="visible" variants={stagger} className="text-center">
-            <motion.div variants={fadeUp} className="inline-flex items-center gap-2 rounded-full border border-primary-foreground/20 bg-primary-foreground/10 px-4 py-1.5 text-sm text-primary-foreground/80 mb-6 backdrop-blur-sm">
-              <Shield className="h-4 w-4" /> Simplifying Construction for Homes
+            <motion.div variants={fadeUp} className="inline-flex items-center gap-2 rounded-full border border-primary-foreground/20 bg-primary-foreground/10 px-4 py-1.5 text-sm text-white mb-6 backdrop-blur-sm">
+              <Shield className="h-4 w-4 text-accent" /> Simplifying Construction for Homes
             </motion.div>
-            <motion.h1 variants={fadeUp} className="mx-auto max-w-4xl font-display text-4xl font-extrabold tracking-tight text-primary-foreground md:text-6xl lg:text-7xl leading-[1.1]">
+            <motion.h1 variants={fadeUp} className="mx-auto max-w-4xl font-display text-4xl font-extrabold tracking-tight text-white md:text-6xl lg:text-7xl leading-[1.1]">
               Build Your Dream Home with{" "}
               <span className="text-accent">Confidence</span>
             </motion.h1>
-            <motion.p variants={fadeUp} className="mx-auto mt-6 max-w-2xl text-lg text-primary-foreground/70 md:text-xl leading-relaxed">
+            <motion.p variants={fadeUp} className="mx-auto mt-6 max-w-2xl text-lg text-white/90 md:text-xl font-medium leading-relaxed">
               From foundation to finish — find verified contractors, source quality materials, estimate costs, and master construction knowledge.
             </motion.p>
             <motion.div variants={fadeUp} className="mx-auto mt-10 flex max-w-2xl flex-col sm:flex-row items-center gap-2 rounded-2xl bg-card p-2 shadow-2xl shadow-black/25 border border-border/80">
@@ -185,7 +184,7 @@ const Index = () => {
                   value={homeSearch}
                   onChange={(e) => setHomeSearch(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && handleSearchSubmit()}
-                  className="border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 text-foreground"
+                  className="border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 text-foreground font-medium"
                 />
               </div>
               <div className="hidden sm:block w-px h-8 bg-border"></div>
@@ -203,9 +202,10 @@ const Index = () => {
                   </SelectContent>
                 </Select>
               </div>
+
               <Button 
                 onClick={handleSearchSubmit}
-                className="w-full sm:w-auto bg-accent text-accent-foreground hover:bg-accent/90 shadow-md shadow-accent/30 rounded-xl px-6 font-bold h-11"
+                className="w-full sm:w-auto bg-primary text-primary-foreground hover:bg-primary/90 shadow-md shadow-primary/30 rounded-xl px-6 font-bold h-11 shrink-0"
               >
                 Search
               </Button>
@@ -261,7 +261,7 @@ const Index = () => {
             className="flex items-center justify-center rounded-2xl bg-card p-6 shadow-xl md:p-8 border border-border"
           >
             <h2 className="font-display text-2xl md:text-4xl font-extrabold tracking-tight text-foreground/90 uppercase text-center w-full">
-              Crafting Dreams, <span className="text-accent">Building Reality</span>
+              Crafting Dreams, <span className="text-primary">Building Reality</span>
             </h2>
           </motion.div>
         </div>
@@ -287,7 +287,7 @@ const Index = () => {
             {
               icon: Package, title: "Material Suppliers",
               desc: "Source quality materials — cement, steel, tiles, wood — from trusted suppliers with transparent pricing.",
-              to: "/suppliers", gradient: "from-accent to-[hsl(25,95%,45%)]",
+              to: "/suppliers", gradient: "from-primary/80 to-primary",
             },
           ].map((f) => (
             <motion.div key={f.title} variants={fadeUp}>
@@ -300,7 +300,7 @@ const Index = () => {
                     <div className="p-6">
                       <h3 className="font-display text-lg font-bold text-foreground">{f.title}</h3>
                       <p className="mt-2 text-sm text-muted-foreground leading-relaxed">{f.desc}</p>
-                      <span className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-accent group-hover:gap-2.5 transition-all">
+                      <span className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-primary group-hover:gap-2.5 transition-all">
                         Explore <ArrowRight className="h-4 w-4" />
                       </span>
                     </div>
@@ -330,8 +330,8 @@ const Index = () => {
               { step: "03", title: "Book & Build", desc: "Contact your contractor, get a quote, and start building." },
             ].map((s) => (
               <motion.div key={s.step} variants={fadeUp} className="text-center">
-                <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-accent/10">
-                  <span className="font-display text-2xl font-extrabold text-accent">{s.step}</span>
+                <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-primary/10">
+                  <span className="font-display text-2xl font-extrabold text-primary">{s.step}</span>
                 </div>
                 <h3 className="font-display text-lg font-bold text-foreground">{s.title}</h3>
                 <p className="mt-2 text-sm text-muted-foreground max-w-xs mx-auto">{s.desc}</p>
@@ -371,30 +371,36 @@ const Index = () => {
                 <Card key={c.id} className="overflow-hidden border shadow-sm hover:shadow-lg transition-all duration-300 hover:-translate-y-1">
                   <CardContent className="p-6">
                     <div className="flex items-center gap-4">
-                      <img 
-                        src={c.profiles?.avatar_url || "https://images.unsplash.com/photo-1541888086225-ee5137ff7fb0?auto=format&fit=crop&q=80&w=400"} 
-                        alt={c.business_name} 
-                        className="h-14 w-14 rounded-xl object-cover shadow-sm" 
-                      />
+                      {c.profiles?.avatar_url ? (
+                        <img 
+                          src={c.profiles.avatar_url} 
+                          alt={c.business_name} 
+                          className="h-14 w-14 rounded-xl object-cover shadow-sm shrink-0" 
+                        />
+                      ) : (
+                        <div className="h-14 w-14 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center font-bold text-primary text-xl shrink-0">
+                          {c.business_name?.charAt(0)?.toUpperCase()}
+                        </div>
+                      )}
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2">
                           <h4 className="font-display font-bold text-foreground truncate">{c.business_name}</h4>
                           {c.is_verified ? (
-                            <span className="flex items-center gap-0.5 rounded-md bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-primary uppercase tracking-wider shrink-0">
-                              <CheckCircle className="h-3 w-3" /> Verified
+                            <span className="flex items-center gap-0.5 rounded-md bg-emerald-500/15 text-emerald-600 border border-emerald-500/30 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0">
+                              <CheckCircle className="h-3 w-3 text-emerald-600" /> Verified
                             </span>
                           ) : (
-                            <span className="flex items-center gap-0.5 rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 uppercase tracking-wider shrink-0">
-                              <AlertTriangle className="h-3 w-3" /> Unverified
+                            <span className="flex items-center gap-0.5 rounded-md bg-blue-500/15 text-blue-600 border border-blue-500/30 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0">
+                              <AlertTriangle className="h-3 w-3 text-blue-600" /> Unverified
                             </span>
                           )}
                         </div>
-                        <p className="text-sm text-accent font-semibold">{c.category?.replace("_", " ")}</p>
+                        <p className="text-sm text-primary font-semibold">{c.category?.replace("_", " ")}</p>
                       </div>
                     </div>
                     <div className="mt-4 flex items-center gap-4 text-sm text-muted-foreground">
                       <span className="flex items-center gap-1 font-medium">
-                        <Star className="h-4 w-4 fill-accent text-accent" /> {avgRating}
+                        <Star className="h-4 w-4 fill-primary text-primary" /> {avgRating}
                         <span className="text-xs font-normal">({reviews.length})</span>
                       </span>
                       <span className="flex items-center gap-1">
@@ -404,7 +410,7 @@ const Index = () => {
                     <p className="mt-3 text-sm text-muted-foreground line-clamp-2 leading-relaxed">{c.bio || "Quality construction professional."}</p>
                     <div className="mt-5 flex gap-2">
                       <Link to={`/contractor/${c.id}`} className="flex-1">
-                        <Button size="sm" className="w-full bg-accent text-accent-foreground hover:bg-accent/90 font-semibold shadow-sm shadow-accent/20">
+                        <Button size="sm" className="w-full bg-primary text-primary-foreground hover:bg-primary/90 font-semibold shadow-sm shadow-primary/20">
                           View Profile
                         </Button>
                       </Link>
@@ -443,7 +449,7 @@ const Index = () => {
                   <CardContent className="p-6">
                     <div className="flex gap-0.5 mb-4">
                       {Array.from({ length: t.rating }).map((_, j) => (
-                        <Star key={j} className="h-4 w-4 fill-accent text-accent" />
+                        <Star key={j} className="h-4 w-4 fill-primary text-primary" />
                       ))}
                     </div>
                     <p className="text-sm text-foreground leading-relaxed">"{t.text}"</p>
@@ -467,21 +473,28 @@ const Index = () => {
       </section>
 
       {/* Final CTA */}
-      <section className="bg-primary py-20">
-        <div className="container text-center">
+      <section className="relative overflow-hidden bg-primary py-20">
+        <div className="absolute inset-0 bg-gradient-to-br from-primary via-primary/95 to-[hsl(224,58%,18%)]" />
+        {/* Blue Tiles grid pattern */}
+        <div className="absolute inset-0 opacity-10 pointer-events-none" style={{
+          backgroundImage: `url("data:image/svg+xml,%3Csvg width='48' height='48' viewBox='0 0 48 48' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%2360a5fa' fill-opacity='0.4'%3E%3Cpath d='M0 0h24v24H0zM24 24h24v24H24z'/%3E%3Cpath d='M24 0h24v24H0zM0 24h24v24H0z' fill='%233b82f6' fill-opacity='0.2'/%3E%3C/g%3E%3C/svg%3E")`,
+        }} />
+        <div className="container relative z-10 text-center">
           <motion.div initial="hidden" whileInView="visible" viewport={{ once: true }} variants={stagger}>
-            <motion.h2 variants={fadeUp} className="font-display text-3xl font-bold text-primary-foreground md:text-4xl">
+            <motion.h2 variants={fadeUp} className="font-display text-3xl font-bold text-white md:text-4xl">
               Ready to Start Building?
             </motion.h2>
-            <motion.p variants={fadeUp} className="mx-auto mt-4 max-w-lg text-primary-foreground/60 leading-relaxed">
+            <motion.p variants={fadeUp} className="mx-auto mt-4 max-w-lg text-white/90 font-medium leading-relaxed">
               Join thousands of homeowners and contractors on SCREWW.
               <br />
-              <span className="text-accent font-semibold">From Foundation to Finish — All in One Place.</span>
+              <span className="text-accent font-bold">From Foundation to Finish — All in One Place.</span>
             </motion.p>
             <motion.div variants={fadeUp} className="mt-8 flex justify-center gap-3">
-              <Button size="lg" className="bg-accent text-accent-foreground hover:bg-accent/90 shadow-lg shadow-accent/30 font-semibold px-8">
-                Sign Up Free
-              </Button>
+              <Link to="/auth?mode=signup">
+                <Button size="lg" className="bg-accent text-accent-foreground hover:bg-accent/90 shadow-xl shadow-accent/30 font-bold px-8 h-12 text-base">
+                  Sign Up Free <ArrowRight className="ml-2 h-4 w-4" />
+                </Button>
+              </Link>
             </motion.div>
           </motion.div>
         </div>

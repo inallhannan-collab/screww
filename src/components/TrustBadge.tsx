@@ -9,10 +9,10 @@ interface TrustBadgeProps {
 }
 
 const getTrustLevel = (score: number) => {
-  if (score >= 85) return { label: "Verified Elite", color: "text-green-600 bg-green-50 border-green-200", icon: Star };
+  if (score >= 85) return { label: "Verified Elite", color: "text-primary bg-primary/20 border-primary/30", icon: Star };
   if (score >= 70) return { label: "Trusted Pro", color: "text-primary bg-primary/10 border-primary/20", icon: ShieldCheck };
-  if (score >= 50) return { label: "Growing", color: "text-yellow-600 bg-yellow-50 border-yellow-200", icon: Shield };
-  return { label: "New", color: "text-muted-foreground bg-muted border-border", icon: ShieldAlert };
+  if (score >= 50) return { label: "Growing", color: "text-primary/70 bg-primary/5 border-primary/10", icon: Shield };
+  return { label: "New", color: "text-primary/50 bg-primary/5 border-primary/10", icon: ShieldAlert };
 };
 
 const TrustBadge = ({ score, size = "md", showLabel = true, className }: TrustBadgeProps) => {

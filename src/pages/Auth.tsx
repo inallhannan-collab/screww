@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { Button } from "@/components/ui/button";
@@ -6,14 +6,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
-import { Shield, Wrench, Home, HardHat, Mail, Lock, User, ArrowRight, ArrowLeft, CheckCircle2, Package, Phone as PhoneIcon, Clock, ShieldCheck, MapPin, Building, Briefcase, FileText, Globe, Upload, Camera, Plus, X } from "lucide-react";
+import { Shield, Home, HardHat, Mail, Lock, User, ArrowRight, ArrowLeft, CheckCircle2, Package, Clock, ShieldCheck, Globe } from "lucide-react";
 import { toast } from "sonner";
 import { useEffect } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { trades, indianCities } from "@/data/seedData";
-import { Progress } from "@/components/ui/progress";
-import { sendOtp, verifyOtp } from "@/services/otpService";
+import { trades } from "@/data/seedData";
 
 type AuthStep = "login" | "signup-role" | "signup-form" | "forgot-password-input" | "reset-password" | "pending-approval" | "otp-verify";
 type SelectedRole = "homeowner" | "contractor" | "supplier" | null;
@@ -24,32 +22,21 @@ const Auth = () => {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
-  const [phone, setPhone] = useState("");
-  const [location, setLocation] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   
-  // OTP Verification States
-  const [generatedOtp, setGeneratedOtp] = useState("");
+  // Email OTP Verification States
   const [enteredOtp, setEnteredOtp] = useState(["", "", "", "", "", ""]);
   const [otpTimer, setOtpTimer] = useState(60);
   const [otpError, setOtpError] = useState("");
   
   // Contractor specific fields
-  const [businessName, setBusinessName] = useState("");
-  const [category, setCategory] = useState("general");
-  const [yearsExperience, setYearsExperience] = useState("");
-  const [bio, setBio] = useState("");
-  const [address, setAddress] = useState("");
-  const [city, setCity] = useState("");
-  const [aadharNumber, setAadharNumber] = useState("");
-  const [referenceDetails, setReferenceDetails] = useState("");
   const [occupation, setOccupation] = useState("");
   
-  // Wizard & Media states
+  // Wizard state
   const [signupSubStep, setSignupSubStep] = useState(0);
-  const [contractorPhoto, setContractorPhoto] = useState<File | null>(null);
-  const [portfolioPhotos, setPortfolioPhotos] = useState<File[]>([]);
-  const [previews, setPreviews] = useState<{ contractorPhoto?: string, portfolio: string[] }>({ portfolio: [] });
+
+  // Prevents redirect during email OTP verification flow
+  const isSigningUpRef = useRef(false);
 
   const { signIn, signUp, setUserRole, resetPassword, updatePassword, authEvent, user, role, loading } = useAuth();
   const navigate = useNavigate();
@@ -65,9 +52,19 @@ const Auth = () => {
   }, [step, otpTimer]);
 
   useEffect(() => {
+    // Check mode or step from query parameters
+    const searchParams = new URLSearchParams(window.location.search);
+    const mode = searchParams.get("mode");
+    const modeStep = searchParams.get("step");
+
+    if (mode === "signup" || modeStep === "signup-role" || modeStep === "signup") {
+      setStep("signup-role");
+    } else if (mode === "login" || modeStep === "login") {
+      setStep("login");
+    }
+
     // Check if we just landed from a verification email
     const hash = window.location.hash;
-    const searchParams = new URLSearchParams(window.location.search);
     
     // Some Supabase configurations redirect with type=signup in the fragment or query
     const isVerification = hash.includes("type=signup") || 
@@ -88,6 +85,9 @@ const Auth = () => {
 
   useEffect(() => {
     const handleOAuthRedirect = async () => {
+      // Block redirect while user is in the email OTP signup flow
+      if (isSigningUpRef.current) return;
+
       if (authEvent === "SIGNED_IN" && user && role && !loading) {
         if (role === "contractor") {
           const { data: contractorProfile } = await supabase
@@ -163,108 +163,136 @@ const Auth = () => {
     }
   };
 
-  const startOtpVerification = async (e: React.FormEvent) => {
+  const parseFunctionError = async (error: any, data: any): Promise<string> => {
+    if (data?.error) return data.error;
+    if (!error) return "An unknown error occurred";
+    if (error.context) {
+      try {
+        const resJson = await error.context.clone().json();
+        if (resJson?.error) return resJson.error;
+        if (resJson?.message) return resJson.message;
+      } catch {
+        try {
+          const resText = await error.context.clone().text();
+          if (resText) return resText;
+        } catch {
+          // ignore
+        }
+      }
+    }
+    return error.message || "Failed to communicate with Edge Function";
+  };
+
+  const handleSignUp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedRole) return;
-    
-    // 10-digit phone validation
-    const phoneDigits = phone.replace(/\D/g, "");
-    if (phoneDigits.length !== 10) {
-      toast.error("Phone number must be exactly 10 digits");
+    if (!selectedRole) {
+      toast.error("Please select a role");
+      return;
+    }
+    if (!email || !password || !fullName) {
+      toast.error("Please fill in all fields");
       return;
     }
 
-    // Contractor must select occupation
-    if (selectedRole === "contractor" && !occupation) {
-      toast.error("Please select your occupation/trade");
-      return;
-    }
+    // Block the redirect useEffect while in OTP flow
+    isSigningUpRef.current = true;
 
     setIsLoading(true);
+
+    const cleanEmail = email.trim().toLowerCase();
+
+    // Check if an account with this email already exists in profiles
+    const { data: existingProfile } = await supabase
+      .from("profiles")
+      .select("id")
+      .ilike("email", cleanEmail)
+      .maybeSingle();
+
+    if (existingProfile) {
+      isSigningUpRef.current = false;
+      setIsLoading(false);
+      toast.error("An account with this email address already exists. Please log in instead.", { duration: 6000 });
+      setStep("login");
+      return;
+    }
+
     setEnteredOtp(["", "", "", "", "", ""]);
     setOtpTimer(60);
     setOtpError("");
 
-    try {
-      const result = await sendOtp(phoneDigits);
-      if (result.success) {
-        setGeneratedOtp(result.otp);
-        setStep("otp-verify");
-        toast.success(result.message, { duration: 10000 });
-      } else {
-        toast.error(result.message);
-      }
-    } catch (err) {
-      // Fallback: generate local OTP
-      const fallbackOtp = Math.floor(100000 + Math.random() * 900000).toString();
-      setGeneratedOtp(fallbackOtp);
-      setStep("otp-verify");
-      toast.success(`OTP: ${fallbackOtp} (SMS delivery pending)`, { duration: 15000 });
-    } finally {
-      setIsLoading(false);
+    // Call edge function to generate OTP and send via Resend
+    const { data, error } = await supabase.functions.invoke("send-email-otp", {
+      body: { action: "send", email: cleanEmail },
+    });
+
+    setIsLoading(false);
+
+    if (error || data?.error) {
+      isSigningUpRef.current = false;
+      const errMsg = await parseFunctionError(error, data);
+      toast.error(errMsg);
+      return;
     }
+
+    setStep("otp-verify");
+    toast.success(`Verification code sent to ${email}. Check your inbox!`, { duration: 8000 });
   };
 
-  const handleVerifyOtpAndSignup = async (e: React.FormEvent) => {
+  const handleVerifyEmailOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     const enteredCode = enteredOtp.join("");
     if (enteredCode.length !== 6) {
       setOtpError("Please enter all 6 digits.");
       return;
     }
-    if (enteredCode !== generatedOtp) {
-      setOtpError("Invalid OTP code. Please try again.");
-      toast.error("Incorrect verification code.");
-      return;
-    }
 
     setIsLoading(true);
+    setOtpError("");
 
-    const signupMeta: Record<string, string> = {
+    const metadata: Record<string, string> = {
       full_name: fullName,
-      phone,
-      role: selectedRole!
+      role: selectedRole!,
     };
-    
-    // Attach occupation for contractors
     if (selectedRole === "contractor" && occupation) {
-      signupMeta.occupation = occupation;
+      metadata.occupation = occupation;
     }
 
-    const { data, error } = await signUp(email, password, signupMeta);
-    
-    if (error) {
-      toast.error(error.message);
-      setIsLoading(false);
+    // Call edge function to verify OTP and create confirmed user
+    const { data, error } = await supabase.functions.invoke("send-email-otp", {
+      body: { action: "verify", email, otp: enteredCode, password, metadata },
+    });
+
+    setIsLoading(false);
+
+    if (error || data?.error) {
+      const msg = await parseFunctionError(error, data);
+      setOtpError(msg);
+      toast.error(msg);
       return;
     }
 
-    toast.success("Phone verified and account created! Please login to complete your profile.");
+    toast.success("Email verified! Account created. Please sign in.");
+    isSigningUpRef.current = false;
     setStep("login");
-    setIsLoading(false);
   };
 
-  const handleResendOtp = async () => {
-    const phoneDigits = phone.replace(/\D/g, "");
+  const handleResendEmailOtp = async () => {
     setEnteredOtp(["", "", "", "", "", ""]);
     setOtpTimer(60);
     setOtpError("");
     setIsLoading(true);
 
-    try {
-      const result = await sendOtp(phoneDigits);
-      if (result.success) {
-        setGeneratedOtp(result.otp);
-        toast.success(result.message, { duration: 10000 });
-      } else {
-        toast.error(result.message);
-      }
-    } catch (err) {
-      const fallbackOtp = Math.floor(100000 + Math.random() * 900000).toString();
-      setGeneratedOtp(fallbackOtp);
-      toast.success(`OTP: ${fallbackOtp} (SMS delivery pending)`, { duration: 15000 });
-    } finally {
-      setIsLoading(false);
+    const { data, error } = await supabase.functions.invoke("send-email-otp", {
+      body: { action: "send", email },
+    });
+
+    setIsLoading(false);
+
+    if (error || data?.error) {
+      const errMsg = await parseFunctionError(error, data);
+      toast.error(errMsg);
+    } else {
+      toast.success(`New verification code sent to ${email}`, { duration: 8000 });
     }
   };
 
@@ -308,27 +336,30 @@ const Auth = () => {
     <div className="min-h-screen bg-background flex">
       {/* Left branding panel */}
       <div className="hidden lg:flex lg:w-1/2 bg-primary relative overflow-hidden items-center justify-center p-12">
-        <div className="absolute inset-0 bg-gradient-to-br from-primary via-primary/90 to-accent/30" />
+        <div className="absolute inset-0 bg-gradient-to-br from-primary via-primary/95 to-[hsl(224,58%,18%)]" />
+        {/* Blue Tiles grid pattern */}
+        <div className="absolute inset-0 opacity-10 pointer-events-none" style={{
+          backgroundImage: `url("data:image/svg+xml,%3Csvg width='48' height='48' viewBox='0 0 48 48' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%2360a5fa' fill-opacity='0.4'%3E%3Cpath d='M0 0h24v24H0zM24 24h24v24H24z'/%3E%3Cpath d='M24 0h24v24H0zM0 24h24v24H0z' fill='%233b82f6' fill-opacity='0.2'/%3E%3C/g%3E%3C/svg%3E")`,
+        }} />
         <div className="relative z-10 text-primary-foreground max-w-lg">
-          <div className="flex items-center gap-3 mb-8">
-            <img src="/screww-logo.png" alt="SCREWW Logo" className="h-12 w-auto object-contain" />
-            <span className="font-display text-3xl font-extrabold tracking-tight">SCREWW</span>
+          <div className="flex items-center gap-1.5 mb-8 -ml-2">
+            <img src="/screww-logo.png" alt="SCREWW Logo" className="h-20 md:h-24 w-auto object-contain brightness-0 invert drop-shadow-md shrink-0" />
+            <span className="font-display text-3xl md:text-4xl font-black tracking-tight text-white">SCREWW</span>
           </div>
-          <h1 className="font-display text-4xl font-bold leading-tight mb-4">
+          <h1 className="font-display text-4xl font-bold leading-tight text-white mb-4">
             Build Smart.<br />Build Right.
           </h1>
-          <p className="text-lg text-primary-foreground/80 mb-8">
+          <p className="text-lg text-white/90 font-medium mb-8">
             From foundation to finish — find verified contractors, quality materials, and expert guidance all in one place.
           </p>
           <div className="space-y-4">
             {[
-              "10,000+ Verified Professionals",
               "Transparent Pricing & Reviews",
               "Secure & Trusted Platform",
             ].map((item) => (
               <div key={item} className="flex items-center gap-3">
-                <CheckCircle2 className="h-5 w-5 text-accent" />
-                <span className="text-primary-foreground/90">{item}</span>
+                <CheckCircle2 className="h-5 w-5 text-white" />
+                <span className="text-white font-medium">{item}</span>
               </div>
             ))}
           </div>
@@ -339,9 +370,9 @@ const Auth = () => {
       <div className="flex-1 flex items-center justify-center p-6 sm:p-12">
         <div className="w-full max-w-md">
           {/* Mobile logo */}
-          <div className="lg:hidden flex items-center gap-2.5 mb-8">
-            <img src="/screww-logo.png" alt="SCREWW Logo" className="h-9 w-auto object-contain" />
-            <span className="font-display text-xl font-extrabold tracking-tight">SCREWW</span>
+          <div className="lg:hidden flex items-center gap-1.5 mb-8 -ml-2">
+            <img src="/screww-logo.png" alt="SCREWW Logo" className="h-16 w-auto object-contain shrink-0" />
+            <span className="font-display text-2xl font-black tracking-tight">SCREWW</span>
           </div>
 
           <AnimatePresence mode="wait">
@@ -376,34 +407,11 @@ const Auth = () => {
                       <Input id="password" type="password" placeholder="••••••••" className="pl-10" value={password} onChange={(e) => setPassword(e.target.value)} required />
                     </div>
                   </div>
-                  <Button type="submit" className="w-full bg-accent text-accent-foreground hover:bg-accent/90 font-semibold" size="lg" disabled={isLoading}>
+                  <Button type="submit" className="w-full bg-primary text-primary-foreground hover:bg-primary/90 font-semibold" size="lg" disabled={isLoading}>
                     {isLoading ? "Signing in..." : "Continue"}
                     <ArrowRight className="ml-2 h-4 w-4" />
                   </Button>
                 </form>
-
-                <div className="relative my-6">
-                  <div className="absolute inset-0 flex items-center"><div className="w-full border-t border-border" /></div>
-                  <div className="relative flex justify-center text-xs"><span className="bg-background px-2 text-muted-foreground">or</span></div>
-                </div>
-
-                <Button
-                  variant="outline"
-                  className="w-full"
-                  size="lg"
-                  onClick={async () => {
-                    const { error } = await (supabase.auth as any).signInWithOAuth({
-                      provider: "google",
-                      options: {
-                        redirectTo: window.location.origin + "/auth",
-                      },
-                    });
-                    if (error) toast.error(error.message || "Google sign-in failed");
-                  }}
-                >
-                  <svg className="h-5 w-5 mr-2" viewBox="0 0 24 24"><path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z" fill="#4285F4"/><path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/><path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05"/><path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"/></svg>
-                  Continue with Google
-                </Button>
 
                 <div className="mt-6 flex items-center gap-3 rounded-lg bg-muted/50 p-3">
                   <Shield className="h-5 w-5 text-primary" />
@@ -446,15 +454,15 @@ const Auth = () => {
 
                   <button
                     onClick={() => { setSelectedRole("contractor"); setSignupSubStep(0); setStep("signup-form"); }}
-                    className="w-full flex items-center gap-4 p-5 rounded-xl border-2 border-border hover:border-accent hover:bg-accent/5 transition-all text-left group"
+                    className="w-full flex items-center gap-4 p-5 rounded-xl border-2 border-border hover:border-primary hover:bg-primary/5 transition-all text-left group"
                   >
-                    <div className="flex h-14 w-14 items-center justify-center rounded-xl bg-accent/10 group-hover:bg-accent/20 transition-colors shrink-0">
-                      <HardHat className="h-7 w-7 text-accent" />
+                    <div className="flex h-14 w-14 items-center justify-center rounded-xl bg-primary/10 group-hover:bg-primary/20 transition-colors shrink-0">
+                      <HardHat className="h-7 w-7 text-primary" />
                     </div>
                     <div>
                       <div className="flex items-center gap-2 mb-0.5">
                         <p className="font-display font-bold text-foreground">I am a Contractor / Professional</p>
-                        <Badge variant="outline" className="text-[9px] h-4 px-1.5 bg-accent/10 border-accent/20 text-accent uppercase font-bold tracking-tighter">Manual Review</Badge>
+                        <Badge variant="outline" className="text-[9px] h-4 px-1.5 bg-primary/10 border-primary/20 text-primary uppercase font-bold tracking-tighter">Manual Review</Badge>
                       </div>
                       <p className="text-sm text-muted-foreground">Get leads, showcase your work & grow</p>
                     </div>
@@ -463,15 +471,15 @@ const Auth = () => {
 
                   <button
                     onClick={() => { setSelectedRole("supplier"); setSignupSubStep(0); setStep("signup-form"); }}
-                    className="w-full flex items-center gap-4 p-5 rounded-xl border-2 border-border hover:border-amber-500 hover:bg-amber-500/5 transition-all text-left group"
+                    className="w-full flex items-center gap-4 p-5 rounded-xl border-2 border-border hover:border-primary hover:bg-primary/5 transition-all text-left group"
                   >
-                    <div className="flex h-14 w-14 items-center justify-center rounded-xl bg-amber-500/10 group-hover:bg-amber-500/20 transition-colors shrink-0">
-                      <Package className="h-7 w-7 text-amber-500" />
+                    <div className="flex h-14 w-14 items-center justify-center rounded-xl bg-primary/10 group-hover:bg-primary/20 transition-colors shrink-0">
+                      <Package className="h-7 w-7 text-primary" />
                     </div>
                     <div>
                       <div className="flex items-center gap-2 mb-0.5">
                         <p className="font-display font-bold text-foreground">I am a Material Supplier</p>
-                        <Badge variant="outline" className="text-[9px] h-4 px-1.5 bg-amber-500/10 border-amber-500/20 text-amber-600 uppercase font-bold tracking-tighter">Manual Review</Badge>
+                        <Badge variant="outline" className="text-[9px] h-4 px-1.5 bg-primary/10 border-primary/20 text-primary uppercase font-bold tracking-tighter">Manual Review</Badge>
                       </div>
                       <p className="text-sm text-muted-foreground">List products & manage bulk orders</p>
                     </div>
@@ -496,7 +504,7 @@ const Auth = () => {
                     ) : selectedRole === "contractor" ? (
                       <HardHat className="h-5 w-5 text-accent" />
                     ) : (
-                      <Package className="h-5 w-5 text-amber-500" />
+                      <Package className="h-5 w-5 text-primary" />
                     )}
                     <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                       {selectedRole === "homeowner" ? "Homeowner" : selectedRole === "contractor" ? "Contractor" : "Supplier"} Account
@@ -507,7 +515,7 @@ const Auth = () => {
                   </h2>
                 </div>
 
-                <form onSubmit={startOtpVerification} className="space-y-4">
+                <form onSubmit={handleSignUp} className="space-y-4">
                   
                   <div className="space-y-4">
                     <div className="space-y-2">
@@ -529,24 +537,6 @@ const Auth = () => {
                       <div className="relative">
                         <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
                         <Input id="signupPassword" type="password" placeholder="Min 6 characters" className="pl-10" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={6} />
-                      </div>
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="phone">Phone Number</Label>
-                      <div className="relative">
-                        <PhoneIcon className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-                        <Input 
-                          id="phone" 
-                          type="tel" 
-                          placeholder="9876543210" 
-                          className="pl-10" 
-                          value={phone} 
-                          onChange={(e) => {
-                            const val = e.target.value.replace(/\D/g, "").slice(0, 10);
-                            setPhone(val);
-                          }} 
-                          required 
-                        />
                       </div>
                     </div>
                   </div>
@@ -579,34 +569,10 @@ const Auth = () => {
                   )}
 
                   <Button type="submit" className="w-full bg-accent text-accent-foreground hover:bg-accent/90 font-semibold" size="lg" disabled={isLoading}>
-                    {isLoading ? "Processing..." : "Verify & Sign Up"}
-                    <ArrowRight className="ml-2 h-4 w-4" />
+                    {isLoading ? "Sending code..." : "Continue with Email"}
+                    <Mail className="ml-2 h-4 w-4" />
                   </Button>
                 </form>
-
-                <div className="relative my-6">
-                  <div className="absolute inset-0 flex items-center"><div className="w-full border-t border-border" /></div>
-                  <div className="relative flex justify-center text-xs"><span className="bg-background px-2 text-muted-foreground">or</span></div>
-                </div>
-
-                <Button
-                  variant="outline"
-                  className="w-full"
-                  size="lg"
-                  onClick={async () => {
-                    localStorage.setItem("oauth_signup_role", selectedRole || "homeowner");
-                    const { error } = await (supabase.auth as any).signInWithOAuth({
-                      provider: "google",
-                      options: {
-                        redirectTo: window.location.origin + "/auth",
-                      },
-                    });
-                    if (error) toast.error(error.message || "Google sign-in failed");
-                  }}
-                >
-                  <svg className="h-5 w-5 mr-2" viewBox="0 0 24 24"><path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z" fill="#4285F4"/><path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/><path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05"/><path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"/></svg>
-                  Sign up with Google
-                </Button>
 
                 <div className="mt-6 flex items-center gap-3 rounded-lg bg-muted/50 p-3">
                   <Shield className="h-5 w-5 text-primary" />
@@ -627,20 +593,22 @@ const Auth = () => {
                   <div className="flex items-center gap-2 mb-2">
                     <ShieldCheck className="h-5 w-5 text-accent animate-pulse" />
                     <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                      Security Verification
+                      Email Verification
                     </span>
                   </div>
                   <h2 className="font-display text-2xl font-bold text-foreground">
-                    Verify Phone Number
+                    Check your Email
                   </h2>
                   <p className="text-sm text-muted-foreground mt-1 leading-relaxed">
-                    We've sent a 6-digit verification code to <span className="font-semibold text-foreground">+91 {phone}</span>. Please enter it below.
+                    We've sent a 6-digit verification code to{" "}
+                    <span className="font-semibold text-foreground">{email}</span>.{" "}
+                    Please enter it below.
                   </p>
                 </div>
 
-                <form onSubmit={handleVerifyOtpAndSignup} className="space-y-6">
+                <form onSubmit={handleVerifyEmailOtp} className="space-y-6">
                   <div className="space-y-2">
-                    <Label className="text-center block text-sm font-semibold">Enter 6-Digit OTP</Label>
+                    <Label className="text-center block text-sm font-semibold">Enter 6-Digit Code</Label>
                     <div className="flex justify-between gap-2 max-w-xs mx-auto my-4">
                       {enteredOtp.map((digit, idx) => (
                         <input
@@ -681,7 +649,7 @@ const Auth = () => {
                   </div>
 
                   <Button type="submit" className="w-full bg-accent text-accent-foreground hover:bg-accent/90 font-semibold" size="lg" disabled={isLoading}>
-                    {isLoading ? "Verifying..." : "Verify & Sign Up"}
+                    {isLoading ? "Verifying..." : "Verify Email & Create Account"}
                     <ArrowRight className="ml-2 h-4 w-4" />
                   </Button>
                 </form>
@@ -693,13 +661,18 @@ const Auth = () => {
                     </p>
                   ) : (
                     <button 
-                      onClick={handleResendOtp}
+                      onClick={handleResendEmailOtp}
                       type="button"
                       className="text-primary font-semibold hover:underline"
                     >
                       Resend Verification Code
                     </button>
                   )}
+                </div>
+
+                <div className="mt-4 flex items-center gap-2 rounded-lg bg-muted/50 p-3">
+                  <Mail className="h-4 w-4 text-primary shrink-0" />
+                  <span className="text-xs text-muted-foreground">Check your spam/junk folder if you don't see it in your inbox.</span>
                 </div>
               </motion.div>
             )}

@@ -5,7 +5,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { trades, indianCities } from "@/data/seedData";
-import { Search, Star, MapPin, Phone, CheckCircle, Filter, ArrowRight, Loader2, Clock, AlertTriangle } from "lucide-react";
+import { Search, Star, MapPin, Phone, CheckCircle, Filter, ArrowRight, Loader2, Clock, AlertTriangle, HardHat } from "lucide-react";
 import { motion } from "framer-motion";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -86,7 +86,8 @@ const Contractors = () => {
       rawAreas: c.areas_served || [],
       experience: c.years_experience ? `${c.years_experience} years` : "New",
       verified: c.is_verified ? true : false,
-      image: c.contractor_portfolio?.[0]?.image_url || c.profiles?.avatar_url || "https://images.unsplash.com/photo-1541888086225-ee5137ff7fb0?auto=format&fit=crop&q=80&w=400",
+      bannerImage: c.contractor_portfolio?.[0]?.image_url || null,
+      avatarImage: c.profiles?.avatar_url || null,
       description: c.bio || "No description provided.",
       phone: c.profiles?.phone || "No phone listed"
     };
@@ -98,54 +99,63 @@ const Contractors = () => {
     const matchesTrade = selectedTrade === "All Trades" || c.trade.toLowerCase() === selectedTrade.toLowerCase();
     const matchesCity = city === "" || city === "All Cities" || 
       c.rawAreas.some((area: string) => area.toLowerCase().includes(city.toLowerCase()));
+
     return matchesSearch && matchesTrade && matchesCity;
   }).sort((a, b) => {
     const rA = a.rating === "New" ? 0 : parseFloat(a.rating);
     const rB = b.rating === "New" ? 0 : parseFloat(b.rating);
     
-    // Sort by rating first (Highest to Lowest)
     if (rB !== rA) return rB - rA;
-    
-    // Tie-breaker: review count (Most reviews first)
     return b.reviewCount - a.reviewCount;
   });
 
   return (
     <Layout>
-      <section className="bg-primary py-14 md:py-16">
-        <div className="container">
-          <h1 className="font-display text-3xl font-extrabold text-primary-foreground md:text-4xl">
-            Find Trusted Contractors
-          </h1>
-          <p className="mt-2 text-primary-foreground/60 text-lg">
-            Browse verified professionals for every construction need
-          </p>
-          <div className="mt-6 flex flex-col sm:flex-row items-center gap-2 rounded-2xl bg-card p-2 shadow-xl max-w-2xl">
-            <div className="flex w-full items-center flex-1">
-              <Search className="ml-3 h-5 w-5 text-muted-foreground shrink-0" />
-              <Input
-                placeholder="Search by name or trade..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0"
-              />
+      <section className="relative overflow-hidden bg-primary py-16 md:py-20">
+        <div className="absolute inset-0 bg-gradient-to-br from-primary via-primary/95 to-[hsl(224,58%,18%)]" />
+        {/* Blue Tiles grid pattern */}
+        <div className="absolute inset-0 opacity-10 pointer-events-none" style={{
+          backgroundImage: `url("data:image/svg+xml,%3Csvg width='48' height='48' viewBox='0 0 48 48' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%2360a5fa' fill-opacity='0.4'%3E%3Cpath d='M0 0h24v24H0zM24 24h24v24H24z'/%3E%3Cpath d='M24 0h24v24H24zM0 24h24v24H0z' fill='%233b82f6' fill-opacity='0.2'/%3E%3C/g%3E%3C/svg%3E")`,
+        }} />
+        <div className="container relative z-10">
+          <motion.div initial="hidden" animate="visible" variants={fadeUp}>
+            <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 py-1.5 text-sm text-white mb-4 backdrop-blur-sm">
+              <HardHat className="h-4 w-4 text-accent" /> Verified Trade Professionals
             </div>
-            <div className="hidden sm:block w-px h-8 bg-border"></div>
-            <div className="flex w-full items-center flex-1 border-t sm:border-t-0 pt-2 sm:pt-0">
-              <MapPin className="ml-3 h-5 w-5 text-muted-foreground shrink-0" />
-              <Select value={city} onValueChange={setCity}>
-                <SelectTrigger className="border-0 bg-transparent focus:ring-0 focus:ring-offset-0 w-full shadow-none">
-                  <SelectValue placeholder="City / Location..." />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="All Cities">All Cities</SelectItem>
-                  {indianCities.map((c) => (
-                    <SelectItem key={c} value={c}>{c}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+            <h1 className="font-display text-3xl font-extrabold tracking-tight text-white md:text-5xl lg:text-6xl leading-[1.1]">
+              Find Trusted <span className="text-accent">Contractors</span>
+            </h1>
+            <p className="mt-3 text-white/90 font-medium text-lg md:text-xl max-w-2xl leading-relaxed">
+              Browse verified professionals across all trades for every stage of your home construction.
+            </p>
+            
+            <div className="mt-8 flex flex-col sm:flex-row items-center gap-2 rounded-2xl bg-card p-2.5 shadow-2xl shadow-black/25 border border-border/80 max-w-2xl">
+              <div className="flex w-full items-center flex-1">
+                <Search className="ml-3 h-5 w-5 text-muted-foreground shrink-0" />
+                <Input
+                  placeholder="Search by name or trade..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 text-foreground font-medium"
+                />
+              </div>
+              <div className="hidden sm:block w-px h-8 bg-border"></div>
+              <div className="flex w-full items-center flex-1 border-t sm:border-t-0 pt-2 sm:pt-0">
+                <MapPin className="ml-3 h-5 w-5 text-muted-foreground shrink-0" />
+                <Select value={city} onValueChange={setCity}>
+                  <SelectTrigger className="border-0 bg-transparent focus:ring-0 focus:ring-offset-0 w-full shadow-none text-foreground font-medium">
+                    <SelectValue placeholder="City / Location..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="All Cities">All Cities</SelectItem>
+                    {indianCities.map((c) => (
+                      <SelectItem key={c} value={c}>{c}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
-          </div>
+          </motion.div>
         </div>
       </section>
 
@@ -171,56 +181,6 @@ const Contractors = () => {
 
         <p className="mb-5 text-sm text-muted-foreground font-medium">{filtered.length} contractors found</p>
 
-        <motion.div initial="hidden" animate="visible" variants={{ visible: { transition: { staggerChildren: 0.08 } } }} className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-          {filtered.map((c) => (
-            <motion.div key={c.id} variants={fadeUp}>
-              <Card className="overflow-hidden border shadow-sm hover:shadow-lg transition-all duration-300 hover:-translate-y-1">
-                <CardContent className="p-6">
-                  <div className="flex items-center gap-4">
-                    <img src={c.image} alt={c.name} className="h-16 w-16 rounded-xl object-cover shadow-sm" />
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <h3 className="font-display font-bold text-foreground truncate">{c.name}</h3>
-                        {c.verified ? (
-                          <span className="flex items-center gap-0.5 rounded-md bg-green-100 px-1.5 py-0.5 text-[10px] font-bold text-green-700 uppercase tracking-wider shrink-0">
-                            <CheckCircle className="h-3 w-3" /> Verified
-                          </span>
-                        ) : (
-                          <span className="flex items-center gap-0.5 rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 uppercase tracking-wider shrink-0">
-                            <AlertTriangle className="h-3 w-3" /> Unverified
-                          </span>
-                        )}
-                        <span className="flex items-center gap-0.5 rounded-md bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-700 uppercase tracking-wider shrink-0">
-                          <Clock className="h-3 w-3" /> Available
-                        </span>
-                      </div>
-                      <p className="text-sm text-accent font-semibold">{c.trade}</p>
-                      <p className="text-xs text-muted-foreground">{c.experience} experience</p>
-                    </div>
-                  </div>
-                  <div className="mt-4 flex items-center gap-4 text-sm text-muted-foreground">
-                    <span className="flex items-center gap-1 font-medium">
-                      <Star className="h-4 w-4 fill-accent text-accent" /> {c.rating}
-                      <span className="text-xs font-normal">({c.reviewCount})</span>
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <MapPin className="h-3 w-3" /> {c.location}
-                    </span>
-                  </div>
-                  <p className="mt-3 text-sm text-muted-foreground line-clamp-2 leading-relaxed">{c.description}</p>
-                  <div className="mt-5 flex gap-2">
-                    <Link to={`/contractor/${c.id}`} className="flex-1">
-                      <Button size="sm" className="w-full bg-accent text-accent-foreground hover:bg-accent/90 font-semibold shadow-sm shadow-accent/20">
-                        View Profile <ArrowRight className="ml-1 h-3 w-3" />
-                      </Button>
-                    </Link>
-                  </div>
-                </CardContent>
-              </Card>
-            </motion.div>
-          ))}
-        </motion.div>
-
         {isLoading ? (
           <Loading message="Loading verified contractors..." className="py-24" />
         ) : filtered.length === 0 ? (
@@ -230,7 +190,85 @@ const Contractors = () => {
               Clear Filters
             </Button>
           </div>
-        ) : null}
+        ) : (
+          <motion.div initial="hidden" animate="visible" variants={{ visible: { transition: { staggerChildren: 0.08 } } }} className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+            {filtered.map((c) => (
+              <motion.div key={c.id} variants={fadeUp}>
+              <Card className="group overflow-hidden border shadow-sm hover:shadow-lg transition-all duration-300 hover:-translate-y-1">
+                {c.bannerImage ? (
+                  <div className="relative h-28 w-full overflow-hidden bg-muted">
+                    <img 
+                      src={c.bannerImage} 
+                      alt={c.name} 
+                      className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105" 
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
+                    {c.avatarImage && (
+                      <img 
+                        src={c.avatarImage} 
+                        alt={c.name} 
+                        className="absolute bottom-2 left-4 h-12 w-12 rounded-xl object-cover shadow-md border-2 border-white bg-card" 
+                      />
+                    )}
+                  </div>
+                ) : (
+                  <div className="pt-6 px-6 flex items-center gap-3">
+                    {c.avatarImage ? (
+                      <img 
+                        src={c.avatarImage} 
+                        alt={c.name} 
+                        className="h-12 w-12 rounded-xl object-cover shadow-sm border border-border shrink-0" 
+                      />
+                    ) : (
+                      <div className="h-12 w-12 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center font-bold text-primary text-lg shrink-0">
+                        {c.name.charAt(0).toUpperCase()}
+                      </div>
+                    )}
+                  </div>
+                )}
+                <CardContent className={`${c.bannerImage ? "pt-4" : "pt-2"} px-6 pb-6`}>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="font-display font-bold text-foreground truncate">{c.name}</h3>
+                      {c.verified ? (
+                        <span className="flex items-center gap-0.5 rounded-md bg-emerald-500/15 text-emerald-600 border border-emerald-500/30 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0">
+                          <CheckCircle className="h-3 w-3 text-emerald-600" /> Verified
+                        </span>
+                      ) : (
+                        <span className="flex items-center gap-0.5 rounded-md bg-blue-500/15 text-blue-600 border border-blue-500/30 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0">
+                          <AlertTriangle className="h-3 w-3 text-blue-600" /> Unverified
+                        </span>
+                      )}
+                      <span className="flex items-center gap-0.5 rounded-md bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-primary uppercase tracking-wider shrink-0">
+                        <Clock className="h-3 w-3" /> Available
+                      </span>
+                    </div>
+                    <p className="text-sm text-primary font-semibold mt-1">{c.trade}</p>
+                    <p className="text-xs text-muted-foreground">{c.experience} experience</p>
+                  </div>
+                  <div className="mt-4 flex items-center gap-4 text-sm text-muted-foreground">
+                    <span className="flex items-center gap-1 font-medium">
+                      <Star className="h-4 w-4 fill-primary text-primary" /> {c.rating}
+                      <span className="text-xs font-normal">({c.reviewCount})</span>
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <MapPin className="h-3 w-3" /> {c.location}
+                    </span>
+                  </div>
+                  <p className="mt-3 text-sm text-muted-foreground line-clamp-2 leading-relaxed">{c.description}</p>
+                  <div className="mt-5 flex gap-2">
+                    <Link to={`/contractor/${c.id}`} className="flex-1">
+                      <Button size="sm" className="w-full bg-primary text-primary-foreground hover:bg-primary/90 font-semibold shadow-sm shadow-primary/20">
+                        View Profile <ArrowRight className="ml-1 h-3 w-3" />
+                      </Button>
+                    </Link>
+                  </div>
+                </CardContent>
+              </Card>
+            </motion.div>
+            ))}
+          </motion.div>
+        )}
       </div>
     </Layout>
   );

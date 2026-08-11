@@ -248,7 +248,7 @@ const HomeownerDashboard = () => {
               <div className="grid gap-6 md:grid-cols-2">
                 {activeRequests.map((req) => (
                   <Card key={req.id} className="overflow-hidden border-none shadow-lg shadow-black/5 hover:shadow-xl transition-shadow">
-                    <div className={`h-1.5 w-full ${req.status === 'pending' ? 'bg-amber-400' : 'bg-primary'}`} />
+                    <div className={`h-1.5 w-full ${req.status === 'pending' ? 'bg-primary/40' : 'bg-primary'}`} />
                     <CardHeader>
                       <div className="flex justify-between items-start">
                         <div>
@@ -257,7 +257,7 @@ const HomeownerDashboard = () => {
                           </Badge>
                           <CardTitle className="text-xl">{req.contractor_profiles.business_name}</CardTitle>
                         </div>
-                        <Badge className={`${req.status === 'pending' ? 'bg-amber-100 text-amber-800' : 'bg-primary/10 text-primary'} border-none`}>
+                        <Badge className={`${req.status === 'pending' ? 'bg-primary/10 text-primary' : 'bg-primary/10 text-primary'} border-none`}>
                           {req.status.replace("_", " ")}
                         </Badge>
                       </div>
@@ -292,7 +292,7 @@ const HomeownerDashboard = () => {
 
                   return (
                     <Card key={inq.id} className="overflow-hidden border-none shadow-lg shadow-black/5 hover:shadow-xl transition-shadow">
-                      <div className={`h-1.5 w-full ${inq.status === 'pending' ? 'bg-amber-400' : 'bg-primary'}`} />
+                      <div className={`h-1.5 w-full ${inq.status === 'pending' ? 'bg-primary/40' : 'bg-primary'}`} />
                       <CardHeader>
                         <div className="flex justify-between items-start">
                           <div>
@@ -301,7 +301,7 @@ const HomeownerDashboard = () => {
                             </Badge>
                             <CardTitle className="text-xl">{inq.supplier_profiles?.business_name || "Supplier"}</CardTitle>
                           </div>
-                          <Badge className={`${inq.status === 'pending' ? 'bg-amber-100 text-amber-800' : 'bg-primary/10 text-primary'} border-none`}>
+                          <Badge className={`${inq.status === 'pending' ? 'bg-primary/10 text-primary' : 'bg-primary/10 text-primary'} border-none`}>
                             {inq.status.replace("_", " ")}
                           </Badge>
                         </div>
@@ -314,12 +314,12 @@ const HomeownerDashboard = () => {
 
                         {inq.status !== 'pending' && (
                           hasReview ? (
-                            <div className="bg-emerald-50 p-4 rounded-xl border border-emerald-100">
-                              <div className="flex items-center gap-1 mb-2 text-emerald-700">
+                            <div className="bg-primary/5 p-4 rounded-xl border border-primary/10">
+                              <div className="flex items-center gap-1 mb-2 text-primary">
                                 <CheckCircle2 className="h-4 w-4" />
                                 <span className="text-xs font-bold uppercase tracking-wider">Feedback Submitted</span>
                               </div>
-                              <p className="text-sm text-emerald-800 italic">"{(review as any).feedback}"</p>
+                              <p className="text-sm text-primary italic">"{(review as any).feedback}"</p>
                             </div>
                           ) : (
                             <Button 
@@ -359,7 +359,7 @@ const HomeownerDashboard = () => {
                   
                   return (
                     <Card key={req.id} className="overflow-hidden border-none shadow-lg shadow-black/5">
-                      <div className="h-1.5 w-full bg-emerald-500" />
+                      <div className="h-1.5 w-full bg-primary" />
                       <CardHeader>
                         <div className="flex justify-between items-start">
                           <div>
@@ -368,24 +368,24 @@ const HomeownerDashboard = () => {
                             </Badge>
                             <CardTitle className="text-xl">{req.contractor_profiles.business_name}</CardTitle>
                           </div>
-                          <Badge className="bg-emerald-100 text-emerald-800 border-none">Completed</Badge>
+                          <Badge className="bg-primary/10 text-primary border-none">Completed</Badge>
                         </div>
                       </CardHeader>
                       <CardContent>
                         <p className="text-sm text-muted-foreground mb-6 line-clamp-2">{req.description}</p>
                         
                         {hasReview ? (
-                          <div className="bg-emerald-50 p-4 rounded-xl border border-emerald-100">
-                            <div className="flex items-center gap-1 mb-2 text-emerald-700">
+                          <div className="bg-primary/5 p-4 rounded-xl border border-primary/10">
+                            <div className="flex items-center gap-1 mb-2 text-primary">
                               <CheckCircle2 className="h-4 w-4" />
                               <span className="text-xs font-bold uppercase tracking-wider">Feedback Submitted</span>
                             </div>
                             <div className="flex gap-0.5 mb-2">
                               {[...Array(5)].map((_, i) => (
-                                <Star key={i} className={`h-3 w-3 ${i < (review as any).rating ? 'fill-emerald-500 text-emerald-500' : 'text-emerald-200'}`} />
+                                <Star key={i} className={`h-3 w-3 ${i < (review as any).rating ? 'fill-emerald-500 text-primary' : 'text-primary/20'}`} />
                               ))}
                             </div>
-                            <p className="text-sm text-emerald-800 italic">"{(review as any).feedback}"</p>
+                            <p className="text-sm text-primary italic">"{(review as any).feedback}"</p>
                           </div>
                         ) : (
                           <Button 

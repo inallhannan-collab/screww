@@ -173,6 +173,9 @@ const ContractorProfile = () => {
       {/* Hero Section */}
       <section className="relative bg-primary pt-12 pb-24 md:pt-16 md:pb-32 overflow-hidden">
         <div className="absolute inset-0 bg-gradient-to-br from-primary via-primary to-[hsl(224,58%,22%)]" />
+        <div className="absolute inset-0 opacity-[0.04]" style={{
+          backgroundImage: `url("data:image/svg+xml,%3Csvg width='40' height='40' viewBox='0 0 40 40' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%23ffffff' fill-opacity='1'%3E%3Cpath d='M20 20h20v20H20zM0 0h20v20H0z'/%3E%3C/g%3E%3C/svg%3E")`,
+        }} />
         <div className="container relative z-10">
           <Button 
             variant="ghost" 
@@ -194,11 +197,11 @@ const ContractorProfile = () => {
                 className="w-32 h-32 md:w-40 md:h-40 rounded-2xl object-cover border-4 border-white/10 shadow-2xl"
               />
               {contractor.is_verified ? (
-                <div className="absolute -bottom-3 -right-3 bg-green-500 text-white rounded-full p-2 shadow-lg border-2 border-primary" title="Verified Professional">
+                <div className="absolute -bottom-3 -right-3 bg-primary text-white rounded-full p-2 shadow-lg border-2 border-primary" title="Verified Professional">
                   <CheckCircle className="h-5 w-5" />
                 </div>
               ) : (
-                <div className="absolute -bottom-3 -right-3 bg-amber-500 text-white rounded-full p-2 shadow-lg border-2 border-primary" title="Unverified Professional">
+                <div className="absolute -bottom-3 -right-3 bg-primary text-white rounded-full p-2 shadow-lg border-2 border-primary" title="Unverified Professional">
                   <AlertTriangle className="h-5 w-5" />
                 </div>
               )}
@@ -367,18 +370,18 @@ const ContractorProfile = () => {
 
                     <div>
                       <h3 className="text-xl font-bold flex items-center gap-2 mb-6">
-                        <Award className="h-5 w-5 text-emerald-500" /> Completed Work
+                        <Award className="h-5 w-5 text-primary" /> Completed Work
                       </h3>
                       {completedProjects.length > 0 ? (
                         <div className="space-y-4">
                           {completedProjects.map(p => (
-                            <div key={p.id} className="p-5 rounded-2xl bg-emerald-50/30 border border-emerald-100 hover:bg-emerald-50 transition-colors">
+                            <div key={p.id} className="p-5 rounded-2xl bg-primary/5 border border-primary/15 hover:bg-primary/10 transition-colors">
                               <div className="flex justify-between items-start mb-2">
                                 <h4 className="font-bold text-foreground leading-tight">{p.title}</h4>
-                                <Badge variant="secondary" className="bg-emerald-100 text-emerald-700 text-[10px] uppercase tracking-wider">Completed</Badge>
+                                <Badge variant="secondary" className="bg-primary/10 text-primary text-[10px] uppercase tracking-wider">Completed</Badge>
                               </div>
                               <p className="text-sm text-muted-foreground line-clamp-2 mb-3">{p.description}</p>
-                              <div className="flex items-center gap-1 text-xs text-emerald-600 font-bold">
+                              <div className="flex items-center gap-1 text-xs text-primary font-bold">
                                 <CheckCircle className="h-3 w-3" /> Successfully Delivered
                               </div>
                             </div>
@@ -476,7 +479,7 @@ const ContractorProfile = () => {
                   disabled={isRequestingConsultation || hasRequestedConsultation}
                   className={`w-full font-bold h-12 rounded-xl mt-6 transition-all ${
                     hasRequestedConsultation 
-                      ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-100 cursor-default" 
+                      ? "bg-primary/10 text-primary hover:bg-primary/10 cursor-default" 
                       : "bg-primary text-primary-foreground"
                   }`}
                 >

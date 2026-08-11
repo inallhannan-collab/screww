@@ -379,7 +379,7 @@ export default function SupplierDashboard() {
     return (
       <Layout>
         <div className="flex h-[60vh] items-center justify-center">
-          <div className="h-8 w-8 animate-spin rounded-full border-4 border-amber-500 border-t-transparent"></div>
+          <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent"></div>
         </div>
       </Layout>
     );
@@ -391,7 +391,7 @@ export default function SupplierDashboard() {
         <div className="container max-w-4xl py-12 px-4 text-center">
           <h1 className="font-display text-3xl font-bold mb-4">Welcome to SCREWW Suppliers</h1>
           <p className="text-muted-foreground mb-8">It looks like you haven't completed your onboarding yet.</p>
-          <Button onClick={() => navigate("/supplier-onboarding")} className="bg-amber-500 hover:bg-amber-600">
+          <Button onClick={() => navigate("/supplier-onboarding")} className="bg-primary hover:bg-primary/90">
             Complete Profile Setup
           </Button>
         </div>
@@ -402,10 +402,10 @@ export default function SupplierDashboard() {
   if (profile.approval_status !== "approved") {
     const isBlocked = profile.approval_status === "blocked";
     const isRejected = profile.approval_status === "rejected";
-    const cardBg = (isBlocked || isRejected) ? "border-red-500/20 bg-red-500/5" : "border-amber-500/20 bg-amber-500/5";
-    const iconBg = (isBlocked || isRejected) ? "bg-red-100" : "bg-amber-100";
-    const iconColor = (isBlocked || isRejected) ? "text-red-600" : "text-amber-600";
-    const statusBg = (isBlocked || isRejected) ? "text-red-600 bg-red-100" : "text-amber-600 bg-amber-100";
+    const cardBg = (isBlocked || isRejected) ? "border-primary/30 bg-primary/5 border-dashed" : "border-primary/20 bg-primary/5";
+    const iconBg = (isBlocked || isRejected) ? "bg-primary/10" : "bg-primary/10";
+    const iconColor = (isBlocked || isRejected) ? "text-primary" : "text-primary";
+    const statusBg = (isBlocked || isRejected) ? "text-primary bg-primary/10" : "text-primary bg-primary/10";
 
     return (
       <Layout>
@@ -442,25 +442,37 @@ export default function SupplierDashboard() {
   return (
     <Layout>
       <div className="container max-w-6xl py-8 px-4">
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
-          <div>
-            <h1 className="font-display text-3xl font-bold tracking-tight text-foreground">Supplier Dashboard</h1>
-            <p className="text-muted-foreground mt-1 text-lg">Welcome back, {profile.business_name}</p>
-          </div>
-          
-          <div className="flex gap-2">
-            <Button 
+        <div className="relative overflow-hidden rounded-3xl bg-primary p-8 md:p-10 mb-8 shadow-2xl text-primary-foreground border border-primary-foreground/10">
+          <div className="absolute inset-0 bg-gradient-to-br from-primary via-primary to-[hsl(224,58%,22%)]" />
+          <div className="absolute inset-0 opacity-[0.04]" style={{
+            backgroundImage: `url("data:image/svg+xml,%3Csvg width='40' height='40' viewBox='0 0 40 40' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%23ffffff' fill-opacity='1'%3E%3Cpath d='M20 20h20v20H20zM0 0h20v20H0z'/%3E%3C/g%3E%3C/svg%3E")`,
+          }} />
+          <div className="relative z-10 flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
+            <div>
+              <div className="inline-flex items-center gap-2 rounded-full border border-primary-foreground/20 bg-primary-foreground/10 px-4 py-1 text-sm text-primary-foreground/80 mb-3 backdrop-blur-sm">
+                <Package className="h-4 w-4 text-accent" /> Supplier Portal
+              </div>
+              <h1 className="font-display text-3xl font-extrabold tracking-tight text-primary-foreground md:text-4xl">
+                Supplier <span className="text-accent">Dashboard</span>
+              </h1>
+              <p className="text-primary-foreground/80 mt-1 text-lg">
+                Welcome back, <span className="font-semibold text-white">{profile.business_name}</span>
+              </p>
+            </div>
+            
+            <div className="flex flex-wrap gap-3">
+              <Button 
                 variant="outline" 
                 onClick={() => setEditingProfile(true)}
-                className="h-12 rounded-xl border-amber-500 text-amber-600 hover:bg-amber-50 px-6 font-bold"
-            >
+                className="h-12 rounded-xl border-primary-foreground/30 bg-primary-foreground/10 text-primary-foreground hover:bg-primary-foreground/20 px-6 font-bold backdrop-blur-sm"
+              >
                 <Edit className="mr-2 h-5 w-5" /> Edit Profile
-            </Button>
-            <Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
+              </Button>
+              <Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
                 <DialogTrigger asChild>
-                <Button className="bg-amber-500 hover:bg-amber-600 text-white shadow-lg shadow-amber-500/20 px-6 h-12 rounded-xl font-bold">
+                  <Button className="bg-accent text-accent-foreground hover:bg-accent/90 shadow-lg shadow-accent/25 px-6 h-12 rounded-xl font-bold">
                     <Plus className="mr-2 h-5 w-5" /> Add New Product
-                </Button>
+                  </Button>
                 </DialogTrigger>
                 <DialogContent className="sm:max-w-md bg-white border-2">
                   <DialogHeader>
@@ -472,19 +484,19 @@ export default function SupplierDashboard() {
                   <div className="py-6">
                     <Label htmlFor="material-select" className="text-sm font-bold mb-3 block">Construction Material</Label>
                     <Select value={selectedMaterial} onValueChange={setSelectedMaterial}>
-                      <SelectTrigger id="material-select" className="w-full h-12 border-2 rounded-xl focus:ring-amber-500">
+                      <SelectTrigger id="material-select" className="w-full h-12 border-2 rounded-xl focus:ring-primary">
                         <SelectValue placeholder="Choose a material..." />
                       </SelectTrigger>
                       <SelectContent className="bg-white border-2">
                         {POSSIBLE_MATERIALS.filter(m => !materials.some(exist => exist.name === m.name)).map((m) => (
-                          <SelectItem key={m.name} value={m.name} className="hover:bg-amber-50 cursor-pointer py-3 px-4">
+                          <SelectItem key={m.name} value={m.name} className="hover:bg-primary/10 cursor-pointer py-3 px-4">
                             {m.name}
                           </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
                     {materials.length >= POSSIBLE_MATERIALS.length && (
-                      <p className="text-xs text-amber-600 mt-2 font-medium">All common materials are already in your list.</p>
+                      <p className="text-xs text-primary mt-2 font-medium">All common materials are already in your list.</p>
                     )}
                   </div>
                   <DialogFooter className="gap-2">
@@ -492,7 +504,7 @@ export default function SupplierDashboard() {
                     <Button 
                       onClick={handleAddMaterial} 
                       disabled={!selectedMaterial || isAddingMaterial}
-                      className="bg-amber-500 hover:bg-amber-600 text-white font-bold h-12 px-8 rounded-xl shadow-lg shadow-amber-500/20"
+                      className="bg-primary hover:bg-primary/90 text-white font-bold h-12 px-8 rounded-xl shadow-lg shadow-primary/20"
                     >
                       {isAddingMaterial ? <Loader2 className="h-5 w-5 animate-spin mr-2" /> : null}
                       Add to Inventory
@@ -502,6 +514,7 @@ export default function SupplierDashboard() {
             </Dialog>
           </div>
         </div>
+      </div>
 
         <div className="grid gap-6 md:grid-cols-2 mb-8">
           <Card className="hover:shadow-md transition-shadow">
@@ -518,7 +531,7 @@ export default function SupplierDashboard() {
           <Card className="hover:shadow-md transition-shadow">
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
               <CardTitle className="text-sm font-medium">Average Rating</CardTitle>
-              <Star className="h-4 w-4 text-amber-500 fill-amber-500" />
+              <Star className="h-4 w-4 text-primary fill-primary" />
             </CardHeader>
             <CardContent>
               <div className="text-2xl font-bold">
@@ -536,14 +549,14 @@ export default function SupplierDashboard() {
           <Card className="md:col-span-8 shadow-md border-none overflow-hidden">
             <CardHeader className="bg-muted/30 border-b">
               <CardTitle className="flex items-center gap-2 text-xl">
-                <Package className="h-5 w-5 text-amber-500" /> Material Inventory
+                <Package className="h-5 w-5 text-primary" /> Material Inventory
               </CardTitle>
               <CardDescription>Manage your available construction supplies and stock status</CardDescription>
             </CardHeader>
             <CardContent className="p-0">
               {isLoadingMaterials ? (
                 <div className="py-20 text-center">
-                  <Loader2 className="h-8 w-8 animate-spin text-amber-500 mx-auto mb-2" />
+                  <Loader2 className="h-8 w-8 animate-spin text-primary mx-auto mb-2" />
                   <p className="text-sm text-muted-foreground">Loading your inventory...</p>
                 </div>
               ) : materials.length > 0 ? (
@@ -551,13 +564,13 @@ export default function SupplierDashboard() {
                   {materials.map((m) => (
                     <div key={m.id} className="p-4 md:p-6 flex items-center justify-between group hover:bg-muted/20 transition-colors">
                       <div className="flex items-center gap-4">
-                        <div className={`p-3 rounded-2xl ${m.is_out_of_stock ? 'bg-muted text-muted-foreground' : 'bg-amber-50 text-amber-600'}`}>
+                        <div className={`p-3 rounded-2xl ${m.is_out_of_stock ? 'bg-muted text-muted-foreground' : 'bg-primary/10 text-primary'}`}>
                           <Package className="h-6 w-6" />
                         </div>
                         <div>
                           <h4 className="font-bold text-foreground text-lg">{m.name}</h4>
                           <div className="flex items-center gap-2 mt-1">
-                            <Badge variant={m.is_out_of_stock ? "secondary" : "outline"} className={m.is_out_of_stock ? "" : "text-emerald-600 bg-emerald-50 border-emerald-100"}>
+                            <Badge variant={m.is_out_of_stock ? "secondary" : "outline"} className={m.is_out_of_stock ? "" : "text-primary bg-primary/10 border-primary/20"}>
                               {m.is_out_of_stock ? "Out of Stock" : "In Stock"}
                             </Badge>
                             <span className="text-xs text-muted-foreground">Updated {new Date(m.updated_at).toLocaleDateString()}</span>
@@ -571,7 +584,7 @@ export default function SupplierDashboard() {
                             id={`stock-${m.id}`} 
                             checked={!m.is_out_of_stock} 
                             onCheckedChange={() => handleToggleStock(m.id, m.is_out_of_stock)}
-                            className="data-[state=checked]:bg-emerald-500"
+                            className="data-[state=checked]:bg-primary"
                           />
                         </div>
                         <Button 
@@ -592,8 +605,8 @@ export default function SupplierDashboard() {
                     <Package className="h-8 w-8 text-muted-foreground/50" />
                   </div>
                   <h3 className="text-lg font-bold mb-1">Your inventory is empty</h3>
-                  <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 mb-4 max-w-xs mx-auto">
-                    <p className="text-xs text-amber-800 font-bold flex items-center gap-2">
+                  <div className="bg-primary/10 border border-primary/20 rounded-xl p-3 mb-4 max-w-xs mx-auto">
+                    <p className="text-xs text-primary font-bold flex items-center gap-2">
                       <AlertCircle className="h-4 w-4 shrink-0" />
                       Profiles with zero materials are hidden from the marketplace.
                     </p>
@@ -604,7 +617,7 @@ export default function SupplierDashboard() {
                   <Button 
                     variant="outline" 
                     onClick={() => setIsAddDialogOpen(true)}
-                    className="border-amber-500 text-amber-500 hover:bg-amber-50 rounded-xl font-bold"
+                    className="border-primary text-primary hover:bg-primary/10 rounded-xl font-bold"
                   >
                     Add Your First Product
                   </Button>
@@ -615,7 +628,7 @@ export default function SupplierDashboard() {
           
           <div className="md:col-span-4 space-y-6">
             <Card className="border-none shadow-md">
-              <CardHeader className="border-b bg-amber-50/50">
+              <CardHeader className="border-b bg-primary/10/50">
                 <CardTitle className="text-lg">Inventory Summary</CardTitle>
               </CardHeader>
               <CardContent className="p-6 space-y-4">
@@ -624,18 +637,18 @@ export default function SupplierDashboard() {
                   <span className="font-bold text-lg">{materials.length}</span>
                 </div>
                 <div className="flex justify-between items-center py-2 border-b border-dashed">
-                  <span className="text-sm font-medium text-emerald-600">Available</span>
-                  <span className="font-bold text-lg text-emerald-600">{materials.filter(m => !m.is_out_of_stock).length}</span>
+                  <span className="text-sm font-medium text-primary">Available</span>
+                  <span className="font-bold text-lg text-primary">{materials.filter(m => !m.is_out_of_stock).length}</span>
                 </div>
                 <div className="flex justify-between items-center py-2 border-b border-dashed">
-                  <span className="text-sm font-medium text-amber-600">Out of Stock</span>
-                  <span className="font-bold text-lg text-amber-600">{materials.filter(m => m.is_out_of_stock).length}</span>
+                  <span className="text-sm font-medium text-primary">Out of Stock</span>
+                  <span className="font-bold text-lg text-primary">{materials.filter(m => m.is_out_of_stock).length}</span>
                 </div>
                 
                 {materials.filter(m => m.is_out_of_stock).length > 0 && (
-                  <div className="mt-4 p-4 bg-amber-50 rounded-xl border border-amber-100 flex items-start gap-4">
-                    <AlertCircle className="h-5 w-5 text-amber-600 mt-0.5" />
-                    <div className="text-xs leading-relaxed text-amber-800">
+                  <div className="mt-4 p-4 bg-primary/10 rounded-xl border border-amber-100 flex items-start gap-4">
+                    <AlertCircle className="h-5 w-5 text-primary mt-0.5" />
+                    <div className="text-xs leading-relaxed text-primary">
                       <strong>Restock Reminder:</strong> {materials.filter(m => m.is_out_of_stock).length} products are marked as out of stock. Update status once back in inventory.
                     </div>
                   </div>
@@ -649,7 +662,7 @@ export default function SupplierDashboard() {
           <Card className="col-span-1 border-none shadow-md bg-white">
             <CardHeader className="bg-muted/30 border-b">
               <CardTitle className="flex items-center gap-2">
-                <Building2 className="h-5 w-5 text-amber-500" /> Business Profile
+                <Building2 className="h-5 w-5 text-primary" /> Business Profile
               </CardTitle>
               <CardDescription>Your registered business details</CardDescription>
             </CardHeader>
@@ -661,7 +674,7 @@ export default function SupplierDashboard() {
                 </div>
                 <div>
                   <p className="text-sm text-muted-foreground">Status</p>
-                  <Badge variant="outline" className="capitalize text-amber-600 border-amber-500/30">
+                  <Badge variant="outline" className="capitalize text-primary border-primary/30">
                     {profile.approval_status}
                   </Badge>
                 </div>
@@ -681,7 +694,7 @@ export default function SupplierDashboard() {
                     href={profile.verification_docs_url} 
                     target="_blank" 
                     rel="noreferrer" 
-                    className="text-sm text-amber-600 underline hover:text-amber-700"
+                    className="text-sm text-primary underline hover:text-primary"
                   >
                     View Uploaded Document
                   </a>
@@ -695,11 +708,11 @@ export default function SupplierDashboard() {
               <div className="flex items-center justify-between">
                 <div>
                   <CardTitle className="flex items-center gap-2 text-xl">
-                    <Mail className="h-5 w-5 text-amber-500" /> Recent Requests & Inquiries
+                    <Mail className="h-5 w-5 text-primary" /> Recent Requests & Inquiries
                   </CardTitle>
                   <CardDescription>Messages from contractors and homeowners looking for supplies</CardDescription>
                 </div>
-                <Badge variant="outline" className="bg-amber-50 text-amber-600 border-amber-200">
+                <Badge variant="outline" className="bg-primary/10 text-primary border-primary/20">
                   {requests.filter(r => r.status === 'pending').length} New
                 </Badge>
               </div>
@@ -707,15 +720,15 @@ export default function SupplierDashboard() {
             <CardContent className="p-0">
               {isLoadingRequests ? (
                 <div className="py-20 text-center">
-                  <Loader2 className="h-8 w-8 animate-spin text-amber-500 mx-auto mb-2" />
+                  <Loader2 className="h-8 w-8 animate-spin text-primary mx-auto mb-2" />
                   <p className="text-sm text-muted-foreground">Loading inquiries...</p>
                 </div>
               ) : requests.length > 0 ? (
                 <div className="divide-y">
                   {requests.map((request) => (
-                    <div key={request.id} className={`p-4 md:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 transition-colors ${request.status === 'pending' ? 'bg-amber-50/30' : 'hover:bg-muted/10'}`}>
+                    <div key={request.id} className={`p-4 md:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 transition-colors ${request.status === 'pending' ? 'bg-primary/10/30' : 'hover:bg-muted/10'}`}>
                       <div className="flex items-start gap-4">
-                        <div className={`p-3 rounded-2xl ${request.type === 'bulk_quote' ? 'bg-blue-50 text-blue-600' : 'bg-emerald-50 text-emerald-600'}`}>
+                        <div className={`p-3 rounded-2xl ${request.type === 'bulk_quote' ? 'bg-primary/10 text-primary' : 'bg-primary/5 text-primary'}`}>
                           {request.type === 'bulk_quote' ? <ShoppingBag className="h-6 w-6" /> : <MessageSquare className="h-6 w-6" />}
                         </div>
                         <div>
@@ -727,7 +740,7 @@ export default function SupplierDashboard() {
                           </div>
                           <p className="text-sm text-muted-foreground">
                             {request.customer_email}
-                            {request.customer_phone && <span className="ml-2 font-medium text-amber-700">• {request.customer_phone}</span>}
+                            {request.customer_phone && <span className="ml-2 font-medium text-primary">• {request.customer_phone}</span>}
                           </p>
                           <p className="text-xs text-muted-foreground mt-1 italic">
                             Sent {new Date(request.created_at).toLocaleDateString()} at {new Date(request.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -741,7 +754,7 @@ export default function SupplierDashboard() {
                             <Button 
                               size="sm" 
                               variant="outline" 
-                              className="border-emerald-500 text-emerald-600 hover:bg-emerald-50 rounded-lg h-9"
+                              className="border-primary text-primary hover:bg-primary/5 rounded-lg h-9"
                               onClick={() => handleUpdateStatus(request.id, 'responded')}
                             >
                               <Check className="h-4 w-4 mr-1.5" /> Mark Responded
@@ -756,7 +769,7 @@ export default function SupplierDashboard() {
                             </Button>
                           </>
                         ) : (
-                          <Badge variant="outline" className={`capitalize ${request.status === 'responded' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-muted text-muted-foreground'}`}>
+                          <Badge variant="outline" className={`capitalize ${request.status === 'responded' ? 'bg-primary/10 text-primary border-primary/25' : 'bg-muted text-muted-foreground'}`}>
                             {request.status}
                           </Badge>
                         )}
@@ -786,7 +799,7 @@ export default function SupplierDashboard() {
               <div className="flex items-center justify-between">
                 <div>
                   <CardTitle className="flex items-center gap-2 text-xl">
-                    <Star className="h-5 w-5 text-amber-500 fill-amber-500" /> Recent Customer Reviews
+                    <Star className="h-5 w-5 text-primary fill-primary" /> Recent Customer Reviews
                   </CardTitle>
                   <CardDescription>What contractors and homeowners are saying about your service</CardDescription>
                 </div>
@@ -799,7 +812,7 @@ export default function SupplierDashboard() {
                     <div key={review.id} className="p-6 hover:bg-muted/10 transition-colors">
                       <div className="flex justify-between items-start mb-4">
                         <div className="flex items-center gap-3">
-                          <div className="h-10 w-10 rounded-full bg-amber-100 flex items-center justify-center text-amber-700 font-bold overflow-hidden border">
+                          <div className="h-10 w-10 rounded-full bg-primary/10 flex items-center justify-center text-primary font-bold overflow-hidden border">
                             {(review as any).homeowner?.avatar_url ? (
                               <img src={(review as any).homeowner.avatar_url} alt={(review as any).homeowner.full_name} className="h-full w-full object-cover" />
                             ) : (
@@ -810,7 +823,7 @@ export default function SupplierDashboard() {
                             <h4 className="font-bold text-foreground text-sm">{(review as any).homeowner?.full_name || "A Verified Client"}</h4>
                             <div className="flex gap-0.5 mt-0.5">
                               {Array.from({ length: 5 }).map((_, i) => (
-                                <Star key={i} className={`h-3 w-3 ${i < review.rating ? 'fill-amber-500 text-amber-500' : 'text-muted-foreground/20'}`} />
+                                <Star key={i} className={`h-3 w-3 ${i < review.rating ? 'fill-primary text-primary' : 'text-muted-foreground/20'}`} />
                               ))}
                             </div>
                           </div>
@@ -848,7 +861,7 @@ export default function SupplierDashboard() {
               <div className="grid gap-2">
                 <Label htmlFor="avatarUpload" className="font-bold">Company Logo</Label>
                 <div className="flex gap-4 items-center">
-                  <div className="h-20 w-20 rounded-2xl overflow-hidden bg-muted border-2 border-amber-500/10 shrink-0 relative group">
+                  <div className="h-20 w-20 rounded-2xl overflow-hidden bg-muted border-2 border-primary/10 shrink-0 relative group">
                     {profileData.avatar_url ? (
                       <img src={profileData.avatar_url} alt="Logo" className="h-full w-full object-cover" />
                     ) : (
@@ -863,7 +876,7 @@ export default function SupplierDashboard() {
                   <div className="flex-1">
                     <label 
                       htmlFor="avatarUpload" 
-                      className={`flex items-center justify-center gap-2 px-4 py-3 rounded-xl border-2 border-dashed border-amber-500/30 hover:border-amber-500/60 cursor-pointer transition-all text-sm font-bold text-amber-700 hover:bg-amber-50 ${isUploadingAvatar ? 'opacity-50 pointer-events-none' : ''}`}
+                      className={`flex items-center justify-center gap-2 px-4 py-3 rounded-xl border-2 border-dashed border-primary/30 hover:border-primary/60 cursor-pointer transition-all text-sm font-bold text-primary hover:bg-primary/10 ${isUploadingAvatar ? 'opacity-50 pointer-events-none' : ''}`}
                     >
                       <Upload className="h-4 w-4" /> 
                       {profileData.avatar_url ? "Change Logo" : "Upload Logo"}
@@ -975,7 +988,7 @@ export default function SupplierDashboard() {
                   <Label className="font-bold">Business Gallery (Showcase Photos)</Label>
                   <label 
                     htmlFor="portfolioUpload" 
-                    className={`text-xs font-bold text-amber-600 flex items-center gap-1 cursor-pointer hover:underline ${isUploadingPortfolio ? 'opacity-50 pointer-events-none' : ''}`}
+                    className={`text-xs font-bold text-primary flex items-center gap-1 cursor-pointer hover:underline ${isUploadingPortfolio ? 'opacity-50 pointer-events-none' : ''}`}
                   >
                     <Plus className="h-3 w-3" /> Add Photos
                   </label>
@@ -991,7 +1004,7 @@ export default function SupplierDashboard() {
                 </div>
                 
                 {isUploadingPortfolio && (
-                  <div className="flex items-center gap-2 text-xs font-bold text-amber-600 animate-pulse py-2">
+                  <div className="flex items-center gap-2 text-xs font-bold text-primary animate-pulse py-2">
                     <Loader2 className="h-3 w-3 animate-spin" /> Uploading gallery photos...
                   </div>
                 )}
@@ -1018,7 +1031,7 @@ export default function SupplierDashboard() {
               </div>
               <div className="pt-6 border-t mt-4">
                 <h3 className="font-bold flex items-center gap-2 mb-4">
-                  <Lock className="h-4 w-4 text-amber-600" /> Security & Password
+                  <Lock className="h-4 w-4 text-primary" /> Security & Password
                 </h3>
                 <div className="space-y-4 bg-muted/30 p-4 rounded-xl">
                   <div className="grid gap-2">
@@ -1048,7 +1061,7 @@ export default function SupplierDashboard() {
           </div>
           <DialogFooter className="gap-2 pt-4">
             <Button variant="outline" onClick={() => setEditingProfile(false)} className="h-12 rounded-xl border-2">Cancel</Button>
-            <Button onClick={saveProfile} className="bg-amber-500 hover:bg-amber-600 text-white font-bold h-12 rounded-xl px-8 shadow-lg shadow-amber-500/20">Save Profile</Button>
+            <Button onClick={saveProfile} className="bg-primary hover:bg-primary/90 text-white font-bold h-12 rounded-xl px-8 shadow-lg shadow-primary/20">Save Profile</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

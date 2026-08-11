@@ -56,7 +56,6 @@ const Suppliers = () => {
   });
 
   const suppliersData: SupplierItem[] = dbSuppliers?.map((s: any) => {
-    // Collect unique categories from the products they sell
     const materialCats = s.supplier_materials 
       ? Array.from(new Set(s.supplier_materials.map((m: any) => m.category).filter(Boolean))) as string[]
       : [];
@@ -80,7 +79,6 @@ const Suppliers = () => {
   }) || [];
 
   const filtered = suppliersData.filter((s) => {
-    // Filter out suppliers with NO materials (at least one check)
     if (s.allCategories.length === 0) return false;
 
     const matchesSearch = s.name.toLowerCase().includes(search.toLowerCase());
@@ -88,51 +86,60 @@ const Suppliers = () => {
     const matchesCity = city === "" || city === "All Cities" || 
       (s.rawAreas && s.rawAreas.some((area: string) => area.toLowerCase().includes(city.toLowerCase()))) ||
       s.location.toLowerCase().includes(city.toLowerCase());
+
     return matchesSearch && matchesCategory && matchesCity;
   }).sort((a, b) => {
     const rA = a.rating === "New" ? 0 : parseFloat(a.rating);
     const rB = b.rating === "New" ? 0 : parseFloat(b.rating);
-    
-    // Sort by rating (Highest first)
     return rB - rA;
   });
 
   return (
     <Layout>
-      <section className="bg-primary py-14 md:py-16">
-        <div className="container">
-          <h1 className="font-display text-3xl font-extrabold text-primary-foreground md:text-4xl">
-            Material Suppliers
-          </h1>
-          <p className="mt-2 text-primary-foreground/60 text-lg">
-            Source quality construction materials from trusted suppliers
-          </p>
-          <div className="mt-6 flex flex-col sm:flex-row items-center gap-2 rounded-2xl bg-card p-2 shadow-xl max-w-2xl">
-            <div className="flex w-full items-center flex-1">
-              <Search className="ml-3 h-5 w-5 text-muted-foreground shrink-0" />
-              <Input
-                placeholder="Search materials or suppliers..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0"
-              />
+      <section className="relative overflow-hidden bg-primary py-16 md:py-20">
+        <div className="absolute inset-0 bg-gradient-to-br from-primary via-primary/95 to-[hsl(224,58%,18%)]" />
+        {/* Blue Tiles pattern */}
+        <div className="absolute inset-0 opacity-10 pointer-events-none" style={{
+          backgroundImage: `url("data:image/svg+xml,%3Csvg width='48' height='48' viewBox='0 0 48 48' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%2360a5fa' fill-opacity='0.4'%3E%3Cpath d='M0 0h24v24H0zM24 24h24v24H24z'/%3E%3Cpath d='M24 0h24v24H24zM0 24h24v24H0z' fill='%233b82f6' fill-opacity='0.2'/%3E%3C/g%3E%3C/svg%3E")`,
+        }} />
+        <div className="container relative z-10">
+          <motion.div initial="hidden" animate="visible" variants={fadeUp}>
+            <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 py-1.5 text-sm text-white mb-4 backdrop-blur-sm">
+              <Package className="h-4 w-4 text-accent" /> Premium Construction Supplies
             </div>
-            <div className="hidden sm:block w-px h-8 bg-border"></div>
-            <div className="flex w-full items-center flex-1 border-t sm:border-t-0 pt-2 sm:pt-0">
-              <MapPin className="ml-3 h-5 w-5 text-muted-foreground shrink-0" />
-              <Select value={city} onValueChange={setCity}>
-                <SelectTrigger className="border-0 bg-transparent focus:ring-0 focus:ring-offset-0 w-full shadow-none">
-                  <SelectValue placeholder="City / Location..." />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="All Cities">All Cities</SelectItem>
-                  {indianCities.map((c) => (
-                    <SelectItem key={c} value={c}>{c}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+            <h1 className="font-display text-3xl font-extrabold tracking-tight text-white md:text-5xl lg:text-6xl leading-[1.1]">
+              Material <span className="text-accent">Suppliers</span>
+            </h1>
+            <p className="mt-3 text-white/90 font-medium text-lg md:text-xl max-w-2xl leading-relaxed">
+              Source quality construction materials — cement, steel, tiles, wood — from trusted local suppliers.
+            </p>
+            <div className="mt-8 flex flex-col sm:flex-row items-center gap-2 rounded-2xl bg-card p-2.5 shadow-2xl shadow-black/25 border border-border/80 max-w-3xl">
+              <div className="flex w-full items-center flex-1">
+                <Search className="ml-3 h-5 w-5 text-muted-foreground shrink-0" />
+                <Input
+                  placeholder="Search materials or suppliers..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 text-foreground font-medium"
+                />
+              </div>
+              <div className="hidden sm:block w-px h-8 bg-border"></div>
+              <div className="flex w-full items-center flex-1 border-t sm:border-t-0 pt-2 sm:pt-0">
+                <MapPin className="ml-3 h-5 w-5 text-muted-foreground shrink-0" />
+                <Select value={city} onValueChange={setCity}>
+                  <SelectTrigger className="border-0 bg-transparent focus:ring-0 focus:ring-offset-0 w-full shadow-none text-foreground font-medium">
+                    <SelectValue placeholder="City / Location..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="All Cities">All Cities</SelectItem>
+                    {indianCities.map((c) => (
+                      <SelectItem key={c} value={c}>{c}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
-          </div>
+          </motion.div>
         </div>
       </section>
 
@@ -185,27 +192,27 @@ const Suppliers = () => {
                         <div className="flex items-center gap-2 mb-1">
                           <h3 className="font-display font-bold text-foreground truncate">{s.name}</h3>
                           {s.verified ? (
-                            <span className="flex items-center gap-0.5 rounded-md bg-green-100 px-1.5 py-0.5 text-[10px] font-bold text-green-700 uppercase tracking-wider shrink-0">
-                              <CheckCircle className="h-3 w-3" /> Verified
+                            <span className="flex items-center gap-0.5 rounded-md bg-emerald-500/15 text-emerald-600 border border-emerald-500/30 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0">
+                              <CheckCircle className="h-3 w-3 text-emerald-600" /> Verified
                             </span>
                           ) : (
-                            <span className="flex items-center gap-0.5 rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 uppercase tracking-wider shrink-0">
-                              <AlertTriangle className="h-3 w-3" /> Unverified
+                            <span className="flex items-center gap-0.5 rounded-md bg-blue-500/15 text-blue-600 border border-blue-500/30 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider shrink-0">
+                              <AlertTriangle className="h-3 w-3 text-blue-600" /> Unverified
                             </span>
                           )}
                         </div>
-                        <p className="text-sm text-accent font-semibold flex items-center gap-1">
+                        <p className="text-sm text-primary font-semibold flex items-center gap-1">
                           <Package className="h-3.5 w-3.5" /> {s.category}
                         </p>
                       </div>
-                      <span className="flex items-center gap-1 text-sm font-medium bg-amber-100 text-amber-700 rounded-lg px-2 py-1 shrink-0">
-                        <Star className="h-3.5 w-3.5 fill-amber-500 text-amber-500" /> {s.rating}
+                      <span className="flex items-center gap-1 text-sm font-medium bg-primary/10 text-primary rounded-lg px-2 py-1 shrink-0">
+                        <Star className="h-3.5 w-3.5 fill-primary text-primary" /> {s.rating}
                       </span>
                     </div>
                     <div className="mt-4 flex items-center gap-3 text-sm text-muted-foreground">
                       <span className="flex items-center gap-1"><MapPin className="h-3 w-3" /> {s.location}</span>
                       <span className="h-1 w-1 rounded-full bg-muted-foreground/30" />
-                      <span className="flex items-center gap-1 text-emerald-600 font-medium"><Clock className="h-3 w-3" /> Available</span>
+                      <span className="flex items-center gap-1 text-primary font-medium"><Clock className="h-3 w-3" /> Available</span>
                     </div>
                     <div className="mt-5 flex gap-2">
                       <Link to={`/supplier/${s.id}`} className="flex-1">
