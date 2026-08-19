@@ -41,7 +41,7 @@ const CookieConsent = () => {
           animate={{ y: 0, opacity: 1 }}
           exit={{ y: 120, opacity: 0 }}
           transition={{ type: "spring", stiffness: 260, damping: 28 }}
-          className="fixed bottom-4 left-1/2 z-[9999] w-[calc(100%-2rem)] max-w-2xl -translate-x-1/2"
+          className="fixed bottom-4 left-1/2 z-[9999] w-[calc(100%-2rem)] max-w-2xl -translate-x-1/2" style={{bottom: 'max(1rem, env(safe-area-inset-bottom, 1rem))'}}
         >
           <div className="relative rounded-2xl border border-border/80 bg-card shadow-2xl shadow-black/20 backdrop-blur-xl overflow-hidden">
             {/* Gradient accent strip */}

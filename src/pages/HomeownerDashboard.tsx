@@ -10,8 +10,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogD
 import { Textarea } from "@/components/ui/textarea";
 import Layout from "@/components/Layout";
 import { toast } from "sonner";
-import { CheckCircle2, Clock, MessageSquare, Star, HardHat, ArrowRight, Loader2 } from "lucide-react";
+import { CheckCircle2, Clock, MessageSquare, Star, HardHat, ArrowRight, Loader2, ShieldCheck } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
+import StatusTracker from "@/components/StatusTracker";
 
 interface RequestWithContractor {
   id: string;
@@ -262,8 +263,9 @@ const HomeownerDashboard = () => {
                         </Badge>
                       </div>
                     </CardHeader>
-                    <CardContent>
-                      <p className="text-sm text-muted-foreground mb-4 line-clamp-2">{req.description}</p>
+                    <CardContent className="space-y-3">
+                      <StatusTracker status={req.status} />
+                      <p className="text-sm text-muted-foreground pt-1 border-t border-dashed line-clamp-2">{req.description}</p>
                       <div className="flex items-center text-xs text-muted-foreground gap-4">
                         <span className="flex items-center gap-1"><Clock className="h-3 w-3" /> Requested {new Date(req.created_at).toLocaleDateString()}</span>
                       </div>
@@ -306,9 +308,10 @@ const HomeownerDashboard = () => {
                           </Badge>
                         </div>
                       </CardHeader>
-                      <CardContent>
-                        <p className="text-sm text-muted-foreground mb-4 line-clamp-2">{inq.message}</p>
-                        <div className="flex items-center text-xs text-muted-foreground gap-4 mb-4">
+                      <CardContent className="space-y-3">
+                        <StatusTracker status={inq.status} />
+                        <p className="text-sm text-muted-foreground pt-1 border-t border-dashed line-clamp-2">{inq.message}</p>
+                        <div className="flex items-center text-xs text-muted-foreground gap-4 mb-2">
                           <span className="flex items-center gap-1"><Clock className="h-3 w-3" /> Sent {new Date(inq.created_at).toLocaleDateString()}</span>
                         </div>
 

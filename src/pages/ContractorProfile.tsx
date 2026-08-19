@@ -12,10 +12,13 @@ import {
   Star, MapPin, Phone, CheckCircle, Clock, HardHat, 
   Briefcase, Image as ImageIcon, MessageSquare, 
   ChevronLeft, Calendar, ShieldCheck, Award, 
-  TrendingUp, IndianRupee, Mail, ArrowRight, Loader2, AlertTriangle
+  TrendingUp, IndianRupee, Mail, ArrowRight, Loader2, AlertTriangle, Calculator, Send
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { toast } from "sonner";
+import TrustBadge from "@/components/TrustBadge";
+import StructuredBriefModal from "@/components/StructuredBriefModal";
+import InstantEstimateModal from "@/components/InstantEstimateModal";
 
 const ContractorProfile = () => {
   const { id } = useParams<{ id: string }>();
@@ -23,6 +26,8 @@ const ContractorProfile = () => {
   const { user } = useAuth();
   const [isRequestingConsultation, setIsRequestingConsultation] = useState(false);
   const [hasRequestedConsultation, setHasRequestedConsultation] = useState(false);
+  const [isBriefModalOpen, setIsBriefModalOpen] = useState(false);
+  const [isEstimateModalOpen, setIsEstimateModalOpen] = useState(false);
 
   const { data: contractor, isLoading, error } = useQuery({
     queryKey: ["contractor-profile", id],
@@ -189,13 +194,30 @@ const ContractorProfile = () => {
             <motion.div 
               initial={{ opacity: 0, scale: 0.9 }}
               animate={{ opacity: 1, scale: 1 }}
-              className="relative"
+              className="relative shrink-0"
             >
-              <img 
-                src={profile?.avatar_url || "https://images.unsplash.com/photo-1541888086225-ee5137ff7fb0?auto=format&fit=crop&q=80&w=400"} 
-                alt={contractor.business_name}
-                className="w-32 h-32 md:w-40 md:h-40 rounded-2xl object-cover border-4 border-white/10 shadow-2xl"
-              />
+              <div className="w-32 h-32 md:w-40 md:h-40 relative">
+                {profile?.avatar_url ? (
+                  <img 
+                    src={profile.avatar_url} 
+                    alt={contractor.business_name}
+                    className="w-full h-full rounded-2xl object-cover border-4 border-white/10 shadow-2xl"
+                    onError={(e) => {
+                      e.currentTarget.style.display = 'none';
+                      const fallback = e.currentTarget.nextElementSibling as HTMLElement;
+                      if (fallback) fallback.style.display = 'flex';
+                    }}
+                  />
+                ) : null}
+                <div 
+                  className="w-full h-full rounded-2xl border-4 border-white/10 shadow-2xl bg-white/10 backdrop-blur-sm items-center justify-center"
+                  style={{ display: profile?.avatar_url ? 'none' : 'flex' }}
+                >
+                  <span className="text-5xl md:text-6xl font-black text-white/90 uppercase select-none">
+                    {contractor.business_name?.charAt(0) || "C"}
+                  </span>
+                </div>
+              </div>
               {contractor.is_verified ? (
                 <div className="absolute -bottom-3 -right-3 bg-primary text-white rounded-full p-2 shadow-lg border-2 border-primary" title="Verified Professional">
                   <CheckCircle className="h-5 w-5" />
@@ -468,28 +490,36 @@ const ContractorProfile = () => {
                   </div>
                 </div>
 
-                <div className="pt-2">
-                  <p className="text-xs text-muted-foreground font-medium text-center italic">
-                    Contact this professional directly for immediate inquiries.
-                  </p>
-                </div>
+                <div className="space-y-3 pt-2">
+                  <Button 
+                    onClick={() => setIsBriefModalOpen(true)}
+                    className="w-full font-extrabold h-12 rounded-xl bg-accent text-accent-foreground hover:bg-accent/90 shadow-md shadow-accent/20"
+                  >
+                    <Send className="h-4 w-4 mr-2" /> Request Quote with Brief
+                  </Button>
 
-                <Button 
-                  onClick={handleScheduleConsultation}
-                  disabled={isRequestingConsultation || hasRequestedConsultation}
-                  className={`w-full font-bold h-12 rounded-xl mt-6 transition-all ${
-                    hasRequestedConsultation 
-                      ? "bg-primary/10 text-primary hover:bg-primary/10 cursor-default" 
-                      : "bg-primary text-primary-foreground"
-                  }`}
-                >
-                  {isRequestingConsultation ? (
-                    <Loader2 className="h-4 w-4 animate-spin mr-2" />
-                  ) : hasRequestedConsultation ? (
-                    <CheckCircle className="h-4 w-4 mr-2" />
-                  ) : null}
-                  {hasRequestedConsultation ? "Consultation Sent" : "Schedule a Consultation"}
-                </Button>
+                  <Button 
+                    variant="outline"
+                    onClick={() => setIsEstimateModalOpen(true)}
+                    className="w-full font-bold h-11 rounded-xl border-primary/30 text-primary hover:bg-primary/5"
+                  >
+                    <Calculator className="h-4 w-4 mr-2" /> Calculate Instant Estimate
+                  </Button>
+
+                  <Button 
+                    onClick={handleScheduleConsultation}
+                    disabled={isRequestingConsultation || hasRequestedConsultation}
+                    variant="ghost"
+                    className="w-full font-semibold h-10 rounded-xl text-xs text-muted-foreground"
+                  >
+                    {isRequestingConsultation ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
+                    ) : hasRequestedConsultation ? (
+                      <CheckCircle className="h-3.5 w-3.5 mr-1.5 text-emerald-600" />
+                    ) : null}
+                    {hasRequestedConsultation ? "Consultation Scheduled" : "Schedule Call"}
+                  </Button>
+                </div>
                 <p className="text-[10px] text-center text-muted-foreground font-medium">
                   Secure platform for verified construction professionals.
                 </p>
@@ -498,6 +528,22 @@ const ContractorProfile = () => {
           </div>
         </div>
       </div>
+
+      <StructuredBriefModal
+        isOpen={isBriefModalOpen}
+        onClose={() => setIsBriefModalOpen(false)}
+        recipientId={contractor.id}
+        recipientName={contractor.business_name}
+        recipientType="contractor"
+      />
+
+      <InstantEstimateModal
+        isOpen={isEstimateModalOpen}
+        onClose={() => setIsEstimateModalOpen(false)}
+        contractorId={contractor.id}
+        contractorName={contractor.business_name}
+        defaultTrade={contractor.category}
+      />
     </Layout>
   );
 };

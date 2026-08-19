@@ -8,6 +8,7 @@ const navLinks = [
   { to: "/", label: "Home" },
   { to: "/contractors", label: "Contractors" },
   { to: "/suppliers", label: "Suppliers" },
+  { to: "/projects", label: "Post a Project" },
 ];
 
 const Navbar = () => {
@@ -21,25 +22,34 @@ const Navbar = () => {
     navigate("/");
   };
 
+  const isContractorOrSupplier = role === "contractor" || role === "supplier" || role === "admin";
+  const projectLabel = isContractorOrSupplier ? "Browse Projects" : "Post a Project";
+
   const displayLinks = user 
     ? role === "homeowner" || role === "contractor" || role === "supplier"
       ? [
           { to: "/contractors", label: "Contractors" },
           { to: "/suppliers", label: "Suppliers" },
+          { to: "/projects", label: projectLabel },
         ]
-      : navLinks
+      : [
+          { to: "/", label: "Home" },
+          { to: "/contractors", label: "Contractors" },
+          { to: "/suppliers", label: "Suppliers" },
+          { to: "/projects", label: projectLabel },
+        ]
     : navLinks;
 
   return (
     <header className="sticky top-0 z-50 border-b border-border/50 bg-card/90 backdrop-blur-xl">
       <div className="container flex h-16 items-center justify-between">
-        <Link to="/" className="flex items-center gap-1.5 group -ml-3">
+        <Link to="/" className="flex items-center gap-2 group">
           <img 
             src="/screww-logo.png" 
             alt="SCREWW Logo" 
-            className="h-24 md:h-28 w-auto object-contain transition-transform group-hover:scale-105 shrink-0" 
+            className="h-9 md:h-10 w-auto object-contain transition-transform group-hover:scale-105 shrink-0" 
           />
-          <span className="font-display text-2xl md:text-3xl font-black tracking-tight text-foreground">
+          <span className="font-display text-xl md:text-2xl font-black tracking-tight text-foreground">
             SCREWW
           </span>
         </Link>
@@ -105,7 +115,7 @@ const Navbar = () => {
       </div>
 
       {mobileOpen && (
-        <div className="border-t bg-card px-4 pb-4 md:hidden animate-in slide-in-from-top-2">
+        <div className="border-t bg-card px-4 pb-4 md:hidden">
           <nav className="flex flex-col gap-0.5 pt-3">
             {displayLinks.map((link) => (
               <Link

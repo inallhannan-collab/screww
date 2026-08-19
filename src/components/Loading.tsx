@@ -1,5 +1,5 @@
 import React from 'react';
-import loadingVideo from '../integrations/supabase/0411 (1).mp4';
+import { Loader2 } from 'lucide-react';
 
 interface LoadingProps {
   message?: string;
@@ -9,19 +9,10 @@ interface LoadingProps {
 const Loading = ({ message = "Loading...", className = "" }: LoadingProps) => {
   return (
     <div className={`flex flex-col items-center justify-center py-12 text-center ${className}`}>
-      <div className="relative w-40 h-40 mb-6 overflow-hidden rounded-full shadow-lg border-4 border-primary/10">
-        <video 
-          autoPlay 
-          loop 
-          muted 
-          playsInline
-          className="w-full h-full object-cover scale-110"
-        >
-          <source src={loadingVideo} type="video/mp4" />
-        </video>
-        <div className="absolute inset-0 bg-primary/5 mix-blend-overlay"></div>
+      <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-primary/10 mb-4 shadow-sm border border-primary/20">
+        <Loader2 className="h-8 w-8 text-primary animate-spin" />
       </div>
-      <p className="text-muted-foreground font-medium animate-pulse tracking-wide">{message}</p>
+      <p className="text-muted-foreground font-medium animate-pulse tracking-wide text-sm">{message}</p>
     </div>
   );
 };

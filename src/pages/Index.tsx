@@ -234,13 +234,13 @@ const Index = () => {
                 </button>
               </motion.div>
             ) : (
-              <motion.div variants={fadeUp} className="mt-4 flex flex-wrap justify-center gap-2 text-xs text-primary-foreground/50">
-                <span className="font-semibold text-primary-foreground/60">Popular:</span>
+              <motion.div variants={fadeUp} className="mt-4 flex flex-wrap justify-center gap-2 items-center">
+                <span className="font-semibold text-primary-foreground/60 text-sm">Popular:</span>
                 {["Plumber", "Electrician", "Architect", "Carpenter"].map((t) => (
                   <span 
                     key={t} 
                     onClick={() => handleTagSearch(t)}
-                    className="rounded-full border border-primary-foreground/10 px-3 py-1 hover:bg-primary-foreground/10 hover:text-accent cursor-pointer transition-colors"
+                    className="rounded-full border border-primary-foreground/20 bg-primary-foreground/5 px-4 py-2 text-sm font-semibold text-primary-foreground/80 hover:bg-primary-foreground/15 hover:text-accent cursor-pointer transition-colors min-h-[36px] flex items-center"
                   >
                     {t}
                   </span>

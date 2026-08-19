@@ -6,23 +6,43 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
-import { Shield, Home, HardHat, Mail, Lock, User, ArrowRight, ArrowLeft, CheckCircle2, Package, Clock, ShieldCheck, Globe } from "lucide-react";
+import { Shield, Home, HardHat, Mail, Lock, User, ArrowRight, ArrowLeft, CheckCircle2, Package, Clock, ShieldCheck, Globe, Eye, EyeOff } from "lucide-react";
 import { toast } from "sonner";
 import { useEffect } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { trades } from "@/data/seedData";
+import PasswordStrengthMeter from "@/components/PasswordStrengthMeter";
 
 type AuthStep = "login" | "signup-role" | "signup-form" | "forgot-password-input" | "reset-password" | "pending-approval" | "otp-verify";
 type SelectedRole = "homeowner" | "contractor" | "supplier" | null;
+
+export const validatePasswordStrength = (pwd: string): { isValid: boolean; message?: string } => {
+  if (!pwd || pwd.length < 8) {
+    return { isValid: false, message: "Password must be at least 8 characters long." };
+  }
+  if (!/[A-Z]/.test(pwd)) {
+    return { isValid: false, message: "Password must contain at least one uppercase letter (A-Z)." };
+  }
+  if (!/[a-z]/.test(pwd)) {
+    return { isValid: false, message: "Password must contain at least one lowercase letter (a-z)." };
+  }
+  if (!/[0-9!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(pwd)) {
+    return { isValid: false, message: "Password must contain at least one number or special character." };
+  }
+  return { isValid: true };
+};
 
 const Auth = () => {
   const [step, setStep] = useState<AuthStep>("login");
   const [selectedRole, setSelectedRole] = useState<SelectedRole>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [fullName, setFullName] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   
   // Email OTP Verification States
   const [enteredOtp, setEnteredOtp] = useState(["", "", "", "", "", ""]);
@@ -189,8 +209,19 @@ const Auth = () => {
       toast.error("Please select a role");
       return;
     }
-    if (!email || !password || !fullName) {
+    if (!email || !password || !confirmPassword || !fullName) {
       toast.error("Please fill in all fields");
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      toast.error("Passwords do not match. Please check and try again.");
+      return;
+    }
+
+    const pwdCheck = validatePasswordStrength(password);
+    if (!pwdCheck.isValid) {
+      toast.error(pwdCheck.message);
       return;
     }
 
@@ -312,6 +343,11 @@ const Auth = () => {
 
   const handleUpdatePassword = async (e: React.FormEvent) => {
     e.preventDefault();
+    const pwdCheck = validatePasswordStrength(password);
+    if (!pwdCheck.isValid) {
+      toast.error(pwdCheck.message);
+      return;
+    }
     setIsLoading(true);
     const { error } = await updatePassword(password);
     setIsLoading(false);
@@ -536,8 +572,61 @@ const Auth = () => {
                       <Label htmlFor="signupPassword">Password</Label>
                       <div className="relative">
                         <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-                        <Input id="signupPassword" type="password" placeholder="Min 6 characters" className="pl-10" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={6} />
+                        <Input
+                          id="signupPassword"
+                          type={showPassword ? "text" : "password"}
+                          placeholder="Min 8 chars, upper, lower & number"
+                          className="pl-10 pr-10"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          required
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword(!showPassword)}
+                          className="absolute right-3 top-3 text-muted-foreground hover:text-foreground transition-colors"
+                          tabIndex={-1}
+                          aria-label={showPassword ? "Hide password" : "Show password"}
+                        >
+                          {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                        </button>
                       </div>
+                      <PasswordStrengthMeter password={password} />
+                    </div>
+
+                    <div className="space-y-2">
+                      <Label htmlFor="confirmPassword">Confirm Password</Label>
+                      <div className="relative">
+                        <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+                        <Input
+                          id="confirmPassword"
+                          type={showConfirmPassword ? "text" : "password"}
+                          placeholder="Re-enter your password"
+                          className={`pl-10 pr-10 ${confirmPassword && password !== confirmPassword ? 'border-destructive focus-visible:ring-destructive' : confirmPassword && password === confirmPassword ? 'border-green-500 focus-visible:ring-green-500' : ''}`}
+                          value={confirmPassword}
+                          onChange={(e) => setConfirmPassword(e.target.value)}
+                          required
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                          className="absolute right-3 top-3 text-muted-foreground hover:text-foreground transition-colors"
+                          tabIndex={-1}
+                          aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
+                        >
+                          {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                        </button>
+                      </div>
+                      {confirmPassword && password !== confirmPassword && (
+                        <p className="text-xs text-destructive font-medium flex items-center gap-1">
+                          <span>✕</span> Passwords do not match
+                        </p>
+                      )}
+                      {confirmPassword && password === confirmPassword && (
+                        <p className="text-xs text-green-600 font-medium flex items-center gap-1">
+                          <span>✓</span> Passwords match
+                        </p>
+                      )}
                     </div>
                   </div>
 
@@ -568,7 +657,7 @@ const Auth = () => {
                     </div>
                   )}
 
-                  <Button type="submit" className="w-full bg-accent text-accent-foreground hover:bg-accent/90 font-semibold" size="lg" disabled={isLoading}>
+                  <Button type="submit" className="w-full bg-primary text-primary-foreground hover:bg-primary/90 font-semibold shadow-md shadow-primary/25" size="lg" disabled={isLoading}>
                     {isLoading ? "Sending code..." : "Continue with Email"}
                     <Mail className="ml-2 h-4 w-4" />
                   </Button>
@@ -648,7 +737,7 @@ const Auth = () => {
                     )}
                   </div>
 
-                  <Button type="submit" className="w-full bg-accent text-accent-foreground hover:bg-accent/90 font-semibold" size="lg" disabled={isLoading}>
+                  <Button type="submit" className="w-full bg-primary text-primary-foreground hover:bg-primary/90 font-semibold shadow-md shadow-primary/25" size="lg" disabled={isLoading}>
                     {isLoading ? "Verifying..." : "Verify Email & Create Account"}
                     <ArrowRight className="ml-2 h-4 w-4" />
                   </Button>
@@ -724,8 +813,9 @@ const Auth = () => {
                     <Label htmlFor="newPassword">New Password</Label>
                     <div className="relative">
                       <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-                      <Input id="newPassword" type="password" placeholder="Min 6 characters" className="pl-10" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={6} />
+                      <Input id="newPassword" type="password" placeholder="Min 8 chars, upper, lower & number" className="pl-10" value={password} onChange={(e) => setPassword(e.target.value)} required />
                     </div>
+                    <PasswordStrengthMeter password={password} />
                   </div>
                   <Button type="submit" className="w-full bg-accent text-accent-foreground hover:bg-accent/90 font-semibold" size="lg" disabled={isLoading}>
                     {isLoading ? "Updating..." : "Update Password"}

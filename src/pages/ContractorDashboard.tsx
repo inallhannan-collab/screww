@@ -13,10 +13,14 @@ import { toast } from "sonner";
 import { 
   CheckCircle2, TrendingUp, HardHat, FileText, Star, 
   MessageSquare, Clock, Edit, XCircle, User, ArrowRight,
-  Upload, Loader2, Plus, Lock, X
+  Upload, Loader2, Plus, Lock, X, MessageCircle, ShieldCheck, DollarSign,
+  Bell, MapPin, Sparkles, Send, Flame, IndianRupee
 } from "lucide-react";
 import { indianCities } from "@/data/seedData";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, Link } from "react-router-dom";
+import StatusTracker from "@/components/StatusTracker";
+import PricingModal from "@/components/PricingModal";
+import { validatePasswordStrength } from "@/pages/Auth";
 
 interface ProjectRequest {
   id: string;
@@ -43,9 +47,12 @@ const ContractorDashboard = () => {
   const navigate = useNavigate();
   const [requests, setRequests] = useState<ProjectRequest[]>([]);
   const [reviews, setReviews] = useState<any[]>([]);
+  const [nearbyJobs, setNearbyJobs] = useState<any[]>([]);
+  const [myInterests, setMyInterests] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [newPassword, setNewPassword] = useState("");
   const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
+  const [isPricingOpen, setIsPricingOpen] = useState(false);
 
   const [editingRequest, setEditingRequest] = useState<ProjectRequest | null>(null);
   const [editPrice, setEditPrice] = useState("");
@@ -143,6 +150,30 @@ const ContractorDashboard = () => {
             toast.error("Failed to load requests: " + error.message);
           }
         }
+        // Fetch nearby open project posts (leads)
+        try {
+          let jobsQuery = supabase
+            .from("job_posts")
+            .select("*")
+            .eq("status", "open")
+            .order("created_at", { ascending: false });
+
+          const { data: jobsData } = await jobsQuery.limit(10);
+          if (jobsData) {
+            setNearbyJobs(jobsData);
+          }
+
+          // Fetch interests for current contractor
+          const { data: interestData } = await supabase
+            .from("job_interests")
+            .select("job_id")
+            .eq("contractor_id", user.id);
+          if (interestData) {
+            setMyInterests(new Set(interestData.map((d: any) => d.job_id)));
+          }
+        } catch (jobErr) {
+          console.warn("Could not fetch nearby jobs:", jobErr);
+        }
       } else {
         console.log("fetchRequests: No contractor profile found for user");
         setApprovalStatus("not_found");
@@ -156,6 +187,31 @@ const ContractorDashboard = () => {
       }
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleToggleInterest = async (jobId: string) => {
+    if (!user) return;
+    if (myInterests.has(jobId)) {
+      const { error } = await supabase
+        .from("job_interests")
+        .delete()
+        .eq("job_id", jobId)
+        .eq("contractor_id", user.id);
+      if (!error) {
+        setMyInterests((prev) => { const s = new Set(prev); s.delete(jobId); return s; });
+        toast.info("Interest withdrawn.");
+      }
+    } else {
+      const { error } = await supabase
+        .from("job_interests")
+        .insert({ job_id: jobId, contractor_id: user.id });
+      if (!error) {
+        setMyInterests((prev) => new Set(prev).add(jobId));
+        toast.success("Interest sent! The client will see your profile.");
+      } else {
+        toast.error("Could not send interest.");
+      }
     }
   };
 
@@ -286,8 +342,9 @@ const ContractorDashboard = () => {
   };
 
   const handleUpdatePassword = async () => {
-    if (!newPassword || newPassword.length < 6) {
-      toast.error("Password must be at least 6 characters");
+    const pwdCheck = validatePasswordStrength(newPassword);
+    if (!pwdCheck.isValid) {
+      toast.error(pwdCheck.message);
       return;
     }
     
@@ -437,11 +494,46 @@ const ContractorDashboard = () => {
                 Overview of your active projects, client requests, and contractor score
               </p>
             </div>
-            <Button onClick={() => setEditingProfile(true)} className="bg-accent text-accent-foreground hover:bg-accent/90 shadow-lg shadow-accent/25 font-bold h-12 px-6 rounded-xl shrink-0">
-              <User className="w-4 h-4 mr-2" /> Edit Profile
-            </Button>
+            <div className="flex flex-wrap gap-3">
+              <Button 
+                onClick={() => setIsPricingOpen(true)}
+                variant="outline"
+                className="border-primary-foreground/30 bg-primary-foreground/10 text-primary-foreground hover:bg-primary-foreground/20 font-extrabold h-12 px-5 rounded-xl backdrop-blur-sm"
+              >
+                <DollarSign className="w-4 h-4 mr-1.5 text-accent" /> Lead Pricing & Fees
+              </Button>
+
+              <Button onClick={() => setEditingProfile(true)} className="bg-accent text-accent-foreground hover:bg-accent/90 shadow-lg shadow-accent/25 font-bold h-12 px-6 rounded-xl shrink-0">
+                <User className="w-4 h-4 mr-2" /> Edit Profile
+              </Button>
+            </div>
           </div>
         </div>
+
+        {/* Nearby Projects Live Notification Alert */}
+        {nearbyJobs.length > 0 && (
+          <div className="mb-8 p-4 md:p-5 rounded-2xl bg-gradient-to-r from-blue-500/10 via-primary/10 to-blue-500/5 border border-primary/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-sm">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-md shadow-primary/25">
+                <Bell className="h-5 w-5 animate-bounce" />
+              </div>
+              <div>
+                <p className="font-bold text-foreground text-base flex items-center gap-1.5">
+                  <Sparkles className="h-4 w-4 text-amber-500" />
+                  {nearbyJobs.length} New Open Project{nearbyJobs.length > 1 ? "s" : ""} in Your Area!
+                </p>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Homeowners are looking for trade professionals near you. Express interest to connect immediately.
+                </p>
+              </div>
+            </div>
+            <Link to="/projects">
+              <Button size="sm" className="bg-primary text-primary-foreground hover:bg-primary/90 font-bold rounded-xl shrink-0 shadow-sm">
+                View All Projects <ArrowRight className="h-4 w-4 ml-1" />
+              </Button>
+            </Link>
+          </div>
+        )}
 
         {/* Top KPIs */}
         <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4 mb-12">
@@ -592,9 +684,10 @@ const ContractorDashboard = () => {
                           </Badge>
                         </div>
                       </CardHeader>
-                      <CardContent>
-                        <div className="text-sm mb-4 space-y-1">
-                          <p><span className="text-muted-foreground">Est. Price:</span> {req.price_estimate ? `₹${req.price_estimate}` : "Not set"}</p>
+                      <CardContent className="space-y-3">
+                        <StatusTracker status={req.status} />
+                        <div className="text-sm mb-4 space-y-1 pt-1 border-t border-dashed">
+                          <p><span className="text-muted-foreground">Est. Price:</span> {req.price_estimate ? `₹${req.price_estimate.toLocaleString()}` : "Not set"}</p>
                           <p><span className="text-muted-foreground">Details:</span> {req.description?.substring(0, 100)}...</p>
                         </div>
                         <div className="flex gap-2">
@@ -678,6 +771,91 @@ const ContractorDashboard = () => {
                           </div>
                         )}
                       </div>
+                    </CardContent>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Nearby Open Projects (Live Leads) */}
+        <div className="mt-12">
+          <div className="flex items-center justify-between mb-6">
+            <div>
+              <h2 className="font-display text-2xl font-bold flex items-center gap-2">
+                <Bell className="h-5 w-5 text-primary" /> Nearby Projects (Live Leads)
+              </h2>
+              <p className="text-sm text-muted-foreground mt-0.5">
+                New projects posted by clients. Express interest to get connected.
+              </p>
+            </div>
+            <Link to="/projects">
+              <Button className="bg-primary text-primary-foreground hover:bg-primary/90 font-bold rounded-xl shadow-md shadow-primary/20 text-xs h-9 px-4">
+                Browse All Projects <ArrowRight className="h-4 w-4 ml-1.5" />
+              </Button>
+            </Link>
+          </div>
+
+          {nearbyJobs.length === 0 ? (
+            <Card className="border border-dashed p-10 flex flex-col items-center justify-center text-center">
+              <HardHat className="h-10 w-10 text-muted-foreground/30 mb-3" />
+              <p className="text-muted-foreground font-medium">No open projects posted yet in your area.</p>
+              <p className="text-xs text-muted-foreground mt-1">Check back soon or browse all projects on the Projects board.</p>
+            </Card>
+          ) : (
+            <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+              {nearbyJobs.slice(0, 6).map((job) => {
+                const hasInterest = myInterests.has(job.id);
+                return (
+                  <Card key={job.id} className="border shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between">
+                    <CardHeader className="pb-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <Badge className="bg-primary/10 text-primary border-primary/20 text-[10px] font-bold uppercase tracking-wider">
+                          {job.trade_needed}
+                        </Badge>
+                        <span className="text-[11px] text-muted-foreground font-medium flex items-center gap-1">
+                          <MapPin className="h-3 w-3 text-primary" /> {job.city}
+                        </span>
+                      </div>
+                      <CardTitle className="text-base font-bold mt-2 line-clamp-2">
+                        {job.title}
+                      </CardTitle>
+                      {job.description && (
+                        <p className="text-xs text-muted-foreground line-clamp-2 mt-1 leading-relaxed">
+                          {job.description}
+                        </p>
+                      )}
+                    </CardHeader>
+                    <CardContent className="pt-0 space-y-3">
+                      <div className="flex items-center justify-between text-xs pt-2 border-t border-border/50">
+                        {job.budget_range ? (
+                          <span className="font-bold text-primary flex items-center">
+                            <IndianRupee className="h-3 w-3" /> {job.budget_range}
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">Flexible budget</span>
+                        )}
+                        <span className="text-[11px] text-muted-foreground font-medium">
+                          {job.urgency || "Flexible"}
+                        </span>
+                      </div>
+
+                      <Button
+                        size="sm"
+                        onClick={() => handleToggleInterest(job.id)}
+                        className={`w-full font-bold rounded-xl text-xs h-9 ${
+                          hasInterest
+                            ? "bg-emerald-50 text-emerald-700 border border-emerald-300 hover:bg-red-50 hover:text-red-600 hover:border-red-300"
+                            : "bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm"
+                        }`}
+                      >
+                        {hasInterest ? (
+                          <><CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Interested (Withdraw)</>
+                        ) : (
+                          <><Send className="h-3.5 w-3.5 mr-1" /> Express Interest</>
+                        )}
+                      </Button>
                     </CardContent>
                   </Card>
                 );
@@ -992,6 +1170,8 @@ const ContractorDashboard = () => {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <PricingModal isOpen={isPricingOpen} onClose={() => setIsPricingOpen(false)} />
     </Layout>
   );
 };

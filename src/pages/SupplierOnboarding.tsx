@@ -145,9 +145,9 @@ const SupplierOnboarding = () => {
       {/* Header */}
       <header className="border-b border-border/50 bg-card/90 backdrop-blur-xl">
         <div className="container flex h-16 items-center justify-between">
-          <div className="flex items-center gap-1">
-            <img src="/screww-logo.png" alt="SCREWW Logo" className="h-20 w-auto object-contain" />
-            <span className="font-display text-xl font-extrabold tracking-tight -ml-1">SCREWW Suppliers</span>
+          <div className="flex items-center gap-2">
+            <img src="/screww-logo.png" alt="SCREWW Logo" className="h-10 w-auto object-contain" />
+            <span className="font-display text-xl font-extrabold tracking-tight">SCREWW Suppliers</span>
           </div>
           <span className="text-sm text-muted-foreground">Step {currentStep + 1} of {STEPS.length}</span>
         </div>

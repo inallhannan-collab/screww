@@ -23,6 +23,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { indianCities } from "@/data/seedData";
+import StatusTracker from "@/components/StatusTracker";
+import { validatePasswordStrength } from "@/pages/Auth";
 
 const POSSIBLE_MATERIALS = [
   { name: "Cement (OPC/PPC)", category: "Cement & Concrete" },
@@ -358,8 +360,9 @@ export default function SupplierDashboard() {
   };
 
   const handleUpdatePassword = async () => {
-    if (!newPassword || newPassword.length < 6) {
-      toast.error("Password must be at least 6 characters");
+    const pwdCheck = validatePasswordStrength(newPassword);
+    if (!pwdCheck.isValid) {
+      toast.error(pwdCheck.message);
       return;
     }
     
@@ -745,6 +748,9 @@ export default function SupplierDashboard() {
                           <p className="text-xs text-muted-foreground mt-1 italic">
                             Sent {new Date(request.created_at).toLocaleDateString()} at {new Date(request.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                           </p>
+                          <div className="mt-2 max-w-sm">
+                            <StatusTracker status={request.status} />
+                          </div>
                         </div>
                       </div>
                       

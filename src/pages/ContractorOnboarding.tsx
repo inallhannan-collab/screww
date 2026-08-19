@@ -170,6 +170,9 @@ const ContractorOnboarding = () => {
       }
       return true;
     }
+    if (currentStep === 2) {
+      return portfolioFiles.length >= 3;
+    }
     return true;
   };
 
@@ -184,9 +187,9 @@ const ContractorOnboarding = () => {
       {/* Header */}
       <header className="border-b border-border/50 bg-card/90 backdrop-blur-xl">
         <div className="container flex h-16 items-center justify-between">
-          <div className="flex items-center gap-1">
-            <img src="/screww-logo.png" alt="SCREWW Logo" className="h-20 w-auto object-contain" />
-            <span className="font-display text-xl font-extrabold tracking-tight -ml-1">SCREWW</span>
+          <div className="flex items-center gap-2">
+            <img src="/screww-logo.png" alt="SCREWW Logo" className="h-10 w-auto object-contain" />
+            <span className="font-display text-xl font-extrabold tracking-tight">SCREWW</span>
           </div>
           <span className="text-sm text-muted-foreground">Step {currentStep + 1} of {STEPS.length}</span>
         </div>
@@ -313,13 +316,25 @@ const ContractorOnboarding = () => {
           {currentStep === 2 && (
             <motion.div key="step2" {...fadeVariants} transition={{ duration: 0.2 }} className="space-y-6">
               <div>
-                <h2 className="font-display text-2xl font-bold">Showcase your work</h2>
-                <p className="text-muted-foreground mt-1">Upload photos of your past projects to build trust</p>
+                <h2 className="font-display text-2xl font-bold">Portfolio Showcase (Required)</h2>
+                <p className="text-muted-foreground mt-1">
+                  A minimum of <strong>3 project photos</strong> is required to set your profile live. (Before/After photo pairs recommended).
+                </p>
+                <div className="mt-2 inline-flex items-center gap-1.5 px-3 py-1 bg-amber-500/10 text-amber-700 border border-amber-500/20 rounded-full text-xs font-bold">
+                  {portfolioFiles.length >= 3 ? (
+                    <span className="text-emerald-600 flex items-center gap-1">✓ Required 3 photos uploaded! ({portfolioFiles.length})</span>
+                  ) : (
+                    <span>⚠️ {3 - portfolioFiles.length} more photo(s) required to proceed</span>
+                  )}
+                </div>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
                 {portfolioPreviews.map((src, i) => (
                   <div key={i} className="relative aspect-square rounded-xl overflow-hidden border border-border group">
                     <img src={src} alt="Portfolio" className="h-full w-full object-cover" />
+                    <span className="absolute bottom-2 left-2 text-[10px] font-extrabold uppercase bg-black/60 text-white px-2 py-0.5 rounded">
+                      {i % 2 === 0 ? "Before / Work" : "After / Finish"}
+                    </span>
                     <button
                       onClick={() => removePortfolioItem(i)}
                       className="absolute top-2 right-2 h-7 w-7 bg-destructive text-destructive-foreground rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
@@ -330,22 +345,31 @@ const ContractorOnboarding = () => {
                 ))}
                 <label className="aspect-square rounded-xl border-2 border-dashed border-border hover:border-primary flex flex-col items-center justify-center cursor-pointer transition-colors">
                   <Plus className="h-8 w-8 text-muted-foreground" />
-                  <span className="text-xs text-muted-foreground mt-1">Add Photo</span>
+                  <span className="text-xs text-muted-foreground mt-1 font-semibold">Add Photo</span>
                   <input type="file" accept="image/*" multiple className="hidden" onChange={handlePortfolioAdd} />
                 </label>
               </div>
-              {portfolioFiles.length === 0 && (
-                <p className="text-sm text-muted-foreground text-center">You can skip this step and add later</p>
-              )}
             </motion.div>
           )}
 
           {currentStep === 3 && (
             <motion.div key="step3" {...fadeVariants} transition={{ duration: 0.2 }} className="space-y-6">
               <div>
-                <h2 className="font-display text-2xl font-bold">Get Verified</h2>
-                <p className="text-muted-foreground mt-1">Verification boosts your trust score and visibility</p>
+                <h2 className="font-display text-2xl font-bold">Self-Serve Verification</h2>
+                <p className="text-muted-foreground mt-1">Upload official credentials for verification badge</p>
               </div>
+
+              {/* SLA Target Banner */}
+              <div className="p-4 bg-primary/10 border border-primary/20 rounded-2xl flex items-start gap-3">
+                <ShieldCheck className="h-6 w-6 text-primary shrink-0 mt-0.5" />
+                <div className="text-xs space-y-1">
+                  <h4 className="font-extrabold text-foreground">SLA Verification Guarantee: Usually Verified Within 24 Hours</h4>
+                  <p className="text-muted-foreground">
+                    Upon completing setup, your profile will immediately show <strong>"Pending Review"</strong> status. Our admin team will verify your documents within 24 business hours.
+                  </p>
+                </div>
+              </div>
+
               <div className="space-y-4">
                 <div className="rounded-xl border border-border p-4 space-y-3">
                   <Label className="flex items-center gap-2">
@@ -354,18 +378,18 @@ const ContractorOnboarding = () => {
                   <label className="flex items-center gap-3 px-4 py-3 rounded-lg bg-muted/50 cursor-pointer hover:bg-muted transition-colors">
                     <Upload className="h-5 w-5 text-muted-foreground" />
                     <span className="text-sm text-muted-foreground">
-                      {govtIdFile ? govtIdFile.name : "Choose file to upload"}
+                      {govtIdFile ? govtIdFile.name : "Choose ID document..."}
                     </span>
                     <input type="file" accept="image/*,.pdf" className="hidden" onChange={(e) => setGovtIdFile(e.target.files?.[0] || null)} />
                   </label>
                 </div>
 
                 <div className="rounded-xl border border-border p-4 space-y-3">
-                  <Label>Business Registration (Optional)</Label>
+                  <Label>Business License / Registration (Optional)</Label>
                   <label className="flex items-center gap-3 px-4 py-3 rounded-lg bg-muted/50 cursor-pointer hover:bg-muted transition-colors">
                     <Upload className="h-5 w-5 text-muted-foreground" />
                     <span className="text-sm text-muted-foreground">
-                      {businessRegFile ? businessRegFile.name : "Choose file to upload"}
+                      {businessRegFile ? businessRegFile.name : "Choose registration file..."}
                     </span>
                     <input type="file" accept="image/*,.pdf" className="hidden" onChange={(e) => setBusinessRegFile(e.target.files?.[0] || null)} />
                   </label>
@@ -376,10 +400,6 @@ const ContractorOnboarding = () => {
                   <div className="grid grid-cols-2 gap-3">
                     <Input placeholder="Client 1 Name" value={ref1.name} onChange={(e) => setRef1({ ...ref1, name: e.target.value })} />
                     <Input placeholder="Client 1 Phone" value={ref1.phone} onChange={(e) => setRef1({ ...ref1, phone: e.target.value })} />
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <Input placeholder="Client 2 Name" value={ref2.name} onChange={(e) => setRef2({ ...ref2, name: e.target.value })} />
-                    <Input placeholder="Client 2 Phone" value={ref2.phone} onChange={(e) => setRef2({ ...ref2, phone: e.target.value })} />
                   </div>
                 </div>
               </div>
