@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { useAuth } from "@/hooks/useAuth";
+import { useAuth, isValidUUID } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -10,8 +10,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogD
 import { Textarea } from "@/components/ui/textarea";
 import Layout from "@/components/Layout";
 import { toast } from "sonner";
-import { CheckCircle2, Clock, MessageSquare, Star, HardHat, ArrowRight, Loader2, ShieldCheck } from "lucide-react";
+import { CheckCircle2, Clock, MessageSquare, Star, HardHat, ArrowRight, Loader2, ShieldCheck, LogOut } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
+import { useNavigate } from "react-router-dom";
 import StatusTracker from "@/components/StatusTracker";
 
 interface RequestWithContractor {
@@ -50,8 +51,14 @@ interface MaterialInquiry {
 }
 
 const HomeownerDashboard = () => {
-  const { user } = useAuth();
+  const { user, signOut } = useAuth();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
+
+  const handleSignOut = async () => {
+    await signOut();
+    navigate("/");
+  };
   const [requests, setRequests] = useState<RequestWithContractor[]>([]);
   const [inquiries, setInquiries] = useState<MaterialInquiry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -77,6 +84,12 @@ const HomeownerDashboard = () => {
   const fetchRequests = async () => {
     try {
       setLoading(true);
+      if (!user?.id || !isValidUUID(user.id)) {
+        setRequests([]);
+        setInquiries([]);
+        setLoading(false);
+        return;
+      }
       
       // Fetch contractor requests
       const { data: requestData, error: requestError } = await supabase
@@ -228,19 +241,20 @@ const HomeownerDashboard = () => {
   return (
     <Layout>
       <div className="container max-w-6xl py-12 px-4">
-        <header className="mb-10">
-          <h1 className="font-display text-4xl font-extrabold tracking-tight text-foreground">
-            My Construction Projects
-          </h1>
-          <p className="text-muted-foreground mt-2 text-lg">
-            Track your requests and share feedback with professionals.
-          </p>
+        <header className="mb-10 flex items-start justify-between gap-4">
+          <div>
+            <h1 className="font-display text-4xl font-extrabold tracking-tight text-foreground">
+              My Construction Projects
+            </h1>
+            <p className="text-muted-foreground mt-2 text-lg">
+              Track your requests and share feedback with professionals.
+            </p>
+          </div>
         </header>
 
         <Tabs defaultValue="active" className="space-y-8">
           <TabsList className="bg-muted/50 p-1">
             <TabsTrigger value="active" className="px-8">Active Projects ({activeRequests.length})</TabsTrigger>
-            <TabsTrigger value="inquiries" className="px-8">Material Inquiries ({inquiries.length})</TabsTrigger>
             <TabsTrigger value="completed" className="px-8">Completed ({completedRequests.length})</TabsTrigger>
           </TabsList>
 
@@ -277,74 +291,6 @@ const HomeownerDashboard = () => {
               <EmptyState 
                 title="No active projects" 
                 description="When you request quotes from contractors, they will appear here."
-              />
-            )}
-          </TabsContent>
-
-          <TabsContent value="inquiries" className="space-y-6">
-            {inquiries.length > 0 ? (
-              <div className="grid gap-6 md:grid-cols-2">
-                {inquiries.map((inq) => {
-                  const hasReview = Array.isArray(inq.supplier_reviews) 
-                    ? inq.supplier_reviews.length > 0 
-                    : !!inq.supplier_reviews;
-                  const review = Array.isArray(inq.supplier_reviews) 
-                    ? inq.supplier_reviews[0] 
-                    : inq.supplier_reviews;
-
-                  return (
-                    <Card key={inq.id} className="overflow-hidden border-none shadow-lg shadow-black/5 hover:shadow-xl transition-shadow">
-                      <div className={`h-1.5 w-full ${inq.status === 'pending' ? 'bg-primary/40' : 'bg-primary'}`} />
-                      <CardHeader>
-                        <div className="flex justify-between items-start">
-                          <div>
-                            <Badge variant="outline" className="mb-2">
-                              {inq.type === 'bulk_quote' ? 'Bulk Quote Request' : 'Material Inquiry'}
-                            </Badge>
-                            <CardTitle className="text-xl">{inq.supplier_profiles?.business_name || "Supplier"}</CardTitle>
-                          </div>
-                          <Badge className={`${inq.status === 'pending' ? 'bg-primary/10 text-primary' : 'bg-primary/10 text-primary'} border-none`}>
-                            {inq.status.replace("_", " ")}
-                          </Badge>
-                        </div>
-                      </CardHeader>
-                      <CardContent className="space-y-3">
-                        <StatusTracker status={inq.status} />
-                        <p className="text-sm text-muted-foreground pt-1 border-t border-dashed line-clamp-2">{inq.message}</p>
-                        <div className="flex items-center text-xs text-muted-foreground gap-4 mb-2">
-                          <span className="flex items-center gap-1"><Clock className="h-3 w-3" /> Sent {new Date(inq.created_at).toLocaleDateString()}</span>
-                        </div>
-
-                        {inq.status !== 'pending' && (
-                          hasReview ? (
-                            <div className="bg-primary/5 p-4 rounded-xl border border-primary/10">
-                              <div className="flex items-center gap-1 mb-2 text-primary">
-                                <CheckCircle2 className="h-4 w-4" />
-                                <span className="text-xs font-bold uppercase tracking-wider">Feedback Submitted</span>
-                              </div>
-                              <p className="text-sm text-primary italic">"{(review as any).feedback}"</p>
-                            </div>
-                          ) : (
-                            <Button 
-                              onClick={() => {
-                                setSelectedInquiry(inq);
-                                setIsMaterialReviewOpen(true);
-                              }}
-                              className="w-full bg-accent text-accent-foreground hover:bg-accent/90 font-bold"
-                            >
-                              <Star className="h-4 w-4 mr-2" /> Rate & Review Supplier
-                            </Button>
-                          )
-                        )}
-                      </CardContent>
-                    </Card>
-                  );
-                })}
-              </div>
-            ) : (
-              <EmptyState 
-                title="No material inquiries" 
-                description="When you reach out to suppliers, your inquiries will appear here."
               />
             )}
           </TabsContent>
@@ -440,7 +386,7 @@ const HomeownerDashboard = () => {
                     className="transition-transform hover:scale-110 focus:outline-none"
                   >
                     <Star 
-                      className={`h-10 w-10 ${star <= rating ? 'fill-accent text-accent' : 'text-muted-foreground/30 hover:text-accent/50'}`} 
+                      className={`h-10 w-10 ${star <= rating ? 'fill-amber-400 text-amber-400' : 'text-gray-300 hover:text-amber-300'}`} 
                     />
                   </button>
                 ))}

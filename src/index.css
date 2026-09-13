@@ -1,99 +1,103 @@
-/* Font configuration shifted to Bahnschrift */
+/* Font configuration - Arial as requested */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 224 58% 33%;
+    --background: 0 0% 98%;
+    --foreground: 0 0% 13%;
 
     --card: 0 0% 100%;
-    --card-foreground: 224 58% 33%;
+    --card-foreground: 0 0% 13%;
 
     --popover: 0 0% 100%;
-    --popover-foreground: 224 58% 33%;
+    --popover-foreground: 0 0% 13%;
 
-    --primary: 224 58% 33%;
+    /* Ash Gray as primary – replaces the old blue */
+    --primary: 0 0% 22%;
     --primary-foreground: 0 0% 100%;
 
-    --secondary: 224 58% 96%;
-    --secondary-foreground: 224 58% 33%;
+    --secondary: 0 0% 93%;
+    --secondary-foreground: 0 0% 13%;
 
-    --muted: 224 58% 96%;
-    --muted-foreground: 224 58% 45%;
+    --muted: 0 0% 93%;
+    --muted-foreground: 0 0% 45%;
 
-    /* Pure white accent — crisp and visible on blue backgrounds */
-    --accent: 0 0% 100%;
-    --accent-foreground: 224 58% 20%;
+    --accent: 0 0% 22%;
+    --accent-foreground: 0 0% 100%;
 
     --destructive: 0 72% 51%;
     --destructive-foreground: 0 0% 100%;
 
-    --border: 224 58% 90%;
-    --input: 224 58% 90%;
-    --ring: 224 58% 33%;
+    --border: 0 0% 88%;
+    --input: 0 0% 88%;
+    --ring: 0 0% 22%;
 
     --radius: 0.75rem;
 
-    --sidebar-background: 0 0% 100%;
-    --sidebar-foreground: 224 58% 33%;
-    --sidebar-primary: 224 58% 33%;
+    --sidebar-background: 0 0% 98%;
+    --sidebar-foreground: 0 0% 13%;
+    --sidebar-primary: 0 0% 22%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 224 58% 96%;
-    --sidebar-accent-foreground: 224 58% 33%;
-    --sidebar-border: 224 58% 90%;
-    --sidebar-ring: 224 58% 33%;
+    --sidebar-accent: 0 0% 93%;
+    --sidebar-accent-foreground: 0 0% 13%;
+    --sidebar-border: 0 0% 88%;
+    --sidebar-ring: 0 0% 22%;
   }
 
   .dark {
-    --background: 0 0% 100%;
-    --foreground: 224 58% 33%;
+    --background: 0 0% 98%;
+    --foreground: 0 0% 13%;
 
     --card: 0 0% 100%;
-    --card-foreground: 224 58% 33%;
+    --card-foreground: 0 0% 13%;
 
     --popover: 0 0% 100%;
-    --popover-foreground: 224 58% 33%;
+    --popover-foreground: 0 0% 13%;
 
-    --primary: 224 58% 33%;
+    --primary: 0 0% 22%;
     --primary-foreground: 0 0% 100%;
 
-    --secondary: 224 58% 96%;
-    --secondary-foreground: 224 58% 33%;
+    --secondary: 0 0% 93%;
+    --secondary-foreground: 0 0% 13%;
 
-    --muted: 224 58% 96%;
-    --muted-foreground: 224 58% 45%;
+    --muted: 0 0% 93%;
+    --muted-foreground: 0 0% 45%;
 
-    /* Pure white accent — crisp and visible on blue backgrounds */
-    --accent: 0 0% 100%;
-    --accent-foreground: 224 58% 20%;
+    --accent: 0 0% 22%;
+    --accent-foreground: 0 0% 100%;
 
     --destructive: 0 72% 51%;
     --destructive-foreground: 0 0% 100%;
 
-    --border: 224 58% 90%;
-    --input: 224 58% 90%;
-    --ring: 224 58% 33%;
+    --border: 0 0% 88%;
+    --input: 0 0% 88%;
+    --ring: 0 0% 22%;
 
-    --sidebar-background: 0 0% 100%;
-    --sidebar-foreground: 224 58% 33%;
-    --sidebar-primary: 224 58% 33%;
+    --sidebar-background: 0 0% 98%;
+    --sidebar-foreground: 0 0% 13%;
+    --sidebar-primary: 0 0% 22%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 224 58% 96%;
-    --sidebar-accent-foreground: 224 58% 33%;
-    --sidebar-border: 224 58% 90%;
-    --sidebar-ring: 224 58% 33%;
+    --sidebar-accent: 0 0% 93%;
+    --sidebar-accent-foreground: 0 0% 13%;
+    --sidebar-border: 0 0% 88%;
+    --sidebar-ring: 0 0% 22%;
   }
 }
 
 @layer base {
-  * {
+  *,
+  *::before,
+  *::after {
     @apply border-border;
+    font-family: Arial, Helvetica, sans-serif;
   }
 
+  html,
   body {
-    @apply bg-background text-foreground font-sans antialiased;
+    font-family: Arial, Helvetica, sans-serif !important;
+    @apply bg-background text-foreground antialiased;
   }
 
   h1,
@@ -101,7 +105,15 @@
   h3,
   h4,
   h5,
-  h6 {
-    font-family: 'Bahnschrift', sans-serif;
+  h6,
+  p,
+  span,
+  button,
+  input,
+  textarea,
+  select,
+  a,
+  label {
+    font-family: Arial, Helvetica, sans-serif !important;
   }
 }

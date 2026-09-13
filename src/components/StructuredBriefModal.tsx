@@ -7,7 +7,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { MapPin, Calendar, IndianRupee, FileText, Send, Sparkles, Check, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { useAuth } from "@/hooks/useAuth";
+import { useAuth, isValidUUID } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 
 interface StructuredBriefModalProps {
@@ -61,7 +61,6 @@ const PROJECT_TYPES = [
   "Interior Design & Carpentry",
   "Painting & Wall Finishes",
   "Tiles & Flooring Installation",
-  "Material Supply Order",
 ];
 
 const BUDGET_RANGES = [
@@ -70,6 +69,7 @@ const BUDGET_RANGES = [
   "₹50,000 - ₹2,000,000",
   "₹2,000,000 - ₹5,000,000",
   "₹5,000,000+",
+  "Custom",
 ];
 
 const TIMELINES = [
@@ -118,28 +118,52 @@ const StructuredBriefModal = ({
 
       const briefSummary = `📋 PROJECT BRIEF:\n- Type: ${brief.projectType}\n- Rough Budget: ${brief.budget}\n- Timeline: ${brief.timeline}\n- Location Pincode: ${brief.pincode}\n${brief.notes ? `- Notes: ${brief.notes}` : ''}`;
 
+      const authUser = (await supabase.auth.getUser())?.data?.user;
+      const activeUser = authUser || user;
+      let effectiveUserId: string | null = null;
+      if (authUser?.id && isValidUUID(authUser.id)) {
+        effectiveUserId = authUser.id;
+      } else if (user?.id && isValidUUID(user.id)) {
+        effectiveUserId = user.id;
+      }
+
+      if (!effectiveUserId) {
+        const cleanPhone = (activeUser?.user_metadata?.phone || (activeUser as any)?.phone || String(activeUser?.id || "").replace(/\D/g, "")).slice(-10);
+        if (cleanPhone.length === 10) {
+          const { data } = await supabase.from("profiles").select("id").eq("phone", cleanPhone).order("created_at", { ascending: false }).limit(1);
+          if (data && data[0]?.id && isValidUUID(data[0].id)) {
+            effectiveUserId = data[0].id;
+          }
+        }
+      }
+
       if (recipientType === "contractor") {
         const { error } = await supabase.from("project_requests").insert({
           contractor_id: recipientId,
-          homeowner_id: user.id,
+          homeowner_id: effectiveUserId,
           title: `${brief.projectType} Brief`,
           description: briefSummary,
           status: "pending",
-          customer_name: user.user_metadata?.full_name || user.email,
-          customer_email: user.email,
-          customer_phone: user.user_metadata?.phone || user.phone || null,
+          customer_name: activeUser?.user_metadata?.full_name || activeUser?.email || "Homeowner",
+          customer_email: activeUser?.email || null,
+          customer_phone: activeUser?.user_metadata?.phone || (activeUser as any)?.phone || null,
         });
-        if (error) throw error;
+        if (error) {
+          if (error.message?.includes("violates row-level security policy")) {
+            throw new Error("Permission error (RLS): Please run the updated SQL in fix_rls_security.sql in your Supabase SQL Editor to allow project requests.");
+          }
+          throw error;
+        }
       } else {
         const { error } = await supabase.from("supplier_requests").insert({
           supplier_id: recipientId,
-          customer_id: user.id,
+          customer_id: effectiveUserId,
           type: "bulk_quote",
           status: "pending",
           message: briefSummary,
-          customer_name: user.user_metadata?.full_name || user.email,
-          customer_email: user.email,
-          customer_phone: user.user_metadata?.phone || user.phone || null,
+          customer_name: activeUser?.user_metadata?.full_name || activeUser?.email || "Customer",
+          customer_email: activeUser?.email || null,
+          customer_phone: activeUser?.user_metadata?.phone || (activeUser as any)?.phone || null,
         });
         if (error) throw error;
       }
@@ -212,6 +236,15 @@ const StructuredBriefModal = ({
                 ))}
               </SelectContent>
             </Select>
+            {/* Show free-text input when Custom is selected */}
+            {brief.budget === "Custom" && (
+              <Input
+                type="text"
+                placeholder="e.g. ₹3.5 Lakhs, Negotiable, TBD..."
+                className="h-10 rounded-xl text-sm mt-2 border-border/80"
+                onChange={(e) => setBrief((prev) => ({ ...prev, budget: e.target.value || "Custom" }))}
+              />
+            )}
           </div>
 
           {/* Step 3: Timeline */}
@@ -283,9 +316,6 @@ const StructuredBriefModal = ({
               )}
               Send Structured Brief
             </Button>
-            <p className="text-[10px] text-center text-muted-foreground mt-2 font-medium">
-              ⚡ Saved automatically to your browser for fast multi-contractor quotes.
-            </p>
           </div>
         </form>
       </DialogContent>

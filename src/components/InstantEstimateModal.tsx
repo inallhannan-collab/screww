@@ -36,9 +36,26 @@ const InstantEstimateModal = ({
   contractorId,
   defaultTrade = "Masonry & Construction",
 }: InstantEstimateModalProps) => {
+  // Filter trades matching contractor's specific service
+  const matchedTradeKey = Object.keys(TRADE_RATES).find((t) => {
+    if (!defaultTrade) return false;
+    const dt = defaultTrade.toLowerCase();
+    const tk = t.toLowerCase();
+    return tk.includes(dt) || dt.includes(tk) ||
+      (dt.includes("electric") && tk.includes("electric")) ||
+      (dt.includes("plumb") && tk.includes("plumb")) ||
+      (dt.includes("paint") && tk.includes("paint")) ||
+      (dt.includes("carpent") && tk.includes("carpent")) ||
+      (dt.includes("interior") && tk.includes("woodwork")) ||
+      (dt.includes("floor") && tk.includes("floor")) ||
+      (dt.includes("tile") && tk.includes("tile")) ||
+      (dt.includes("build") && tk.includes("construction"));
+  });
+
+  const availableTrades = matchedTradeKey ? [matchedTradeKey] : Object.keys(TRADE_RATES);
+
   const [trade, setTrade] = useState<string>(
-    Object.keys(TRADE_RATES).find((t) => t.toLowerCase().includes(defaultTrade.toLowerCase())) ||
-      "Masonry & Construction"
+    matchedTradeKey || "Masonry & Construction"
   );
   const [areaSqFt, setAreaSqFt] = useState<number>(800);
   const [quality, setQuality] = useState<string>("Standard");
@@ -68,21 +85,30 @@ const InstantEstimateModal = ({
               <Calculator className="h-4 w-4" /> Instant Cost Estimator
             </div>
             <DialogTitle className="text-2xl font-display font-extrabold text-white">
-              Project Pricing Quiz
+              {contractorName ? `Pricing Calculator: ${contractorName}` : "Project Pricing Calculator"}
             </DialogTitle>
             <DialogDescription className="text-primary-foreground/80 text-xs mt-1">
-              Estimate rough project costs transparently before reaching out to pros.
+              {matchedTradeKey
+                ? `Specialized trade rate for ${contractorName || "this professional"}.`
+                : "Estimate rough project costs transparently before reaching out to pros."}
             </DialogDescription>
           </div>
 
           <div className="p-6 space-y-6 max-h-[75vh] overflow-y-auto">
             {/* Step 1: Select Trade */}
             <div className="space-y-2">
-              <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                1. Service / Work Category
-              </Label>
-              <div className="grid grid-cols-2 gap-2">
-                {Object.keys(TRADE_RATES).map((t) => (
+              <div className="flex items-center justify-between">
+                <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                  1. Service / Work Category
+                </Label>
+                {matchedTradeKey && (
+                  <span className="text-[11px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+                    Pro Specialty
+                  </span>
+                )}
+              </div>
+              <div className={availableTrades.length === 1 ? "grid grid-cols-1" : "grid grid-cols-2 gap-2"}>
+                {availableTrades.map((t) => (
                   <button
                     key={t}
                     type="button"
@@ -93,7 +119,8 @@ const InstantEstimateModal = ({
                         : "bg-card border-border hover:bg-muted text-muted-foreground"
                     }`}
                   >
-                    {t}
+                    <div className="font-bold">{t}</div>
+                    <div className="text-[10px] text-muted-foreground mt-0.5">{TRADE_RATES[t]?.label}</div>
                   </button>
                 ))}
               </div>
@@ -149,8 +176,8 @@ const InstantEstimateModal = ({
             {/* Calculation Result Card */}
             <div className="rounded-2xl bg-accent/10 border border-accent/30 p-5 space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-accent-foreground/80 flex items-center gap-1.5">
-                  <Sparkles className="h-4 w-4 text-accent" /> Estimated Price Range
+                <span className="text-xs font-bold uppercase tracking-wider text-accent-foreground/80">
+                  Estimated Price Range
                 </span>
                 <span className="text-xs font-bold bg-accent/20 text-accent px-2 py-0.5 rounded-md">
                   {quality} Quality

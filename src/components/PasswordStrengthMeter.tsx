@@ -15,7 +15,7 @@ function getStrength(pwd: string): { level: StrengthLevel; score: number; label:
   if (/[A-Z]/.test(pwd)) score++;
   if (/[a-z]/.test(pwd)) score++;
   if (/[0-9]/.test(pwd)) score++;
-  if (/[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(pwd)) score++;
+  if (/[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?]/.test(pwd)) score++;
 
   if (score <= 2) return { level: "weak", score: 1, label: "Weak", color: "text-red-500", bg: "bg-red-500" };
   if (score === 3) return { level: "fair", score: 2, label: "Fair", color: "text-amber-500", bg: "bg-amber-500" };
@@ -27,7 +27,7 @@ const checks = [
   { label: "At least 8 characters", test: (p: string) => p.length >= 8 },
   { label: "Uppercase letter (A-Z)", test: (p: string) => /[A-Z]/.test(p) },
   { label: "Lowercase letter (a-z)", test: (p: string) => /[a-z]/.test(p) },
-  { label: "Number or special character", test: (p: string) => /[0-9!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(p) },
+  { label: "Number or special character", test: (p: string) => /[0-9!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?]/.test(p) },
 ];
 
 const PasswordStrengthMeter = ({ password }: PasswordStrengthMeterProps) => {

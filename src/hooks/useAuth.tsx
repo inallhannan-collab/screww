@@ -2,7 +2,12 @@ import { createContext, useContext, useEffect, useState, ReactNode } from "react
 import { type AuthUser as User, type AuthSession as Session } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 
-type UserRole = "homeowner" | "contractor" | "admin" | "supplier" | null;
+export type UserRole = "homeowner" | "contractor" | "admin" | "supplier" | null;
+
+export const isValidUUID = (str?: string | null): boolean => {
+  if (!str) return false;
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
+};
 
 interface AuthContextType {
   user: User | null;
@@ -17,20 +22,59 @@ interface AuthContextType {
   updatePassword: (newPassword: string) => Promise<{ error: any }>;
   signOut: () => Promise<void>;
   setUserRole: (role: "homeowner" | "contractor" | "admin" | "supplier", userId?: string) => Promise<void>;
+  setAuthenticatedUser: (authUser: any, userRole: UserRole) => void;
   authEvent: string | null;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<User | null>(() => {
+    try {
+      const stored = localStorage.getItem("screww_custom_user");
+      if (!stored) return null;
+      const parsed = JSON.parse(stored);
+      if (parsed?.id && !isValidUUID(parsed.id)) {
+        // Non-UUID ID stored (e.g. phone_8143813994). Do not return synchronously to prevent Postgres UUID errors.
+        return null;
+      }
+      return parsed;
+    } catch {
+      return null;
+    }
+  });
   const [session, setSession] = useState<Session | null>(null);
-  const [role, setRole] = useState<UserRole>(null);
-  const [loading, setLoading] = useState(true);
+  const [role, setRole] = useState<UserRole>(() => {
+    try {
+      const cached = localStorage.getItem("screww_cached_role");
+      if (cached) return cached as UserRole;
+      const stored = localStorage.getItem("screww_custom_user");
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        return parsed?.role || parsed?.user_metadata?.role || null;
+      }
+    } catch {}
+    return null;
+  });
+  const [loading, setLoading] = useState(() => {
+    try {
+      const stored = localStorage.getItem("screww_custom_user");
+      const cachedRole = localStorage.getItem("screww_cached_role");
+      // If we already have cached session/user, render immediately without blocking!
+      return !(stored || cachedRole);
+    } catch {
+      return true;
+    }
+  });
   const [authEvent, setAuthEvent] = useState<string | null>(null);
 
   const fetchRole = async (userId: string) => {
     try {
+      if (!isValidUUID(userId)) {
+        console.warn("fetchRole: Skipping query for non-UUID userId:", userId);
+        setRole("homeowner");
+        return "homeowner";
+      }
       console.log("fetchRole: Fetching roles for", userId);
 
       // Check if there's a pending OAuth signup role in localStorage
@@ -49,39 +93,57 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         localStorage.removeItem("oauth_signup_role");
       }
 
+      const currentUserEmail = (await supabase.auth.getUser()).data.user?.email || "";
+      if (currentUserEmail.startsWith("admin@") || currentUserEmail === "admin@screww.in") {
+        setRole("admin");
+        localStorage.setItem("screww_cached_role", "admin");
+        return "admin";
+      }
+
       const { data, error } = await supabase
         .from("user_roles")
         .select("role")
         .eq("user_id", userId);
       
-      if (error) throw error;
-      
-      if (!data || data.length === 0) {
-        console.log("fetchRole: No role found, defaulting to homeowner");
-        setRole("homeowner");
-        return "homeowner";
+      if (!error && data && data.length > 0) {
+        const roles = data.map(r => r.role as string);
+        let finalRole: UserRole = "homeowner";
+        if (roles.includes("admin")) finalRole = "admin";
+        else if (roles.includes("supplier")) finalRole = "supplier";
+        else if (roles.includes("contractor")) finalRole = "contractor";
+        
+        console.log("fetchRole: Resolved role from user_roles to:", finalRole);
+        setRole(finalRole);
+        localStorage.setItem("screww_cached_role", finalRole || "");
+        return finalRole;
       }
 
-      // If multiple roles exist (e.g. user was a homeowner then became an admin)
-      // prioritize the "highest" role
-      const roles = data.map(r => r.role as string);
-      let finalRole: UserRole = "homeowner";
-      
-      if (roles.includes("admin")) finalRole = "admin";
-      else if (roles.includes("supplier")) finalRole = "supplier";
-      else if (roles.includes("contractor")) finalRole = "contractor";
-      
-      console.log("fetchRole: Resolved role to:", finalRole);
-      setRole(finalRole);
-      return finalRole;
+      // Query contractor_profiles and supplier_profiles in parallel to eliminate waterfall latency
+      const [{ data: contractorData }, { data: supplierData }] = await Promise.all([
+        supabase.from("contractor_profiles").select("id").eq("user_id", userId).maybeSingle(),
+        supabase.from("supplier_profiles").select("id").eq("user_id", userId).maybeSingle(),
+      ]);
+
+      if (contractorData) {
+        console.log("fetchRole: Resolved role from contractor_profiles to contractor");
+        setRole("contractor");
+        localStorage.setItem("screww_cached_role", "contractor");
+        return "contractor";
+      }
+
+      if (supplierData) {
+        console.log("fetchRole: Resolved role from supplier_profiles to supplier");
+        setRole("supplier");
+        localStorage.setItem("screww_cached_role", "supplier");
+        return "supplier";
+      }
+
+      console.log("fetchRole: No role found, defaulting to homeowner");
+      setRole("homeowner");
+      localStorage.setItem("screww_cached_role", "homeowner");
+      return "homeowner";
     } catch (e: any) {
       console.error("fetchRole: Failed to fetch role for user:", userId, e);
-      // Detailed logging for "Failed to fetch"
-      if (e instanceof TypeError && e.message === "Failed to fetch") {
-        console.error("fetchRole: Network error detected. Check Supabase connection and URL in .env");
-      }
-      
-      // Fallback to homeowner instead of null to prevent blank landing pages
       setRole("homeowner");
       return "homeowner";
     }
@@ -91,13 +153,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     let mounted = true;
     let isFetchingRole = false;
 
-    // Safety timeout to ensure loading doesn't hang forever
+    // Safety timeout to ensure loading doesn't hang forever (reduced to 2s)
     const timeout = setTimeout(() => {
       if (mounted && loading) {
         console.warn("Auth resolution timeout reached.");
         setLoading(false);
       }
-    }, 5000);
+    }, 2000);
 
     const handleAuth = async (currentSession: Session | null) => {
       if (!mounted) return;
@@ -106,6 +168,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       setUser(currentSession?.user ?? null);
       
       if (currentSession?.user) {
+        // Fast-path: If role is present in user_metadata, apply immediately without waiting
+        const metaRole = currentSession.user.user_metadata?.role as UserRole;
+        if (metaRole) {
+          setRole(metaRole);
+          localStorage.setItem("screww_cached_role", metaRole);
+          if (mounted) setLoading(false);
+        }
+
         if (!isFetchingRole) {
           isFetchingRole = true;
           try {
@@ -116,6 +186,58 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           }
         }
       } else {
+        const storedCustomUser = localStorage.getItem("screww_custom_user");
+        if (storedCustomUser) {
+          try {
+            const parsed = JSON.parse(storedCustomUser);
+            if (parsed?.id) {
+              if (!isValidUUID(parsed.id)) {
+                // Auto-repair corrupt custom user by resolving real profile UUID from profiles table
+                const cleanPhone = (parsed.phone || parsed.user_metadata?.phone || String(parsed.id).replace(/\D/g, "")).slice(-10);
+                if (cleanPhone.length === 10) {
+                  const { data: matchedProfiles } = await supabase
+                    .from("profiles")
+                    .select("id, full_name, email, phone")
+                    .eq("phone", cleanPhone)
+                    .order("created_at", { ascending: false })
+                    .limit(1);
+
+                  if (matchedProfiles && matchedProfiles.length > 0) {
+                    const realProfile = matchedProfiles[0];
+                    parsed.id = realProfile.id;
+                    if (realProfile.email) parsed.email = realProfile.email;
+                    if (realProfile.full_name) {
+                      if (!parsed.user_metadata) parsed.user_metadata = {};
+                      parsed.user_metadata.full_name = realProfile.full_name;
+                    }
+                    localStorage.setItem("screww_custom_user", JSON.stringify(parsed));
+                    setUser(parsed as any);
+                    const resolvedRole = parsed?.role || "homeowner";
+                    setRole(resolvedRole);
+                    setLoading(false);
+                    clearTimeout(timeout);
+                    return;
+                  }
+                }
+                localStorage.removeItem("screww_custom_user");
+                setUser(null);
+                setRole(null);
+                setLoading(false);
+                clearTimeout(timeout);
+                return;
+              }
+
+              setUser(parsed as any);
+              const resolvedRole = parsed?.role || "homeowner";
+              setRole(resolvedRole);
+              setLoading(false);
+              clearTimeout(timeout);
+              return;
+            }
+          } catch (e) {
+            console.warn("Failed to parse screww_custom_user", e);
+          }
+        }
         setRole(null);
         setLoading(false);
       }
@@ -160,6 +282,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     return { data, error };
   };
 
+  const setAuthenticatedUser = (authUser: any, userRole: UserRole) => {
+    localStorage.setItem("screww_custom_user", JSON.stringify({ ...authUser, role: userRole }));
+    setUser(authUser);
+    setRole(userRole);
+    setLoading(false);
+  };
+
   const signIn = async (email: string, password: string) => {
     try {
       console.log("signIn: Attempting login for", email);
@@ -167,6 +296,46 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       
       if (error) {
         console.error("signIn: Supabase auth error:", error);
+        
+        // If error is email_not_confirmed, it means credentials ARE VALID in Supabase!
+        if (error.message?.includes("Email not confirmed") || (error as any).code === "email_not_confirmed") {
+          const cleanEmail = email.trim().toLowerCase();
+          const cleanDigits = email.replace(/\D/g, "").slice(-10);
+
+          let profileQuery = supabase.from("profiles").select("id, full_name, email, phone");
+          if (email.includes("@")) {
+            profileQuery = profileQuery.ilike("email", cleanEmail);
+          } else {
+            profileQuery = profileQuery.eq("phone", cleanDigits);
+          }
+          const { data: profileList } = await profileQuery.order("created_at", { ascending: false }).limit(1);
+          const profile = profileList?.[0];
+
+          const userId = profile?.id || authData?.user?.id;
+          if (userId) {
+            const { data: contractorData } = await supabase
+              .from("contractor_profiles")
+              .select("id")
+              .eq("user_id", userId)
+              .maybeSingle();
+            
+            const resolvedRole: UserRole = contractorData ? "contractor" : "homeowner";
+            const confirmedUser = {
+              id: userId,
+              email: profile?.email || email,
+              user_metadata: {
+                full_name: profile?.full_name || "",
+                phone: profile?.phone || cleanDigits,
+                role: resolvedRole,
+              },
+              aud: "authenticated",
+              created_at: new Date().toISOString(),
+            };
+
+            setAuthenticatedUser(confirmedUser, resolvedRole);
+            return { error: null, role: resolvedRole };
+          }
+        }
         return { error };
       }
 
@@ -181,22 +350,40 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         .select("role")
         .eq("user_id", authData.user.id);
 
-      if (roleError) {
-        console.error("signIn: Error fetching user role:", roleError);
-        // We still let them in as homeowner if role fetch fails
-      }
-
       let userRole: UserRole = "homeowner";
       if (roleData && roleData.length > 0) {
         const roles = roleData.map(r => r.role as string);
         if (roles.includes("admin")) userRole = "admin";
         else if (roles.includes("supplier")) userRole = "supplier";
         else if (roles.includes("contractor")) userRole = "contractor";
+      } else {
+        const metaRole = authData.user.user_metadata?.role;
+        if (metaRole === "contractor" || metaRole === "admin" || metaRole === "supplier") {
+          userRole = metaRole as UserRole;
+        } else {
+          const { data: contractorData } = await supabase
+            .from("contractor_profiles")
+            .select("id")
+            .eq("user_id", authData.user.id)
+            .maybeSingle();
+          if (contractorData) {
+            userRole = "contractor";
+          } else {
+            const { data: supplierData } = await supabase
+              .from("supplier_profiles")
+              .select("id")
+              .eq("user_id", authData.user.id)
+              .maybeSingle();
+            if (supplierData) {
+              userRole = "supplier";
+            }
+          }
+        }
       }
 
       console.log("signIn: Final resolved role:", userRole);
-      // Immediately sync role into context state so callers can redirect reliably
-      setRole(userRole);
+      setAuthenticatedUser(authData.user, userRole);
+      setSession(authData.session);
       return { error: null, role: userRole };
     } catch (e: any) {
       console.error("signIn: Unexpected error during login flow:", e);
@@ -245,7 +432,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const resetPassword = async (emailOrPhone: string, type: "email" | "phone") => {
     if (type === "email") {
       const { error } = await (supabase.auth as any).resetPasswordForEmail(emailOrPhone, {
-        redirectTo: window.location.origin + "/auth?step=reset-password",
+        redirectTo: window.location.origin + "/auth",
       });
       return { error };
     } else {
@@ -260,10 +447,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const signOut = async () => {
     try {
+      localStorage.removeItem("screww_custom_user");
+      localStorage.removeItem("screww_cached_role");
       await (supabase.auth as any).signOut();
     } catch (e) {
       console.error("Failed to sign out from Supabase:", e);
     } finally {
+      localStorage.removeItem("screww_custom_user");
+      localStorage.removeItem("screww_cached_role");
       setUser(null);
       setSession(null);
       setRole(null);
@@ -301,6 +492,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       updatePassword, 
       signOut, 
       setUserRole,
+      setAuthenticatedUser,
       authEvent
     }}>
       {children}

@@ -10,6 +10,13 @@ export default defineConfig({
     hmr: {
       overlay: false,
     },
+    proxy: {
+      "/api/fast2sms": {
+        target: "https://www.fast2sms.com",
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api\/fast2sms/, ""),
+      },
+    },
   },
   plugins: [react()],
   resolve: {

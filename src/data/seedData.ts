@@ -37,8 +37,7 @@ export interface Article {
 }
 
 export const trades = [
-  "All Trades", "Mason", "Plumber", "Electrician", "Carpenter", "Painter",
-  "Roofer", "Tiler", "Welder", "Architect", "Interior Designer"
+  "Builder", "Mason", "Electrician", "Carpenter", "Plumber", "Tiler", "Painter"
 ];
 
 export const materialCategories = [
@@ -58,14 +57,11 @@ export const articleCategories = [
 ];
 
 export const indianCities = [
-  "Mumbai", "Delhi", "Bangalore", "Hyderabad", "Ahmedabad", "Chennai", 
-  "Kolkata", "Surat", "Pune", "Jaipur", "Lucknow", "Kanpur", "Nagpur", 
-  "Indore", "Thane", "Bhopal", "Visakhapatnam", "Patna", "Vadodara", 
-  "Ghaziabad", "Ludhiana", "Agra", "Nashik", "Faridabad", "Meerut", 
-  "Rajkot", "Varanasi", "Srinagar", "Aurangabad", "Dhanbad", "Amritsar", 
-  "Navi Mumbai", "Allahabad", "Ranchi", "Howrah", "Coimbatore", "Jabalpur", 
-  "Gwalior", "Vijayawada", "Jodhpur", "Madurai", "Raipur", "Kota", 
-  "Guwahati", "Chandigarh", "Solapur", "Hubli-Dharwad", "Bareilly", "Moradabad"
+  "Vizag",
+  "Hyderabad",
+  "Gurugram",
+  "Bengaluru",
+  "Pune"
 ];
 
 export const testimonials = [];

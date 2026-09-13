@@ -1,57 +1,109 @@
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { Menu, X, LogOut, ShieldCheck, HardHat, Briefcase, User, Package, Home } from "lucide-react";
+import { Menu, X, LogOut, ShieldCheck, HardHat, User, Home, ChevronDown, Eye } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
 
 const navLinks = [
   { to: "/", label: "Home" },
   { to: "/contractors", label: "Contractors" },
-  { to: "/suppliers", label: "Suppliers" },
-  { to: "/projects", label: "Post a Project" },
+  { to: "/interior", label: "Interior" },
+  { to: "/planner", label: "Planner" },
+  { to: "/projects?tab=post", label: "Post a Project" },
 ];
 
 const Navbar = () => {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [showSignOutConfirm, setShowSignOutConfirm] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, role, signOut } = useAuth();
+  const { user, role, loading, signOut } = useAuth();
 
-  const handleSignOut = async () => {
+  const handleConfirmSignOut = async () => {
+    setShowSignOutConfirm(false);
+    setMobileOpen(false);
     await signOut();
     navigate("/");
   };
 
-  const isContractorOrSupplier = role === "contractor" || role === "supplier" || role === "admin";
-  const projectLabel = isContractorOrSupplier ? "Browse Projects" : "Post a Project";
+  const isLinkActive = (to: string) => {
+    if (to.includes("?")) {
+      const [path, search] = to.split("?");
+      return location.pathname === path && location.search === `?${search}`;
+    }
+    return location.pathname === to;
+  };
 
-  const displayLinks = user 
-    ? role === "homeowner" || role === "contractor" || role === "supplier"
+  // Single source for navigation links - accessible for all roles
+  const displayLinks = user
+    ? role === "contractor"
       ? [
+          { to: "/dashboard", label: "Dashboard" },
+          { to: "/projects?tab=browse", label: "Browse Projects" },
+          { to: "/projects?tab=post", label: "Post a Project" },
           { to: "/contractors", label: "Contractors" },
-          { to: "/suppliers", label: "Suppliers" },
-          { to: "/projects", label: projectLabel },
+          { to: "/interior", label: "Interior" },
+          { to: "/planner", label: "Planner" },
+        ]
+      : role === "homeowner"
+      ? [
+          { to: "/", label: "Home" },
+          { to: "/homeowner-dashboard", label: "My Projects" },
+          { to: "/contractors", label: "Contractors" },
+          { to: "/interior", label: "Interior" },
+          { to: "/planner", label: "Planner" },
+          { to: "/projects?tab=post", label: "Post a Project" },
         ]
       : [
           { to: "/", label: "Home" },
           { to: "/contractors", label: "Contractors" },
-          { to: "/suppliers", label: "Suppliers" },
-          { to: "/projects", label: projectLabel },
+          { to: "/interior", label: "Interior" },
+          { to: "/planner", label: "Planner" },
+          { to: "/projects?tab=post", label: "Post a Project" },
         ]
     : navLinks;
 
+  const isSyntheticEmail = Boolean(user?.email && user.email.endsWith("@screww.in"));
+  const rawPhone = user?.user_metadata?.phone || (user as any)?.phone || (isSyntheticEmail ? user?.email?.split("@")[0] : "");
+  const formattedPhone = rawPhone && rawPhone.length >= 10 ? `+91 ${rawPhone.slice(-10)}` : "";
+
+  const userDisplayName = 
+    user?.user_metadata?.full_name || 
+    formattedPhone || 
+    (user?.email && !isSyntheticEmail ? user.email.split("@")[0] : "User");
+
+  const userInitial = (
+    user?.user_metadata?.full_name?.charAt(0) || 
+    userDisplayName.replace(/^\+91\s*/, "").charAt(0) || 
+    "U"
+  ).toUpperCase();
+
   return (
-    <header className="sticky top-0 z-50 border-b border-border/50 bg-card/90 backdrop-blur-xl">
+    <header className="sticky top-0 z-50 border-b border-border/50 bg-white/95 backdrop-blur-xl shadow-xs">
       <div className="container flex h-16 items-center justify-between">
-        <Link to="/" className="flex items-center gap-2 group">
-          <img 
-            src="/screww-logo.png" 
-            alt="SCREWW Logo" 
-            className="h-9 md:h-10 w-auto object-contain transition-transform group-hover:scale-105 shrink-0" 
+        <Link to="/" className="flex items-center gap-2.5 group">
+          <img
+            src="/screww-logo-original.png"
+            alt="SCREWW Logo"
+            className="h-10 w-auto object-contain transition-transform group-hover:scale-105 shrink-0"
           />
-          <span className="font-display text-xl md:text-2xl font-black tracking-tight text-foreground">
-            SCREWW
-          </span>
+          <span className="font-display font-black text-xl tracking-wider text-black">SCREWW</span>
         </Link>
         <nav className="hidden items-center gap-0.5 md:flex">
           {displayLinks.map((link) => (
@@ -59,7 +111,7 @@ const Navbar = () => {
               key={link.to}
               to={link.to}
               className={`rounded-lg px-3.5 py-2 text-sm font-medium transition-all ${
-                location.pathname === link.to
+                isLinkActive(link.to)
                   ? "bg-primary/10 text-primary font-semibold"
                   : "text-muted-foreground hover:text-foreground hover:bg-muted"
               }`}
@@ -69,43 +121,75 @@ const Navbar = () => {
           ))}
         </nav>
 
-        <div className="hidden items-center gap-2.5 md:flex">
-          {user ? (
-            <>
-              {role === "admin" && (
-                <Button variant="ghost" size="sm" className="text-primary font-medium gap-1" onClick={() => navigate("/admin")}>
-                  <ShieldCheck className="h-4 w-4" /> Admin
-                </Button>
-              )}
-              {role === "contractor" && (
-                <Button variant="ghost" size="sm" className="text-primary font-medium gap-1" onClick={() => navigate("/dashboard")}>
-                  <HardHat className="h-4 w-4" /> Dashboard
-                </Button>
-              )}
-              {role === "supplier" && (
-                <Button variant="ghost" size="sm" className="text-primary font-medium gap-1" onClick={() => navigate("/supplier-dashboard")}>
-                  <Package className="h-4 w-4" /> Dashboard
-                </Button>
-              )}
-              {role === "homeowner" && (
-                <Button variant="ghost" size="sm" className="text-primary font-medium gap-1" onClick={() => navigate("/homeowner-dashboard")}>
-                  <Home className="h-4 w-4" /> Home
-                </Button>
-              )}
-              <span className="text-sm text-muted-foreground truncate max-w-[140px]">{user.email}</span>
-              <Button variant="ghost" size="sm" onClick={handleSignOut}>
-                <LogOut className="h-4 w-4 mr-1" /> Sign Out
-              </Button>
-            </>
+        <div className="hidden items-center gap-3 md:flex">
+          {loading ? (
+            <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+          ) : user ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button 
+                  className="flex items-center justify-center h-10 w-10 rounded-full border border-gray-300 bg-neutral-900 text-white hover:opacity-90 transition-opacity outline-none focus:ring-2 focus:ring-black/20 shadow-xs cursor-pointer" 
+                  title={userDisplayName}
+                >
+                  <span className="font-bold text-sm select-none">{userInitial}</span>
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56 rounded-xl p-1.5 shadow-lg border border-gray-100">
+                <DropdownMenuLabel className="p-2">
+                  <p className="text-xs font-bold text-gray-900 truncate">{userDisplayName}</p>
+                  {user?.email && !isSyntheticEmail ? (
+                    <p className="text-[10px] text-gray-500 truncate">{user.email}</p>
+                  ) : formattedPhone && userDisplayName !== formattedPhone ? (
+                    <p className="text-[10px] text-gray-500 truncate">{formattedPhone}</p>
+                  ) : null}
+                </DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                {role === "contractor" && (
+                  <>
+                    <DropdownMenuItem onClick={() => navigate("/dashboard")} className="cursor-pointer text-xs font-semibold py-2">
+                      <HardHat className="h-3.5 w-3.5 mr-2" /> Contractor Dashboard
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => navigate(`/contractor/${user.id}`)} className="cursor-pointer text-xs font-semibold py-2">
+                      <Eye className="h-3.5 w-3.5 mr-2" /> View Public Profile
+                    </DropdownMenuItem>
+                  </>
+                )}
+                {role === "homeowner" && (
+                  <DropdownMenuItem onClick={() => navigate("/homeowner-dashboard")} className="cursor-pointer text-xs font-semibold py-2">
+                    <Home className="h-3.5 w-3.5 mr-2" /> My Projects Dashboard
+                  </DropdownMenuItem>
+                )}
+                {role === "admin" && (
+                  <DropdownMenuItem onClick={() => navigate("/admin")} className="cursor-pointer text-xs font-semibold py-2">
+                    <ShieldCheck className="h-3.5 w-3.5 mr-2" /> Admin Dashboard
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem onClick={() => navigate("/contractors")} className="cursor-pointer text-xs font-semibold py-2">
+                  <User className="h-3.5 w-3.5 mr-2" /> Browse Professionals
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onClick={() => setShowSignOutConfirm(true)}
+                  className="cursor-pointer text-xs font-bold text-red-600 focus:text-red-700 focus:bg-red-50 py-2"
+                >
+                  <LogOut className="h-3.5 w-3.5 mr-2" /> Sign Out
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           ) : (
-            <>
-              <Button variant="ghost" size="sm" className="font-medium" onClick={() => navigate("/auth?mode=login")}>
+            <div className="flex items-center gap-2">
+              <Button variant="ghost" size="sm" className="font-semibold text-xs h-9 px-3.5" onClick={() => navigate("/auth?mode=login")}>
                 Log In
               </Button>
-              <Button size="sm" className="bg-accent text-accent-foreground hover:bg-accent/90 shadow-md shadow-accent/25 font-semibold" onClick={() => navigate("/auth?mode=signup")}>
-                Sign Up Free
+              <Button
+                size="sm"
+                variant="outline"
+                className="border-gray-300 text-gray-800 hover:bg-gray-100 font-semibold text-xs h-9 px-4 rounded-lg"
+                onClick={() => navigate("/auth?mode=signup")}
+              >
+                Sign Up
               </Button>
-            </>
+            </div>
           )}
         </div>
 
@@ -114,8 +198,9 @@ const Navbar = () => {
         </button>
       </div>
 
+      {/* Mobile Drawer */}
       {mobileOpen && (
-        <div className="border-t bg-card px-4 pb-4 md:hidden">
+        <div className="border-t bg-white px-4 pb-4 md:hidden">
           <nav className="flex flex-col gap-0.5 pt-3">
             {displayLinks.map((link) => (
               <Link
@@ -123,7 +208,7 @@ const Navbar = () => {
                 to={link.to}
                 onClick={() => setMobileOpen(false)}
                 className={`rounded-lg px-3.5 py-2.5 text-sm font-medium ${
-                  location.pathname === link.to
+                  isLinkActive(link.to)
                     ? "bg-primary/10 text-primary font-semibold"
                     : "text-muted-foreground"
                 }`}
@@ -132,42 +217,64 @@ const Navbar = () => {
               </Link>
             ))}
           </nav>
-          <div className="mt-4 flex gap-2 flex-wrap">
-            {user ? (
-              <>
-                {role === "admin" && (
-                  <Button variant="ghost" size="sm" className="flex-none" onClick={() => { setMobileOpen(false); navigate("/admin"); }}>
-                    <ShieldCheck className="h-4 w-4 mr-1" /> Admin
-                  </Button>
-                )}
-                {role === "contractor" && (
-                  <Button variant="ghost" size="sm" className="flex-none" onClick={() => { setMobileOpen(false); navigate("/dashboard"); }}>
-                    <HardHat className="h-4 w-4 mr-1" /> Dashboard
-                  </Button>
-                )}
-                {role === "supplier" && (
-                  <Button variant="ghost" size="sm" className="flex-none text-primary" onClick={() => { setMobileOpen(false); navigate("/supplier-dashboard"); }}>
-                    <Package className="h-4 w-4 mr-1" /> Dashboard
-                  </Button>
-                )}
-                {role === "homeowner" && (
-                  <Button variant="ghost" size="sm" className="flex-none text-primary" onClick={() => { setMobileOpen(false); navigate("/homeowner-dashboard"); }}>
-                    <Home className="h-4 w-4 mr-1" /> Home
-                  </Button>
-                )}
-                <Button variant="ghost" size="sm" className="flex-1" onClick={handleSignOut}>
-                  <LogOut className="h-4 w-4 mr-1" /> Sign Out
-                </Button>
-              </>
+          <div className="mt-4 pt-3 border-t flex flex-col gap-2">
+            {loading ? null : user ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-full text-red-600 border-red-200 hover:bg-red-50 font-semibold text-xs h-10"
+                onClick={() => setShowSignOutConfirm(true)}
+              >
+                <LogOut className="h-4 w-4 mr-2" /> Sign Out ({userDisplayName})
+              </Button>
             ) : (
-              <>
-                <Button variant="ghost" size="sm" className="flex-1 font-medium" onClick={() => { setMobileOpen(false); navigate("/auth?mode=login"); }}>Log In</Button>
-                <Button size="sm" className="flex-1 bg-accent text-accent-foreground hover:bg-accent/90 font-semibold" onClick={() => { setMobileOpen(false); navigate("/auth?mode=signup"); }}>Sign Up Free</Button>
-              </>
+              <div className="flex gap-2">
+                <Button variant="ghost" size="sm" className="flex-1 font-semibold text-xs" onClick={() => { setMobileOpen(false); navigate("/auth?mode=login"); }}>
+                  Log In
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="flex-1 border-gray-300 text-gray-800 font-semibold text-xs"
+                  onClick={() => { setMobileOpen(false); navigate("/auth?mode=signup"); }}
+                >
+                  Sign Up
+                </Button>
+              </div>
             )}
           </div>
         </div>
       )}
+
+      {/* Sign Out Confirmation Modal */}
+      <Dialog open={showSignOutConfirm} onOpenChange={setShowSignOutConfirm}>
+        <DialogContent className="max-w-sm rounded-2xl p-6">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-gray-900">Sign Out Confirmation</DialogTitle>
+            <DialogDescription className="text-xs text-gray-500 pt-1">
+              Are you sure you want to sign out of your SCREWW account?
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex gap-2 sm:justify-end mt-4">
+            <Button
+              variant="outline"
+              size="sm"
+              className="text-xs font-semibold"
+              onClick={() => setShowSignOutConfirm(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              className="text-xs font-semibold bg-red-600 hover:bg-red-700"
+              onClick={handleConfirmSignOut}
+            >
+              Yes, Sign Out
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </header>
   );
 };

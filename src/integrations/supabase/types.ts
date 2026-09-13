@@ -239,7 +239,7 @@ export type Database = {
           feedback: string | null
           homeowner_id: string
           id: string
-          project_request_id: string
+          project_request_id: string | null
           rating: number
         }
         Insert: {
@@ -248,7 +248,7 @@ export type Database = {
           feedback?: string | null
           homeowner_id: string
           id?: string
-          project_request_id: string
+          project_request_id?: string | null
           rating: number
         }
         Update: {
@@ -257,7 +257,7 @@ export type Database = {
           feedback?: string | null
           homeowner_id?: string
           id?: string
-          project_request_id?: string
+          project_request_id?: string | null
           rating?: number
         }
         Relationships: [
@@ -573,6 +573,92 @@ export type Database = {
           user_id?: string
         }
         Relationships: []
+      }
+      job_posts: {
+        Row: {
+          id: string
+          homeowner_id: string
+          homeowner_name: string | null
+          homeowner_phone: string | null
+          title: string
+          description: string | null
+          trade_needed: string
+          city: string
+          budget_range: string | null
+          urgency: string | null
+          post_type: string | null
+          status: string
+          interested_count: number | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          homeowner_id?: string | null
+          homeowner_name?: string | null
+          homeowner_phone?: string | null
+          title: string
+          description?: string | null
+          trade_needed?: string
+          city?: string
+          budget_range?: string | null
+          urgency?: string | null
+          post_type?: string | null
+          status?: string
+          interested_count?: number | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          homeowner_id?: string | null
+          homeowner_name?: string | null
+          homeowner_phone?: string | null
+          title?: string
+          description?: string | null
+          trade_needed?: string
+          city?: string
+          budget_range?: string | null
+          urgency?: string | null
+          post_type?: string | null
+          status?: string
+          interested_count?: number | null
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      job_interests: {
+        Row: {
+          id: string
+          job_id: string
+          contractor_id: string
+          message: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          job_id: string
+          contractor_id: string
+          message?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          job_id?: string
+          contractor_id?: string
+          message?: string | null
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "job_interests_job_id_fkey"
+            columns: ["job_id"]
+            isOneToOne: false
+            referencedRelation: "job_posts"
+            referencedColumns: ["id"]
+          }
+        ]
       }
     }
     Views: {
