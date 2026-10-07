@@ -2,12 +2,22 @@ import { createContext, useContext, useEffect, useState, ReactNode } from "react
 import { type AuthUser as User, type AuthSession as Session } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 
+import { AuthModal } from "@/components/AuthModal";
+
 export type UserRole = "homeowner" | "contractor" | "admin" | "supplier" | null;
 
 export const isValidUUID = (str?: string | null): boolean => {
   if (!str) return false;
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
 };
+
+export interface OpenAuthModalOptions {
+  title?: string;
+  description?: string;
+  initialMode?: "login" | "signup";
+  roleHint?: UserRole;
+  onSuccess?: () => void;
+}
 
 interface AuthContextType {
   user: User | null;
@@ -24,6 +34,8 @@ interface AuthContextType {
   setUserRole: (role: "homeowner" | "contractor" | "admin" | "supplier", userId?: string) => Promise<void>;
   setAuthenticatedUser: (authUser: any, userRole: UserRole) => void;
   authEvent: string | null;
+  openAuthModal: (options?: OpenAuthModalOptions) => void;
+  closeAuthModal: () => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -449,12 +461,16 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     try {
       localStorage.removeItem("screww_custom_user");
       localStorage.removeItem("screww_cached_role");
+      localStorage.removeItem("screww_contractor_profile");
+      localStorage.removeItem("screww_onboarding_completed");
       await (supabase.auth as any).signOut();
     } catch (e) {
       console.error("Failed to sign out from Supabase:", e);
     } finally {
       localStorage.removeItem("screww_custom_user");
       localStorage.removeItem("screww_cached_role");
+      localStorage.removeItem("screww_contractor_profile");
+      localStorage.removeItem("screww_onboarding_completed");
       setUser(null);
       setSession(null);
       setRole(null);
@@ -478,6 +494,32 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
+  const [authModalConfig, setAuthModalConfig] = useState<{
+    isOpen: boolean;
+    title?: string;
+    description?: string;
+    initialMode?: "login" | "signup";
+    roleHint?: UserRole;
+    onSuccess?: () => void;
+  }>({
+    isOpen: false,
+  });
+
+  const openAuthModal = (options?: OpenAuthModalOptions) => {
+    setAuthModalConfig({
+      isOpen: true,
+      title: options?.title,
+      description: options?.description,
+      initialMode: options?.initialMode || "login",
+      roleHint: options?.roleHint,
+      onSuccess: options?.onSuccess,
+    });
+  };
+
+  const closeAuthModal = () => {
+    setAuthModalConfig((prev) => ({ ...prev, isOpen: false }));
+  };
+
   return (
     <AuthContext.Provider value={{ 
       user, 
@@ -493,9 +535,24 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       signOut, 
       setUserRole,
       setAuthenticatedUser,
-      authEvent
+      authEvent,
+      openAuthModal,
+      closeAuthModal
     }}>
       {children}
+      <AuthModal
+        isOpen={authModalConfig.isOpen}
+        onClose={closeAuthModal}
+        title={authModalConfig.title}
+        description={authModalConfig.description}
+        initialMode={authModalConfig.initialMode}
+        roleHint={authModalConfig.roleHint}
+        onSuccess={() => {
+          if (authModalConfig.onSuccess) {
+            authModalConfig.onSuccess();
+          }
+        }}
+      />
     </AuthContext.Provider>
   );
 };

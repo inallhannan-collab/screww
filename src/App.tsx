@@ -16,6 +16,8 @@ import ContractorProfile from "./pages/ContractorProfile.tsx";
 import HomeownerDashboard from "./pages/HomeownerDashboard.tsx";
 import JobBoard from "./pages/JobBoard.tsx";
 import AboutUs from "./pages/AboutUs.tsx";
+import Terms from "./pages/Terms.tsx";
+import Feed from "./pages/Feed.tsx";
 import NotFound from "./pages/NotFound.tsx";
 
 import ScrollToTop from "@/components/ScrollToTop";
@@ -34,8 +36,8 @@ const App = () => (
             <Route path="/" element={<Index />} />
             <Route path="/contractors" element={<Contractors />} />
             <Route path="/contractor/:id" element={<ContractorProfile />} />
-            <Route path="/interior" element={<Interior />} />
-            <Route path="/planner" element={<Planner />} />
+            <Route path="/interior" element={<Navigate to="/contractors?trade=Interior+Designer" replace />} />
+            <Route path="/planner" element={<Navigate to="/contractors?trade=Planner" replace />} />
             <Route path="/suppliers" element={<Navigate to="/contractors" replace />} />
             <Route path="/supplier/:id" element={<Navigate to="/contractors" replace />} />
             <Route path="/supplier-onboarding" element={<Navigate to="/onboarding" replace />} />
@@ -50,6 +52,8 @@ const App = () => (
             <Route path="/dashboard" element={<ContractorDashboard />} />
             <Route path="/homeowner-dashboard" element={<HomeownerDashboard />} />
             <Route path="/about" element={<AboutUs />} />
+            <Route path="/terms" element={<Terms />} />
+            <Route path="/feed" element={<Feed />} />
             <Route path="*" element={<NotFound />} />
           </Routes>
         </AuthProvider>

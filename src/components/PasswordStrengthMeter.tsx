@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { AlertTriangle } from "lucide-react";
 
 interface PasswordStrengthMeterProps {
   password: string;
@@ -32,6 +33,7 @@ const checks = [
 
 const PasswordStrengthMeter = ({ password }: PasswordStrengthMeterProps) => {
   const strength = useMemo(() => getStrength(password), [password]);
+  const allPassed = useMemo(() => checks.every((c) => c.test(password)), [password]);
 
   if (!password) return null;
 
@@ -66,6 +68,14 @@ const PasswordStrengthMeter = ({ password }: PasswordStrengthMeterProps) => {
           );
         })}
       </ul>
+
+      {/* Warning banner when password is not yet strong */}
+      {!allPassed && (
+        <div className="flex items-center gap-2 p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-400 text-xs font-semibold mt-2">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-500" />
+          <span>Warning: Password is weak. Please fulfill all criteria above to continue safely.</span>
+        </div>
+      )}
     </div>
   );
 };

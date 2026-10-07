@@ -1,8 +1,8 @@
 import { ReactNode } from "react";
 import Navbar from "./Navbar";
 import Footer from "./Footer";
-import CookieConsent from "./CookieConsent";
 import MobileAppBanner from "./MobileAppBanner";
+import FloatingSupportButton from "./FloatingSupportButton";
 
 const Layout = ({ children }: { children: ReactNode }) => (
   <div className="flex min-h-screen flex-col">
@@ -10,8 +10,9 @@ const Layout = ({ children }: { children: ReactNode }) => (
     <Navbar />
     <main className="flex-1">{children}</main>
     <Footer />
-    <CookieConsent />
+    <FloatingSupportButton />
   </div>
 );
 
 export default Layout;
+

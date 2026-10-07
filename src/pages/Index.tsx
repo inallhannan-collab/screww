@@ -43,6 +43,13 @@ const Index = () => {
   const [homeCity, setHomeCity] = useState("All Cities");
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
 
+  // For contractor, Browse Projects is their home page
+  useEffect(() => {
+    if (!loading && role === "contractor") {
+      navigate("/projects?tab=browse", { replace: true });
+    }
+  }, [role, loading, navigate]);
+
   useEffect(() => {
     if (!hasCookieConsent()) return;
 
@@ -217,6 +224,8 @@ const Index = () => {
                     <img
                       src={tradeCategories[0].image}
                       alt={tradeCategories[0].label}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover"
                     />
                   </div>
@@ -240,6 +249,8 @@ const Index = () => {
                         <img
                           src={cat.image}
                           alt={cat.label}
+                          loading="lazy"
+                          decoding="async"
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                         />
                       </div>
@@ -267,6 +278,8 @@ const Index = () => {
                       <img
                         src={cat.image}
                         alt={cat.label}
+                        loading="lazy"
+                        decoding="async"
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       />
                     </div>
@@ -307,11 +320,20 @@ const Index = () => {
           >
             {/* Interior Designer */}
             <motion.div variants={fadeUp}>
-              <Link to="/interior" className="block group">
+              <Link
+                to={homeCity && homeCity !== "All Cities" ? `/contractors?trade=Interior+Designer&city=${encodeURIComponent(homeCity)}` : "/contractors?trade=Interior+Designer"}
+                onClick={(e) => {
+                  e.preventDefault();
+                  handleTradeClick("Interior Designer");
+                }}
+                className="block group"
+              >
                 <div className="relative rounded-2xl overflow-hidden shadow-md hover:shadow-xl transition-all duration-300 hover:-translate-y-1">
                   <img
                     src="/screww/15.png"
                     alt="Interior Designer"
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-56 object-cover group-hover:scale-105 transition-transform duration-500"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-transparent" />
@@ -330,11 +352,20 @@ const Index = () => {
 
             {/* Planner */}
             <motion.div variants={fadeUp}>
-              <Link to="/planner" className="block group">
+              <Link
+                to={homeCity && homeCity !== "All Cities" ? `/contractors?trade=Planner&city=${encodeURIComponent(homeCity)}` : "/contractors?trade=Planner"}
+                onClick={(e) => {
+                  e.preventDefault();
+                  handleTradeClick("Planner");
+                }}
+                className="block group"
+              >
                 <div className="relative rounded-2xl overflow-hidden shadow-md hover:shadow-xl transition-all duration-300 hover:-translate-y-1">
                   <img
                     src="/screww/16.png"
                     alt="Project Planner"
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-56 object-cover group-hover:scale-105 transition-transform duration-500"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-transparent" />

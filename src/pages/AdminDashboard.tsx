@@ -15,7 +15,7 @@ import Layout from "@/components/Layout";
 import {
   Users, ShieldCheck, ShieldAlert, UserX, CheckCircle2, XCircle,
   Search, AlertTriangle, Activity, Eye, Ban, Unlock, Wrench, RefreshCcw, Package, ExternalLink,
-  MapPin, FileText, Phone, Mail, Calendar, Shield, Info, Edit, LogOut, Headphones
+  MapPin, FileText, Phone, Mail, Calendar, Shield, Info, Edit, LogOut, Headphones, Trash2
 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -241,6 +241,67 @@ const AdminDashboard = () => {
     p.email?.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
+  const [isPurging, setIsPurging] = useState(false);
+  const [showPurgeConfirm, setShowPurgeConfirm] = useState(false);
+
+  const handlePurgeTestData = async () => {
+    setIsPurging(true);
+    try {
+      const nowIso = new Date().toISOString();
+      localStorage.setItem("screww_last_purge_at", nowIso);
+
+      // Clean all local storage test keys and contractor posts
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (
+          k &&
+          (k.startsWith("screww_contractor_posts_") ||
+            k.startsWith("screww_contractor_profile_") ||
+            k.startsWith("screww_profile_views_") ||
+            k.startsWith("screww_onboarding_completed_") ||
+            k.startsWith("screww_feed_like_") ||
+            k.startsWith("screww_feed_comments_") ||
+            k.startsWith("screww_verified_phone_") ||
+            k === "screww_contractor_profile" ||
+            k === "screww_project_draft" ||
+            k === "screww_support_tickets")
+        ) {
+          keysToRemove.push(k);
+        }
+      }
+      keysToRemove.forEach((k) => localStorage.removeItem(k));
+
+      // 1. Call RPC if configured
+      const { data, error } = await supabase.rpc("purge_test_launch_data");
+
+      // 2. Direct database cleanup fallback
+      try {
+        await supabase.from("contractor_portfolio").delete().neq("id", "00000000-0000-0000-0000-000000000000");
+        await supabase.from("contractor_reviews").delete().neq("id", "00000000-0000-0000-0000-000000000000");
+        await supabase.from("contractor_profiles").delete().neq("id", "00000000-0000-0000-0000-000000000000");
+      } catch { }
+
+      if (error) {
+        toast.info("Please execute clean_launch_data.sql in Supabase SQL editor: " + error.message, { duration: 8000 });
+      } else {
+        toast.success("All test data & contractor posts have been cleanly purged for launch!");
+      }
+
+      queryClient.invalidateQueries({ queryKey: ["contractors-list"] });
+      queryClient.invalidateQueries({ queryKey: ["contractor-profile"] });
+      queryClient.invalidateQueries({ queryKey: ["featured-contractors"] });
+      fetchData();
+
+      window.dispatchEvent(new CustomEvent("screww_data_purged", { detail: { timestamp: nowIso } }));
+    } catch (e: any) {
+      toast.info("Please run clean_launch_data.sql directly in your Supabase SQL editor.", { duration: 8000 });
+    } finally {
+      setIsPurging(false);
+      setShowPurgeConfirm(false);
+    }
+  };
+
   if (loading) return <Layout><div className="container py-20 text-center">Loading...</div></Layout>;
   if (role !== "admin") return null;
 
@@ -256,6 +317,15 @@ const AdminDashboard = () => {
             <Button 
               variant="outline" 
               size="sm" 
+              className="gap-2 text-destructive border-destructive/30 hover:bg-destructive/10" 
+              onClick={() => setShowPurgeConfirm(true)}
+            >
+              <Trash2 className="h-4 w-4" />
+              Reset Launch Data
+            </Button>
+            <Button 
+              variant="outline" 
+              size="sm" 
               className="gap-2" 
               onClick={fetchData}
               disabled={isFetching}
@@ -268,6 +338,39 @@ const AdminDashboard = () => {
             </Badge>
           </div>
         </div>
+
+        {/* Confirmation Modal for Resetting Launch Data */}
+        <Dialog open={showPurgeConfirm} onOpenChange={setShowPurgeConfirm}>
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-destructive">
+                <AlertTriangle className="h-5 w-5" /> Purge All Test Data for Launch?
+              </DialogTitle>
+              <DialogDescription className="space-y-2 pt-2 text-xs leading-relaxed">
+                <p>
+                  This action will permanently delete all test contractors, test suppliers, test customer reviews, test portfolios, and non-admin test profiles from the database.
+                </p>
+                <p className="font-semibold text-foreground">
+                  The platform will start fresh, clean, and real for official launch.
+                </p>
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter className="gap-2 sm:gap-0 mt-4">
+              <Button variant="outline" size="sm" onClick={() => setShowPurgeConfirm(false)}>
+                Cancel
+              </Button>
+              <Button
+                variant="destructive"
+                size="sm"
+                onClick={handlePurgeTestData}
+                disabled={isPurging}
+                className="font-bold"
+              >
+                {isPurging ? "Purging data..." : "Yes, Purge Test Data"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         {/* Stats */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">

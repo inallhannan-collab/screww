@@ -1,7 +1,12 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Mail, MapPin } from "lucide-react";
+import { Mail, Headphones } from "lucide-react";
+import SupportModal from "./SupportModal";
 
-const Footer = () => (
+const Footer = () => {
+  const [isSupportOpen, setIsSupportOpen] = useState(false);
+
+  return (
   <footer className="bg-[#f0f0f0] border-t border-gray-200">
     <div className="container py-12">
       <div className="grid gap-10 md:grid-cols-3">
@@ -24,12 +29,12 @@ const Footer = () => (
           </h4>
           <div className="flex flex-col gap-2.5 text-sm text-gray-600">
             <Link to="/contractors" className="hover:text-gray-900 hover:underline transition-colors font-medium">
-              Find Contractors
+              Find Contractors & All Trades
             </Link>
-            <Link to="/interior" className="hover:text-gray-900 hover:underline transition-colors font-medium">
+            <Link to="/contractors?trade=Interior+Designer" className="hover:text-gray-900 hover:underline transition-colors font-medium">
               Interior Designers
             </Link>
-            <Link to="/planner" className="hover:text-gray-900 hover:underline transition-colors font-medium">
+            <Link to="/contractors?trade=Planner" className="hover:text-gray-900 hover:underline transition-colors font-medium">
               Project Planners
             </Link>
           </div>
@@ -50,20 +55,36 @@ const Footer = () => (
                 info@screww.in
               </a>
             </span>
-            <span className="flex items-start gap-2">
-              <MapPin className="h-4 w-4 text-gray-500 shrink-0 mt-0.5" />
-              <span className="font-medium">Visakhapatnam, Andhra Pradesh</span>
-            </span>
+            <button
+              type="button"
+              onClick={() => setIsSupportOpen(true)}
+              className="flex items-center gap-2 hover:text-black transition-colors font-semibold text-left cursor-pointer pt-1 text-black"
+            >
+              <Headphones className="h-4 w-4 shrink-0 text-black" />
+              <span>Contact Support & Help</span>
+            </button>
           </div>
         </div>
       </div>
 
+      <SupportModal
+        isOpen={isSupportOpen}
+        onClose={() => setIsSupportOpen(false)}
+        defaultCategory="General Inquiry"
+      />
+
       {/* Bottom bar */}
-      <div className="mt-10 border-t border-gray-300 pt-6 text-center text-xs text-gray-500">
-        © {new Date().getFullYear()} SCREWW. All rights reserved. Built for India.
+      <div className="mt-10 border-t border-gray-300 pt-6 flex flex-col sm:flex-row items-center justify-between text-xs text-gray-500 gap-2">
+        <span>© {new Date().getFullYear()} SCREWW. All rights reserved. Built for India.</span>
+        <div className="flex items-center gap-4">
+          <Link to="/terms" className="hover:text-gray-900 underline underline-offset-2 transition-colors">
+            Terms & Conditions
+          </Link>
+        </div>
       </div>
     </div>
   </footer>
-);
+  );
+};
 
 export default Footer;

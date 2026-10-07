@@ -52,7 +52,7 @@ BEGIN
     )
     VALUES (
       NEW.id,
-      COALESCE(NEW.raw_user_meta_data->>'business_name', 'My Business'),
+      COALESCE(NEW.raw_user_meta_data->>'business_name', NEW.raw_user_meta_data->>'full_name', 'Professional Contractor'),
       COALESCE(NEW.raw_user_meta_data->>'category', 'general')::contractor_category,
       COALESCE((NEW.raw_user_meta_data->>'years_experience')::integer, 0),
       NEW.raw_user_meta_data->>'address',

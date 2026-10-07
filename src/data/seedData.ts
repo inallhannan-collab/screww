@@ -37,7 +37,7 @@ export interface Article {
 }
 
 export const trades = [
-  "Builder", "Mason", "Electrician", "Carpenter", "Plumber", "Tiler", "Painter"
+  "Builder", "Mason", "Electrician", "Carpenter", "Plumber", "Tiler", "Painter", "Interior Designer", "Planner", "Other Construction Trades"
 ];
 
 export const materialCategories = [

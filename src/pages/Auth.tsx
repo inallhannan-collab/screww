@@ -16,13 +16,32 @@ import PasswordStrengthMeter from "@/components/PasswordStrengthMeter";
 import { sendOtp, verifyOtp } from "@/services/otpService";
 import { Phone, KeyRound } from "lucide-react";
 import { normalizeCategoryToEnum } from "@/lib/tradeBanners";
+import SignupTermsView from "@/components/SignupTermsView";
+import { Checkbox } from "@/components/ui/checkbox";
 
-type AuthStep = "login" | "signup-role" | "signup-form" | "forgot-password-input" | "forgot-password-otp" | "reset-password" | "pending-approval" | "otp-verify";
+type AuthStep = "login" | "signup-role" | "signup-form" | "signup-terms" | "forgot-password-input" | "forgot-password-otp" | "reset-password" | "pending-approval" | "otp-verify" | "signup-password";
 type SelectedRole = UserRole;
 
 export const validatePasswordStrength = (pwd: string): { isValid: boolean; message?: string } => {
-  if (!pwd || pwd.length < 6) {
-    return { isValid: false, message: "Password must be at least 6 characters long." };
+  if (!pwd) {
+    return { isValid: false, message: "Password is required." };
+  }
+  if (pwd.length < 8) {
+    return { isValid: false, message: "Warning: Password must be at least 8 characters long." };
+  }
+  const hasUpper = /[A-Z]/.test(pwd);
+  const hasLower = /[a-z]/.test(pwd);
+  const hasNumberOrSpecial = /[0-9!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?]/.test(pwd);
+
+  if (!hasUpper || !hasLower || !hasNumberOrSpecial) {
+    const missing: string[] = [];
+    if (!hasUpper) missing.push("uppercase letter (A-Z)");
+    if (!hasLower) missing.push("lowercase letter (a-z)");
+    if (!hasNumberOrSpecial) missing.push("number or special character");
+    return {
+      isValid: false,
+      message: `Warning: Password is weak. Please include ${missing.join(", ")}.`,
+    };
   }
   return { isValid: true };
 };
@@ -41,14 +60,19 @@ const Auth = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [accountExistsError, setAccountExistsError] = useState(false);
+  const [acceptedTermsOnForm, setAcceptedTermsOnForm] = useState(false);
+  const [notRegisteredError, setNotRegisteredError] = useState<string | null>(null);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [forgotPasswordError, setForgotPasswordError] = useState<string | null>(null);
   
   // Email / Phone OTP Verification States
   const [enteredOtp, setEnteredOtp] = useState(["", "", "", "", "", ""]);
   const [otpTimer, setOtpTimer] = useState(60);
   const [otpError, setOtpError] = useState("");
+  const [verifiedCode, setVerifiedCode] = useState("");
 
-  // Login States: Password (default with phone or email) or OTP
-  const [loginMethod, setLoginMethod] = useState<"password" | "otp">("password");
+  // Login States: OTP (default) or Password
+  const [loginMethod, setLoginMethod] = useState<"password" | "otp">("otp");
   const [loginIdentifier, setLoginIdentifier] = useState("");
   const [loginPhone, setLoginPhone] = useState("");
   const [phoneOtp, setPhoneOtp] = useState("");
@@ -141,12 +165,16 @@ const Auth = () => {
 
   useEffect(() => {
     // If user is already authenticated and not currently resetting password or signing up, redirect to dashboard
-    if (user && !loading && !isSigningUpRef.current && step !== "reset-password" && !step.startsWith("forgot-password")) {
+    if (user && !loading && !isSigningUpRef.current && step !== "reset-password" && !step.startsWith("forgot-password") && step !== "otp-verify" && step !== "signup-password") {
       if (role === "contractor") {
         const isCompleted = Boolean(
           user.user_metadata?.onboarding_completed || 
-          localStorage.getItem(`screww_onboarding_completed_${user.id}`) === "true"
+          localStorage.getItem(`screww_onboarding_completed_${user.id}`) === "true" ||
+          localStorage.getItem(`screww_contractor_profile_${user.id}`)
         );
+        if (isCompleted) {
+          localStorage.setItem(`screww_onboarding_completed_${user.id}`, "true");
+        }
         navigate(isCompleted ? "/dashboard" : "/onboarding", { replace: true });
       } else if (role === "admin") {
         navigate("/admin", { replace: true });
@@ -159,6 +187,8 @@ const Auth = () => {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
+    setNotRegisteredError(null);
+    setPasswordError(null);
 
     let targetEmail = loginIdentifier.trim();
     if (!targetEmail) {
@@ -170,6 +200,21 @@ const Auth = () => {
     // If entered value is an email
     if (targetEmail.includes("@")) {
       targetEmail = targetEmail.toLowerCase().trim();
+      try {
+        const { data: matchedProfiles } = await supabase
+          .from("profiles")
+          .select("id, email")
+          .ilike("email", targetEmail)
+          .limit(1);
+
+        if (!matchedProfiles || matchedProfiles.length === 0) {
+          setIsLoading(false);
+          setNotRegisteredError(`No account registered with ${targetEmail}. Please sign up to create your SCREWW account.`);
+          return;
+        }
+      } catch (err) {
+        console.error("Error checking registered email:", err);
+      }
     } else {
       // If entered value is a mobile number
       const cleanDigits = targetEmail.replace(/\D/g, "").slice(-10);
@@ -179,23 +224,29 @@ const Auth = () => {
         return;
       }
 
-      // Check profiles for registered user (if accessible)
+      // Check profiles for registered user
       try {
         const { data: matchedProfiles } = await supabase
           .from("profiles")
           .select("id, email, phone, full_name")
-          .eq("phone", cleanDigits)
+          .or(`phone.eq.${cleanDigits},phone.eq.+91${cleanDigits}`)
           .order("created_at", { ascending: false })
           .limit(1);
 
-        const matchedProfile = matchedProfiles?.[0];
+        if (!matchedProfiles || matchedProfiles.length === 0) {
+          setIsLoading(false);
+          setNotRegisteredError(`No account registered with +91 ${cleanDigits}. Please sign up to create your SCREWW account.`);
+          return;
+        }
+
+        const matchedProfile = matchedProfiles[0];
         if (matchedProfile?.email && !matchedProfile.email.endsWith("@screww.in")) {
           targetEmail = matchedProfile.email;
         } else {
           targetEmail = `${cleanDigits}@screww.in`;
         }
       } catch (err) {
-        targetEmail = `${cleanDigits}@screww.in`;
+        console.error("Error checking registered mobile:", err);
       }
     }
 
@@ -203,11 +254,16 @@ const Auth = () => {
     setIsLoading(false);
     if (error) {
       if (error.message?.includes("Invalid login credentials") || (error as any).code === "invalid_credentials") {
-        toast.error("Incorrect password. Please try again or use Forgot Password.");
+        const msg = "Incorrect password. Please try again or use Forgot Password.";
+        setPasswordError(msg);
+        toast.error(msg);
       } else if (error.message?.includes("Email not confirmed")) {
+        setPasswordError("Please verify your account first.");
         toast.error("Please verify your account first.");
       } else {
-        toast.error(error.message || "Failed to sign in. Please check your credentials.");
+        const msg = error.message || "Failed to sign in. Please check your credentials.";
+        setPasswordError(msg);
+        toast.error(msg);
       }
     } else {
       toast.success("Welcome back!");
@@ -220,12 +276,16 @@ const Auth = () => {
           .maybeSingle();
         
         const isCompleted = Boolean(
-          contractorProfile?.onboarding_completed || 
+          contractorProfile?.onboarding_completed ||
           authedUser?.user_metadata?.onboarding_completed || 
-          localStorage.getItem(`screww_onboarding_completed_${authedUser?.id}`) === "true"
+          localStorage.getItem(`screww_onboarding_completed_${authedUser?.id}`) === "true" ||
+          (authedUser?.id ? localStorage.getItem(`screww_contractor_profile_${authedUser.id}`) : false)
         );
+        if (isCompleted && authedUser?.id) {
+          localStorage.setItem(`screww_onboarding_completed_${authedUser.id}`, "true");
+        }
 
-        navigate(isCompleted ? "/dashboard" : "/onboarding");
+        navigate(isCompleted ? "/projects?tab=browse" : "/onboarding");
       } else if (resolvedRole === "admin") {
         navigate("/admin");
       } else {
@@ -242,18 +302,26 @@ const Auth = () => {
       return;
     }
 
-    // Check if account exists in database (non-blocking if RLS restricts anon read)
+    setNotRegisteredError(null);
+    setIsSendingPhoneOtp(true);
+
+    // Verify whether account exists in database before sending OTP
     try {
-      await supabase
+      const { data: matchedProfiles } = await supabase
         .from("profiles")
         .select("id, phone")
-        .eq("phone", cleanDigits)
-        .maybeSingle();
+        .or(`phone.eq.${cleanDigits},phone.eq.+91${cleanDigits}`)
+        .limit(1);
+
+      if (!matchedProfiles || matchedProfiles.length === 0) {
+        setIsSendingPhoneOtp(false);
+        setNotRegisteredError(`No account registered with +91 ${cleanDigits}. Please sign up to create your SCREWW account.`);
+        return;
+      }
     } catch (e) {
-      // RLS may restrict anon read; proceed to send OTP
+      console.error("Error verifying account existence:", e);
     }
 
-    setIsSendingPhoneOtp(true);
     try {
       const res = await sendOtp(cleanDigits);
       if (res.success) {
@@ -283,6 +351,8 @@ const Auth = () => {
     }
 
     setIsLoading(true);
+    setNotRegisteredError(null);
+
     try {
       const result = verifyOtp(cleanDigits, cleanOtp);
       if (!result.success) {
@@ -291,29 +361,22 @@ const Auth = () => {
         return;
       }
 
-      toast.success("Phone verified successfully!");
-
       // Query profiles table for user with matching phone (ordered by newest)
       const { data: matchedProfiles } = await supabase
         .from("profiles")
         .select("id, full_name, email, phone")
-        .eq("phone", cleanDigits)
+        .or(`phone.eq.${cleanDigits},phone.eq.+91${cleanDigits}`)
         .order("created_at", { ascending: false });
 
       let profileUser = matchedProfiles && matchedProfiles.length > 0 ? matchedProfiles[0] : null;
 
       if (!profileUser) {
-        const newUuid = crypto.randomUUID();
-        const newProfile = {
-          id: newUuid,
-          full_name: `User ${cleanDigits.slice(-4)}`,
-          email: `${cleanDigits}@screww.in`,
-          phone: cleanDigits,
-          updated_at: new Date().toISOString(),
-        };
-        await supabase.from("profiles").upsert(newProfile);
-        profileUser = newProfile;
+        setIsLoading(false);
+        setNotRegisteredError(`No account registered with +91 ${cleanDigits}. Please sign up to create your SCREWW account.`);
+        return;
       }
+
+      toast.success("Phone verified successfully!");
 
       // Check across candidate profile IDs matching this phone number for contractor profile
       const candidateIds = matchedProfiles?.map((p) => p.id) || [profileUser.id];
@@ -349,9 +412,13 @@ const Auth = () => {
       if (resolvedRole === "contractor") {
         const isCompleted = Boolean(
           contractorProfile?.onboarding_completed || 
-          localStorage.getItem(`screww_onboarding_completed_${profileUser.id}`) === "true"
+          localStorage.getItem(`screww_onboarding_completed_${profileUser.id}`) === "true" ||
+          localStorage.getItem(`screww_contractor_profile_${profileUser.id}`)
         );
-        navigate(isCompleted ? "/dashboard" : "/onboarding");
+        if (isCompleted) {
+          localStorage.setItem(`screww_onboarding_completed_${profileUser.id}`, "true");
+        }
+        navigate(isCompleted ? "/projects?tab=browse" : "/onboarding");
       } else {
         navigate("/homeowner-dashboard");
       }
@@ -375,12 +442,14 @@ const Auth = () => {
     }
     setForgotPasswordOtp("");
     setVisibleOtp("");
+    setForgotPasswordError(null);
     setStep("forgot-password-input");
   };
 
   const handleSendForgotPasswordOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
+    setForgotPasswordError(null);
 
     if (forgotPasswordMethod === "phone") {
       const cleanDigits = forgotPasswordIdentifier.replace(/\D/g, "").slice(-10);
@@ -390,21 +459,28 @@ const Auth = () => {
         return;
       }
 
-      // Check if account exists in database (non-blocking if RLS restricts anon read)
+      // Check database whether user exists before giving OTP
       let targetEmail = `${cleanDigits}@screww.in`;
       try {
         const { data: matchedProfiles } = await supabase
           .from("profiles")
           .select("id, email, phone")
-          .eq("phone", cleanDigits)
+          .or(`phone.eq.${cleanDigits},phone.eq.+91${cleanDigits}`)
           .order("created_at", { ascending: false })
           .limit(1);
-        const matchedProfile = matchedProfiles?.[0];
+
+        if (!matchedProfiles || matchedProfiles.length === 0) {
+          setIsLoading(false);
+          setForgotPasswordError(`No account registered with +91 ${cleanDigits}. Please sign up to create your SCREWW account.`);
+          return;
+        }
+
+        const matchedProfile = matchedProfiles[0];
         if (matchedProfile?.email) {
           targetEmail = matchedProfile.email;
         }
       } catch (e) {
-        // Continue with default synthetic targetEmail
+        console.error("Error checking account for forgot password:", e);
       }
 
       const res = await sendOtp(cleanDigits);
@@ -425,6 +501,23 @@ const Auth = () => {
         setIsLoading(false);
         toast.error("Please enter a valid email address.");
         return;
+      }
+
+      // Check database whether user exists before giving OTP / reset instructions
+      try {
+        const { data: matchedProfiles } = await supabase
+          .from("profiles")
+          .select("id, email")
+          .ilike("email", cleanEmail)
+          .limit(1);
+
+        if (!matchedProfiles || matchedProfiles.length === 0) {
+          setIsLoading(false);
+          setForgotPasswordError(`No account registered with ${cleanEmail}. Please sign up to create your SCREWW account.`);
+          return;
+        }
+      } catch (e) {
+        console.error("Error checking account for forgot password:", e);
       }
 
       try {
@@ -482,7 +575,8 @@ const Auth = () => {
     return error.message || "Failed to communicate with Edge Function";
   };
 
-  const handleSignUp = async (e: React.FormEvent) => {
+  // 1. First step of sign up: Validate input & Check whether the account already exists
+  const handleCheckAndProceedToTerms = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedRole) {
       toast.error("Please select an account role *");
@@ -494,43 +588,90 @@ const Auth = () => {
       return;
     }
 
+    setIsLoading(true);
+    setAccountExistsError(false);
+
     if (signupMethod === "phone") {
       const cleanPhone = signupPhone.replace(/\D/g, "").slice(-10);
       if (cleanPhone.length !== 10) {
+        setIsLoading(false);
         toast.error("Please enter a valid 10-digit Mobile Number *");
         return;
       }
-    } else {
-      const cleanEmail = email.trim().toLowerCase();
-      if (!cleanEmail || !cleanEmail.includes("@")) {
-        toast.error("Please enter a valid Email Address *");
+
+      // Check if phone is already registered in profiles
+      try {
+        const { data: existingProfiles } = await supabase
+          .from("profiles")
+          .select("id")
+          .or(`phone.eq.${cleanPhone},phone.eq.+91${cleanPhone},email.eq.${cleanPhone}@screww.in`)
+          .limit(1);
+
+        if (existingProfiles && existingProfiles.length > 0) {
+          setIsLoading(false);
+          setAccountExistsError(true);
+          toast.error("An account with this mobile number already exists. Please log in.");
+          return;
+        }
+      } catch (err) {
+        console.error("Account verification error:", err);
+      }
+
+      setIsLoading(false);
+      if (acceptedTermsOnForm) {
+        await handleAcceptTermsAndSendOtp();
+      } else {
+        setStep("signup-terms");
+      }
+      return;
+    }
+
+    // Email Signup Flow Check
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes("@")) {
+      setIsLoading(false);
+      toast.error("Please enter a valid Email Address *");
+      return;
+    }
+
+    try {
+      const { data: existingProfile } = await supabase
+        .from("profiles")
+        .select("id")
+        .ilike("email", cleanEmail)
+        .maybeSingle();
+
+      if (existingProfile) {
+        setIsLoading(false);
+        setAccountExistsError(true);
+        toast.error("An account with this email address already exists. Please log in.");
         return;
       }
+    } catch (err) {
+      console.error("Account verification error:", err);
     }
 
-    if (!password) {
-      toast.error("Please enter a Password *");
-      return;
+    setIsLoading(false);
+    if (acceptedTermsOnForm) {
+      await handleAcceptTermsAndSendOtp();
+    } else {
+      setStep("signup-terms");
     }
+  };
 
-    if (!confirmPassword) {
-      toast.error("Please re-enter your Password to confirm *");
-      return;
-    }
+  // 2. Second step of sign up: User agreed to Terms & Conditions, proceed to send verification OTP
+  const handleAcceptTermsAndSendOtp = async () => {
+    setAcceptedTermsOnForm(true);
 
-    if (password !== confirmPassword) {
-      toast.error("Passwords do not match. Please check and try again.");
-      return;
-    }
+    const cleanPhone = signupPhone.replace(/\D/g, "").slice(-10);
+    const cleanEmail = email.trim().toLowerCase();
+    const hasValidDetails =
+      fullName.trim().length > 0 &&
+      (signupMethod === "phone" ? cleanPhone.length === 10 : cleanEmail.includes("@"));
 
-    const pwdCheck = validatePasswordStrength(password);
-    if (!pwdCheck.isValid) {
-      toast.error(pwdCheck.message);
-      return;
-    }
-
-    if (selectedRole === "contractor" && !occupation) {
-      toast.error("Please select your Occupation / Trade *");
+    if (!hasValidDetails) {
+      setStep("signup-form");
+      toast.success("Terms & Conditions accepted. Please complete your registration details to continue.");
       return;
     }
 
@@ -538,26 +679,6 @@ const Auth = () => {
     setIsLoading(true);
 
     if (signupMethod === "phone") {
-      const cleanPhone = signupPhone.replace(/\D/g, "").slice(-10);
-      if (cleanPhone.length !== 10) {
-        setIsLoading(false);
-        toast.error("Please enter a valid 10-digit mobile number.");
-        return;
-      }
-
-      // Check if phone already registered in profiles
-      const { data: existingProfiles } = await supabase
-        .from("profiles")
-        .select("id")
-        .eq("phone", cleanPhone)
-        .limit(1);
-
-      if (existingProfiles && existingProfiles.length > 0) {
-        setIsLoading(false);
-        toast.error("An account with this mobile number already exists. Please log in.");
-        return;
-      }
-
       setEnteredOtp(["", "", "", "", "", ""]);
       setOtpTimer(60);
       setOtpError("");
@@ -577,27 +698,6 @@ const Auth = () => {
     }
 
     // Email Signup Flow
-    const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail || !cleanEmail.includes("@")) {
-      setIsLoading(false);
-      toast.error("Please enter a valid email address.");
-      return;
-    }
-
-    // Check if an account with this email already exists in profiles
-    const { data: existingProfile } = await supabase
-      .from("profiles")
-      .select("id")
-      .ilike("email", cleanEmail)
-      .maybeSingle();
-
-    if (existingProfile) {
-      isSigningUpRef.current = false;
-      setIsLoading(false);
-      setAccountExistsError(true);
-      return;
-    }
-
     setEnteredOtp(["", "", "", "", "", ""]);
     setOtpTimer(60);
     setOtpError("");
@@ -614,6 +714,7 @@ const Auth = () => {
       const errMsg = await parseFunctionError(error, data);
       if (errMsg.toLowerCase().includes("already") || errMsg.toLowerCase().includes("exist")) {
         setAccountExistsError(true);
+        setStep("signup-form");
       } else {
         toast.error(errMsg);
       }
@@ -645,14 +746,63 @@ const Auth = () => {
         return;
       }
 
+      setVerifiedCode(enteredCode);
+      setIsLoading(false);
+      toast.success("Mobile number verified successfully! Please set your password.");
+      setStep("signup-password");
+      return;
+    }
+
+    // Email OTP Verification
+    setVerifiedCode(enteredCode);
+    setIsLoading(false);
+    toast.success("Verification code confirmed! Please set your password.");
+    setStep("signup-password");
+  };
+
+  const handleCompleteSignupWithPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    if (!password) {
+      toast.error("Please enter a Password *");
+      return;
+    }
+
+    if (!confirmPassword) {
+      toast.error("Please re-enter your Password to confirm *");
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      toast.error("Passwords do not match. Please check and try again.");
+      return;
+    }
+
+    const pwdCheck = validatePasswordStrength(password);
+    if (!pwdCheck.isValid) {
+      toast.error(pwdCheck.message);
+      return;
+    }
+
+    isSigningUpRef.current = true;
+    setIsLoading(true);
+
+    if (signupMethod === "phone") {
+      const cleanPhone = signupPhone.replace(/\D/g, "").slice(-10);
       const authEmail = `${cleanPhone}@screww.in`;
+      const normalizedCat = normalizeCategoryToEnum(occupation);
       const metadata: Record<string, string> = {
         full_name: fullName,
+        business_name: fullName,
         role: selectedRole!,
         phone: cleanPhone,
+        category: normalizedCat,
+        terms_accepted: "true",
+        terms_accepted_at: new Date().toISOString(),
       };
       if (selectedRole === "contractor" && occupation) {
         metadata.occupation = occupation;
+        metadata.category = normalizedCat;
       }
 
       // Create user via signUp
@@ -666,7 +816,7 @@ const Auth = () => {
         console.warn("Sign up warning:", signUpError);
       }
 
-      // Upsert profile in profiles table (omit role since profiles table has no role column)
+      // Upsert profile in profiles table
       const userId = authData?.user?.id || crypto.randomUUID();
       await supabase.from("profiles").upsert({
         id: userId,
@@ -675,7 +825,6 @@ const Auth = () => {
         email: authEmail,
       });
 
-      const normalizedCat = normalizeCategoryToEnum(occupation);
       if (selectedRole === "contractor") {
         await supabase.from("contractor_profiles").upsert({
           user_id: userId,
@@ -683,10 +832,12 @@ const Auth = () => {
           category: normalizedCat as any,
           onboarding_completed: false,
           approval_status: "approved",
-          reference_contacts: { specialty_title: occupation || "Professional" } as any,
-        } as any);
+          reference_contacts: occupation ? { specialty_title: occupation } : {},
+        } as any, { onConflict: 'user_id' });
         localStorage.setItem(`screww_onboarding_completed_${userId}`, "false");
         localStorage.removeItem("screww_onboarding_completed");
+        localStorage.setItem(`screww_verified_phone_${userId}`, cleanPhone);
+        localStorage.removeItem("screww_last_signup_phone");
       }
 
       // Automatically sign in or set custom authenticated user session
@@ -713,56 +864,70 @@ const Auth = () => {
       return;
     }
 
-    // Email OTP Flow
+    // Email Signup Flow
+    const cleanEmail = email.trim().toLowerCase();
+    const normalizedCat = normalizeCategoryToEnum(occupation);
     const metadata: Record<string, string> = {
       full_name: fullName,
+      business_name: fullName,
       role: selectedRole!,
+      category: normalizedCat,
+      terms_accepted: "true",
+      terms_accepted_at: new Date().toISOString(),
     };
     if (selectedRole === "contractor" && occupation) {
       metadata.occupation = occupation;
+      metadata.category = normalizedCat;
     }
 
     const { data, error } = await supabase.functions.invoke("send-email-otp", {
-      body: { action: "verify", email, otp: enteredCode, password, metadata },
+      body: { action: "verify", email: cleanEmail, otp: verifiedCode, password, metadata },
     });
 
-    setIsLoading(false);
-
     if (error || data?.error) {
+      setIsLoading(false);
+      isSigningUpRef.current = false;
       const msg = await parseFunctionError(error, data);
-      setOtpError(msg);
+      if (
+        msg.toLowerCase().includes("code") ||
+        msg.toLowerCase().includes("verification") ||
+        msg.toLowerCase().includes("otp") ||
+        msg.toLowerCase().includes("resend")
+      ) {
+        setOtpError(msg);
+        setStep("otp-verify");
+      }
       toast.error(msg);
       return;
     }
 
     // Insert profile/contractor data before signing in so role is resolved correctly
-    setIsLoading(true);
-    const { data: { user: newUser } } = await (supabase.auth as any).signInWithPassword({ email: email.trim().toLowerCase(), password });
+    const { data: { user: newUser } } = await (supabase.auth as any).signInWithPassword({ email: cleanEmail, password });
     if (newUser?.id) {
       await supabase.from("profiles").upsert({
         id: newUser.id,
         full_name: fullName,
-        email: email.trim().toLowerCase(),
+        email: cleanEmail,
       });
       if (selectedRole === "contractor") {
-        const normalizedCat = normalizeCategoryToEnum(occupation);
         await supabase.from("contractor_profiles").upsert({
           user_id: newUser.id,
           business_name: fullName,
           category: normalizedCat as any,
           onboarding_completed: false,
           approval_status: "approved",
-          reference_contacts: { specialty_title: occupation || "Professional" } as any,
-        } as any);
+          reference_contacts: occupation ? { specialty_title: occupation } : {},
+        } as any, { onConflict: 'user_id' });
         localStorage.setItem(`screww_onboarding_completed_${newUser.id}`, "false");
         localStorage.removeItem("screww_onboarding_completed");
+        localStorage.removeItem("screww_last_signup_phone");
       }
     }
 
     toast.success("Account created! Signing you in...");
     isSigningUpRef.current = false;
 
-    const { error: signInError, role: signedInRole } = await signIn(email, password);
+    const { error: signInError, role: signedInRole } = await signIn(cleanEmail, password);
     setIsLoading(false);
 
     if (signInError) {
@@ -998,7 +1163,7 @@ const Auth = () => {
 
       {/* Right auth panel */}
       <div className="flex-1 flex items-center justify-center p-6 sm:p-12">
-        <div className="w-full max-w-md">
+        <div className={`w-full ${step === "signup-terms" ? "max-w-2xl" : "max-w-md"} transition-all duration-300`}>
           {/* Mobile logo */}
           <div className="lg:hidden flex items-center justify-center gap-2 mb-8">
             <img src="/screww-logo-original.png" alt="SCREWW Logo" className="h-14 w-auto object-contain shrink-0" />
@@ -1012,27 +1177,75 @@ const Auth = () => {
                   <p className="text-muted-foreground mt-1 text-sm">Sign in to your SCREWW account</p>
                 </div>
 
-                {/* Login Method Toggle: Password vs OTP */}
+                {/* Login Method Toggle: OTP (default) vs Password */}
                 <div className="flex rounded-xl bg-muted p-1 mb-6 text-xs font-bold">
                   <button
                     type="button"
-                    onClick={() => { setLoginMethod("password"); setIsPhoneOtpSent(false); }}
-                    className={`flex-1 py-2 rounded-lg transition-all flex items-center justify-center gap-1.5 ${
-                      loginMethod === "password" ? "bg-white text-gray-900 shadow-xs" : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    <Lock className="h-3.5 w-3.5" /> Mobile / Email & Password
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLoginMethod("otp")}
+                    onClick={() => { setLoginMethod("otp"); setNotRegisteredError(null); }}
                     className={`flex-1 py-2 rounded-lg transition-all flex items-center justify-center gap-1.5 ${
                       loginMethod === "otp" ? "bg-white text-gray-900 shadow-xs" : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
                     <Phone className="h-3.5 w-3.5" /> Sign in with OTP
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => { setLoginMethod("password"); setIsPhoneOtpSent(false); setNotRegisteredError(null); }}
+                    className={`flex-1 py-2 rounded-lg transition-all flex items-center justify-center gap-1.5 ${
+                      loginMethod === "password" ? "bg-white text-gray-900 shadow-xs" : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <Lock className="h-3.5 w-3.5" /> Password Login
+                  </button>
                 </div>
+
+                {notRegisteredError && (
+                  <div className="p-4 mb-5 rounded-xl bg-red-50 border-2 border-red-300 text-red-700 text-xs space-y-2.5 animate-in fade-in">
+                    <div className="flex items-center gap-2 font-bold text-sm text-red-700">
+                      <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
+                      Account Not Registered
+                    </div>
+                    <p className="text-red-600/90 leading-relaxed font-medium">
+                      {notRegisteredError}
+                    </p>
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="sm"
+                      onClick={() => {
+                        setNotRegisteredError(null);
+                        setStep("signup-role");
+                      }}
+                      className="w-full font-bold text-xs h-9 bg-red-600 hover:bg-red-700 text-white mt-1 shadow-xs"
+                    >
+                      Redirect to Sign Up
+                    </Button>
+                  </div>
+                )}
+
+                {passwordError && (
+                  <div className="p-4 mb-5 rounded-xl bg-red-50 border-2 border-red-400 text-red-700 text-xs space-y-2.5 animate-in fade-in shadow-xs">
+                    <div className="flex items-center gap-2 font-bold text-sm text-red-700">
+                      <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
+                      Incorrect Password
+                    </div>
+                    <p className="text-red-700 font-semibold leading-relaxed">
+                      {passwordError}
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setPasswordError(null);
+                        handleOpenForgotPassword();
+                      }}
+                      className="w-full font-bold text-xs h-9 border-red-300 text-red-700 hover:bg-red-100 bg-white"
+                    >
+                      Reset Password via OTP →
+                    </Button>
+                  </div>
+                )}
 
                 {loginMethod === "password" ? (
                   <form onSubmit={handleLogin} className="space-y-4">
@@ -1046,7 +1259,11 @@ const Auth = () => {
                           placeholder="Enter 10-digit mobile or email"
                           className="pl-10"
                           value={loginIdentifier}
-                          onChange={(e) => setLoginIdentifier(e.target.value)}
+                          onChange={(e) => {
+                            setLoginIdentifier(e.target.value);
+                            if (notRegisteredError) setNotRegisteredError(null);
+                            if (passwordError) setPasswordError(null);
+                          }}
                           required
                           autoFocus
                         />
@@ -1066,15 +1283,18 @@ const Auth = () => {
                       <div className="relative">
                         <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
                           <Input
-                           id="password"
-                           type={showPassword ? "text" : "password"}
-                           placeholder="••••••••"
-                           className="pl-10 pr-10"
-                           value={password}
-                           onChange={(e) => setPassword(e.target.value)}
-                           autoComplete="current-password"
-                           required
-                         />
+                            id="password"
+                            type={showPassword ? "text" : "password"}
+                            placeholder="••••••••"
+                            className="pl-10 pr-10"
+                            value={password}
+                            onChange={(e) => {
+                              setPassword(e.target.value);
+                              if (passwordError) setPasswordError(null);
+                            }}
+                            autoComplete="current-password"
+                            required
+                          />
                         <button
                           type="button"
                           onClick={() => setShowPassword(!showPassword)}
@@ -1109,7 +1329,10 @@ const Auth = () => {
                                 placeholder="Enter mobile number"
                                 className="pl-10"
                                 value={loginPhone}
-                                onChange={(e) => setLoginPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                                onChange={(e) => {
+                                  setLoginPhone(e.target.value.replace(/\D/g, "").slice(0, 10));
+                                  if (notRegisteredError) setNotRegisteredError(null);
+                                }}
                                 required
                                 autoFocus
                               />
@@ -1203,61 +1426,33 @@ const Auth = () => {
                 <div className="space-y-3">
                   <button
                     onClick={() => { setSelectedRole("homeowner"); setSignupSubStep(0); setStep("signup-form"); }}
-                    className="w-full flex items-center gap-4 p-4 rounded-xl border-2 border-border hover:border-primary hover:bg-primary/5 transition-all text-left group"
+                    className="w-full p-4 rounded-xl border-2 border-border hover:border-primary hover:bg-primary/5 transition-all text-left group"
                   >
-                    <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-primary/10 group-hover:bg-primary/20 transition-colors shrink-0">
-                      <Home className="h-6 w-6 text-primary" />
-                    </div>
                     <div>
-                      <p className="font-display font-bold text-foreground">I want to build / renovate my home</p>
-                      <p className="text-xs text-muted-foreground">Find verified contractors, compare estimates & track project</p>
+                      <p className="font-display font-bold text-foreground text-base">I want to build my home</p>
+                      <p className="text-xs text-muted-foreground mt-0.5">Find verified contractors, compare estimates & track project</p>
                     </div>
-                    <ArrowRight className="ml-auto h-5 w-5 text-muted-foreground group-hover:text-primary transition-colors shrink-0" />
                   </button>
 
                   <button
                     onClick={() => { setSelectedRole("contractor"); setOccupation(""); setSignupSubStep(0); setStep("signup-form"); }}
-                    className="w-full flex items-center gap-4 p-4 rounded-xl border-2 border-border hover:border-primary hover:bg-primary/5 transition-all text-left group"
+                    className="w-full p-4 rounded-xl border-2 border-border hover:border-primary hover:bg-primary/5 transition-all text-left group"
                   >
-                    <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-accent/15 group-hover:bg-accent/25 transition-colors shrink-0">
-                      <HardHat className="h-6 w-6 text-accent" />
-                    </div>
                     <div>
-                      <div className="flex items-center gap-2 mb-0.5">
-                        <p className="font-display font-bold text-foreground">Contractor / Builder / Trade Pro</p>
-                        <Badge variant="outline" className="text-[9px] h-4 px-1.5 bg-primary/10 border-primary/20 text-primary uppercase font-bold">Pro Portal</Badge>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="font-display font-bold text-foreground text-base">Contractor</p>
                       </div>
-                      <p className="text-xs text-muted-foreground">Receive client leads, showcase projects & grow your brand</p>
+                      <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
+                        Builders, electricians, plumbers, carpenters, painters, masons, fabricators, interior designers, planners & all specialized construction trade professionals should click this option to sign up, receive client leads, showcase projects & grow your brand.
+                      </p>
+                      <div className="mt-3 p-2.5 rounded-lg bg-gray-100 border border-gray-200 text-xs text-gray-700 flex items-start gap-2">
+                        <AlertTriangle className="h-4 w-4 text-gray-500 shrink-0 mt-0.5" />
+                        <div className="leading-relaxed">
+                          <span className="font-bold text-gray-900">Note: </span>
+                          <span>Only contractors with their own dedicated work teams are allowed to sign up. Individual workers are not eligible for onboarding at this stage.</span>
+                        </div>
+                      </div>
                     </div>
-                    <ArrowRight className="ml-auto h-5 w-5 text-muted-foreground group-hover:text-primary transition-colors shrink-0" />
-                  </button>
-
-                  <button
-                    onClick={() => { setSelectedRole("contractor"); setOccupation("Interior Designer"); setSignupSubStep(0); setStep("signup-form"); }}
-                    className="w-full flex items-center gap-4 p-4 rounded-xl border-2 border-border hover:border-primary hover:bg-primary/5 transition-all text-left group"
-                  >
-                    <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-purple-500/10 group-hover:bg-purple-500/20 transition-colors shrink-0">
-                      <ShieldCheck className="h-6 w-6 text-purple-600" />
-                    </div>
-                    <div>
-                      <p className="font-display font-bold text-foreground">Interior Designer / Studio</p>
-                      <p className="text-xs text-muted-foreground">Connect with homeowners seeking custom interior design & decor</p>
-                    </div>
-                    <ArrowRight className="ml-auto h-5 w-5 text-muted-foreground group-hover:text-primary transition-colors shrink-0" />
-                  </button>
-
-                  <button
-                    onClick={() => { setSelectedRole("contractor"); setOccupation("Project Planner"); setSignupSubStep(0); setStep("signup-form"); }}
-                    className="w-full flex items-center gap-4 p-4 rounded-xl border-2 border-border hover:border-primary hover:bg-primary/5 transition-all text-left group"
-                  >
-                    <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-500/10 group-hover:bg-blue-500/20 transition-colors shrink-0">
-                      <Clock className="h-6 w-6 text-blue-600" />
-                    </div>
-                    <div>
-                      <p className="font-display font-bold text-foreground">Project Planner / Architect</p>
-                      <p className="text-xs text-muted-foreground">Provide floor plans, structural drawings & project estimations</p>
-                    </div>
-                    <ArrowRight className="ml-auto h-5 w-5 text-muted-foreground group-hover:text-primary transition-colors shrink-0" />
                   </button>
                 </div>
               </motion.div>
@@ -1274,43 +1469,41 @@ const Auth = () => {
                 <div className="mb-6">
                   <div className="flex items-center gap-2 mb-2">
                     {selectedRole === "homeowner" ? (
-                      <>
-                        <Home className="h-5 w-5 text-primary" />
-                        <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Homeowner Account</span>
-                      </>
+                      <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Homeowner Account</span>
                     ) : occupation === "Interior Designer" ? (
-                      <>
-                        <ShieldCheck className="h-5 w-5 text-purple-600" />
-                        <span className="text-xs font-semibold uppercase tracking-wider text-purple-700">Interior Designer Studio Account</span>
-                      </>
-                    ) : occupation === "Project Planner" || occupation === "Architect" ? (
-                      <>
-                        <Clock className="h-5 w-5 text-blue-600" />
-                        <span className="text-xs font-semibold uppercase tracking-wider text-blue-700">Architect & Planner Account</span>
-                      </>
+                      <span className="text-xs font-semibold uppercase tracking-wider text-purple-700">Interior Designer Account</span>
+                    ) : occupation === "Planner" || occupation === "Project Planner" || occupation === "Architect" ? (
+                      <span className="text-xs font-semibold uppercase tracking-wider text-blue-700">Planner Account</span>
                     ) : (
-                      <>
-                        <HardHat className="h-5 w-5 text-accent" />
-                        <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Contractor & Pro Account</span>
-                      </>
+                      <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Contractor Account</span>
                     )}
                   </div>
                   <h2 className="font-display text-2xl font-bold text-foreground">
                     {occupation === "Interior Designer"
                       ? "Create your Interior Designer Account"
-                      : occupation === "Project Planner" || occupation === "Architect"
-                      ? "Create your Architect & Planner Account"
+                      : occupation === "Planner" || occupation === "Project Planner" || occupation === "Architect"
+                      ? "Create your Planner Account"
                       : selectedRole === "contractor"
-                      ? "Create your Pro Contractor Account"
+                      ? "Create your Contractor Account"
                       : "Create your Account"}
                   </h2>
                 </div>
+
+                {selectedRole === "contractor" && (
+                  <div className="mb-5 p-3 rounded-xl bg-gray-100 border border-gray-200 text-gray-700 text-xs flex items-start gap-2.5 shadow-xs">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-gray-500 mt-0.5" />
+                    <div className="leading-relaxed">
+                      <span className="font-bold text-gray-900">Note: </span>
+                      <span>Only contractors with their own dedicated work teams are allowed to sign up. Individual workers are not eligible for onboarding at this stage.</span>
+                    </div>
+                  </div>
+                )}
 
                 {/* Signup Method Toggle: Mobile SMS or Email */}
                 <div className="flex bg-muted/60 p-1 rounded-xl mb-5 text-xs font-semibold border border-border/50">
                   <button
                     type="button"
-                    onClick={() => setSignupMethod("phone")}
+                    onClick={() => { setSignupMethod("phone"); setAccountExistsError(false); }}
                     className={`flex-1 py-2 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
                       signupMethod === "phone"
                         ? "bg-background text-foreground shadow-xs font-bold"
@@ -1321,7 +1514,7 @@ const Auth = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setSignupMethod("email")}
+                    onClick={() => { setSignupMethod("email"); setAccountExistsError(false); }}
                     className={`flex-1 py-2 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
                       signupMethod === "email"
                         ? "bg-background text-foreground shadow-xs font-bold"
@@ -1332,21 +1525,34 @@ const Auth = () => {
                   </button>
                 </div>
 
-                <form onSubmit={handleSignUp} className="space-y-4">
+                <form onSubmit={handleCheckAndProceedToTerms} className="space-y-4">
                   {accountExistsError && (
-                    <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs space-y-2 animate-in fade-in">
+                    <div className="p-4 rounded-xl bg-red-50 border-2 border-red-300 text-red-700 text-xs space-y-2.5 animate-in fade-in shadow-xs">
                       <div className="flex items-center gap-2 font-bold text-sm text-red-700">
                         <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
-                        An account with this email/phone already exists
+                        {signupMethod === "phone"
+                          ? "Mobile Number Already Registered"
+                          : "Email Address Already Registered"}
                       </div>
-                      <p className="text-red-600/90 leading-relaxed">
-                        An account is already registered. Please log in with your existing account.
+                      <p className="text-red-700 leading-relaxed font-semibold">
+                        {signupMethod === "phone"
+                          ? "An account with this mobile number already exists. Please log in."
+                          : "An account with this email address already exists. Please log in."}
                       </p>
                       <Button
                         type="button"
                         variant="destructive"
                         size="sm"
-                        onClick={() => { setAccountExistsError(false); setStep("login"); }}
+                        onClick={() => { 
+                          setAccountExistsError(false); 
+                          if (signupMethod === "phone") {
+                            setLoginMethod("otp");
+                            setLoginPhone(signupPhone);
+                          } else {
+                            setLoginIdentifier(email);
+                          }
+                          setStep("login"); 
+                        }}
                         className="w-full font-bold text-xs h-9 bg-red-600 hover:bg-red-700 text-white mt-1 shadow-xs"
                       >
                         Click here to Log In
@@ -1356,7 +1562,7 @@ const Auth = () => {
 
                   <div className="space-y-4">
                     <div className="space-y-2">
-                      <Label htmlFor="fullName">Full Name <span className="text-red-500">*</span></Label>
+                      <Label htmlFor="fullName">Full Name <span className="text-red-500 font-bold">*</span></Label>
                       <div className="relative">
                         <User className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
                         <Input id="fullName" placeholder="Your full name" className="pl-10" value={fullName} onChange={(e) => setFullName(e.target.value)} required />
@@ -1365,7 +1571,7 @@ const Auth = () => {
 
                     {signupMethod === "phone" ? (
                       <div className="space-y-2">
-                        <Label htmlFor="signupPhone">Mobile Number <span className="text-red-500">*</span></Label>
+                        <Label htmlFor="signupPhone">Mobile Number <span className="text-red-500 font-bold">*</span></Label>
                         <div className="flex gap-2">
                           <span className="h-10 px-3 bg-muted rounded-md flex items-center text-sm font-semibold text-gray-600 border border-input">+91</span>
                           <div className="relative flex-1">
@@ -1376,7 +1582,10 @@ const Auth = () => {
                               placeholder="Enter mobile number"
                               className="pl-10"
                               value={signupPhone}
-                              onChange={(e) => setSignupPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                              onChange={(e) => {
+                                setSignupPhone(e.target.value.replace(/\D/g, "").slice(0, 10));
+                                setAccountExistsError(false);
+                              }}
                               required
                             />
                           </div>
@@ -1385,7 +1594,7 @@ const Auth = () => {
                       </div>
                     ) : (
                       <div className="space-y-2">
-                        <Label htmlFor="signupEmail">Email Address <span className="text-red-500">*</span></Label>
+                        <Label htmlFor="signupEmail">Email Address <span className="text-red-500 font-bold">*</span></Label>
                         <div className="relative">
                           <Mail className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
                           <Input 
@@ -1403,106 +1612,48 @@ const Auth = () => {
                         </div>
                       </div>
                     )}
-
-                    <div className="space-y-2">
-                      <Label htmlFor="signupPassword">Password <span className="text-red-500">*</span></Label>
-                      <div className="relative">
-                        <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-                        <Input
-                          id="signupPassword"
-                          type="password"
-                          placeholder="Min 6 characters"
-                          className="pl-10"
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          required
-                        />
-                      </div>
-                      <PasswordStrengthMeter password={password} />
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label htmlFor="confirmPassword">Confirm Password <span className="text-red-500">*</span></Label>
-                      <div className="relative">
-                        <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-                        <Input
-                          id="confirmPassword"
-                          type={showConfirmPassword ? "text" : "password"}
-                          placeholder="Re-enter your password"
-                          className={`pl-10 pr-10 ${confirmPassword && password !== confirmPassword ? 'border-destructive focus-visible:ring-destructive' : confirmPassword && password === confirmPassword ? 'border-green-500 focus-visible:ring-green-500' : ''}`}
-                          value={confirmPassword}
-                          onChange={(e) => setConfirmPassword(e.target.value)}
-                          required
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                          className="absolute right-3 top-3 text-muted-foreground hover:text-foreground transition-colors"
-                          tabIndex={-1}
-                          aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
-                        >
-                          {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                        </button>
-                      </div>
-                      {confirmPassword && password !== confirmPassword && (
-                        <p className="text-xs text-destructive font-medium flex items-center gap-1">
-                          <span>✕</span> Passwords do not match
-                        </p>
-                      )}
-                      {confirmPassword && password === confirmPassword && (
-                        <p className="text-xs text-green-600 font-medium">
-                          Passwords match
-                        </p>
-                      )}
-                    </div>
                   </div>
 
-                  {/* Trade select for contractor role - remains visible and editable once selected */}
-                  {selectedRole === "contractor" && occupation !== "Interior Designer" && occupation !== "Project Planner" && (
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <Label htmlFor="occupation">Occupation / Trade <span className="text-red-500">*</span></Label>
-                        {occupation && (
-                          <button
-                            type="button"
-                            onClick={() => setOccupation("")}
-                            className="text-[11px] text-muted-foreground hover:text-foreground underline font-medium"
-                          >
-                            Clear / Change
-                          </button>
-                        )}
-                      </div>
-                      <Select value={occupation} onValueChange={setOccupation}>
-                        <SelectTrigger id="occupation" className="w-full">
-                          <SelectValue placeholder="Select your trade..." />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {trades.map((trade) => (
-                            <SelectItem key={trade} value={trade}>
-                              {trade}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  )}
-
-                  {selectedRole === "contractor" && (
-                    <div className="mt-4 p-4 rounded-xl bg-primary/5 border border-primary/10 text-xs text-muted-foreground">
-                      <p className="font-semibold text-foreground flex items-center gap-2 mb-1">
-                        <Shield className="h-4 w-4 text-primary" /> Professional Onboarding
-                      </p>
-                      <p>As a verified pro, you'll complete your profile, portfolio photos, and business details after account creation.</p>
-                    </div>
-                  )}
+                  {/* Terms and Conditions Acceptance Prompt with Underlined Clickable Link */}
+                  <div className="flex items-center gap-2.5 pt-1.5 pb-1">
+                    <Checkbox
+                      id="termsCheckbox"
+                      checked={acceptedTermsOnForm}
+                      onCheckedChange={(val) => setAcceptedTermsOnForm(Boolean(val))}
+                      className="border-gray-400 data-[state=checked]:bg-primary data-[state=checked]:border-primary"
+                    />
+                    <label
+                      htmlFor="termsCheckbox"
+                      className="text-xs text-gray-700 select-none cursor-pointer leading-snug"
+                    >
+                      I accept the{" "}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setStep("signup-terms");
+                        }}
+                        className="font-bold text-gray-950 underline underline-offset-4 decoration-2 decoration-primary hover:text-primary transition-colors cursor-pointer inline"
+                        title="Click to view Terms and Conditions"
+                      >
+                        Terms and Conditions
+                      </button>
+                    </label>
+                  </div>
 
                   <Button type="submit" className="w-full bg-primary text-primary-foreground hover:bg-primary/90 font-semibold shadow-md shadow-primary/25" size="lg" disabled={isLoading}>
-                    {isLoading
-                      ? "Sending code..."
-                      : signupMethod === "phone"
-                      ? "Send SMS Verification Code"
-                      : "Continue with Email"}
-                    {signupMethod === "phone" ? <Phone className="ml-2 h-4 w-4" /> : <Mail className="ml-2 h-4 w-4" />}
+                    {isLoading ? (
+                      "Checking account..."
+                    ) : acceptedTermsOnForm ? (
+                      <>
+                        Continue & Verify Account <ArrowRight className="ml-2 h-4 w-4" />
+                      </>
+                    ) : (
+                      <>
+                        Review Terms & Continue <ArrowRight className="ml-2 h-4 w-4" />
+                      </>
+                    )}
                   </Button>
                 </form>
 
@@ -1510,6 +1661,17 @@ const Auth = () => {
                   <Shield className="h-5 w-5 text-primary" />
                   <span className="text-xs text-muted-foreground">Your data is encrypted and verified by our auditing team</span>
                 </div>
+              </motion.div>
+            )}
+
+            {step === "signup-terms" && (
+              <motion.div key="signup-terms" {...fadeVariants} transition={{ duration: 0.2 }}>
+                <SignupTermsView
+                  onAccept={handleAcceptTermsAndSendOtp}
+                  onBack={() => setStep("signup-form")}
+                  isLoading={isLoading}
+                  selectedRole={selectedRole}
+                />
               </motion.div>
             )}
 
@@ -1592,8 +1754,8 @@ const Auth = () => {
                     {isLoading
                       ? "Verifying..."
                       : signupMethod === "phone"
-                      ? "Verify Mobile & Create Account"
-                      : "Verify Email & Create Account"}
+                      ? "Verify Mobile & Set Password"
+                      : "Verify Email & Set Password"}
                     <ArrowRight className="ml-2 h-4 w-4" />
                   </Button>
                 </form>
@@ -1630,6 +1792,132 @@ const Auth = () => {
               </motion.div>
             )}
 
+            {step === "signup-password" && (
+              <motion.div key="signup-password" {...fadeVariants} transition={{ duration: 0.2 }}>
+                <button 
+                  type="button"
+                  onClick={() => setStep("otp-verify")} 
+                  className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground mb-6 hover:underline"
+                >
+                  <ArrowLeft className="h-4 w-4" /> Back to OTP verification
+                </button>
+
+                <div className="mb-6">
+                  <div className="flex items-center gap-2 mb-2">
+                    <Lock className="h-5 w-5 text-accent" />
+                    <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      Final Step • Account Security
+                    </span>
+                  </div>
+                  <h2 className="font-display text-2xl font-bold text-foreground">
+                    Set Your Password
+                  </h2>
+                  <p className="text-sm text-muted-foreground mt-1 leading-relaxed">
+                    Your {signupMethod === "phone" ? "mobile number" : "email address"} is verified! Now create a secure password to complete your account registration.
+                  </p>
+                </div>
+
+                {/* Verified Identity Card */}
+                <div className="mb-6 p-4 rounded-xl bg-primary/5 border border-primary/15 flex items-center justify-between">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-sm text-foreground">{fullName}</span>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
+                        <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                        Verified
+                      </span>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {signupMethod === "phone" ? `+91 ${signupPhone}` : email} • <span className="capitalize font-medium text-foreground">{selectedRole}</span>
+                    </p>
+                  </div>
+                  <div className="h-9 w-9 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
+                    <ShieldCheck className="h-5 w-5 text-primary" />
+                  </div>
+                </div>
+
+                <form onSubmit={handleCompleteSignupWithPassword} className="space-y-5">
+                  <div className="space-y-2">
+                    <Label htmlFor="signupPassword">Password <span className="text-red-500 font-bold">*</span></Label>
+                    <div className="relative">
+                      <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+                      <Input
+                        id="signupPassword"
+                        type="password"
+                        placeholder="Min 8 chars, upper, lower & number/symbol"
+                        className="pl-10 pr-4"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        required
+                        autoFocus
+                      />
+                    </div>
+                    <PasswordStrengthMeter password={password} />
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="confirmPassword">Confirm Password <span className="text-red-500 font-bold">*</span></Label>
+                    <div className="relative">
+                      <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+                      <Input
+                        id="confirmPassword"
+                        type={showConfirmPassword ? "text" : "password"}
+                        placeholder="Re-enter your password"
+                        className={`pl-10 pr-10 ${confirmPassword && password !== confirmPassword ? 'border-destructive focus-visible:ring-destructive' : confirmPassword && password === confirmPassword ? 'border-green-500 focus-visible:ring-green-500' : ''}`}
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                        className="absolute right-3 top-3 text-muted-foreground hover:text-foreground transition-colors"
+                        tabIndex={-1}
+                        aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
+                      >
+                        {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                    {confirmPassword && password !== confirmPassword && (
+                      <p className="text-xs text-destructive font-medium flex items-center gap-1">
+                        <span>✕</span> Passwords do not match
+                      </p>
+                    )}
+                    {confirmPassword && password === confirmPassword && (
+                      <p className="text-xs text-green-600 font-medium">
+                        ✓ Passwords match
+                      </p>
+                    )}
+                  </div>
+
+                  <Button 
+                    type="submit" 
+                    className="w-full bg-primary text-primary-foreground hover:bg-primary/90 font-semibold shadow-md shadow-primary/25 mt-2" 
+                    size="lg" 
+                    disabled={isLoading}
+                  >
+                    {isLoading ? "Creating Account..." : "Complete Registration & Sign Up"}
+                    <ArrowRight className="ml-2 h-4 w-4" />
+                  </Button>
+                </form>
+
+                <div className="mt-6 flex items-center gap-3 rounded-lg bg-muted/50 p-3">
+                  <ShieldCheck className="h-5 w-5 text-primary shrink-0" />
+                  <span className="text-xs text-muted-foreground">
+                    Your password will be securely encrypted. By signing up, you agree to our{" "}
+                    <button
+                      type="button"
+                      onClick={() => setStep("signup-terms")}
+                      className="font-semibold text-foreground underline underline-offset-2 hover:text-primary transition-colors cursor-pointer inline"
+                    >
+                      Terms and Conditions
+                    </button>
+                    .
+                  </span>
+                </div>
+              </motion.div>
+            )}
+
             {step === "forgot-password-input" && (
               <motion.div key="forgot-input" {...fadeVariants} transition={{ duration: 0.2 }}>
                 <button onClick={() => setStep("login")} className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground mb-6">
@@ -1648,7 +1936,7 @@ const Auth = () => {
                 <div className="flex bg-muted/60 p-1 rounded-xl mb-5 text-xs font-semibold border border-border/50">
                   <button
                     type="button"
-                    onClick={() => { setForgotPasswordMethod("phone"); setForgotPasswordIdentifier(""); }}
+                    onClick={() => { setForgotPasswordMethod("phone"); setForgotPasswordIdentifier(""); setForgotPasswordError(null); }}
                     className={`flex-1 py-2 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
                       forgotPasswordMethod === "phone"
                         ? "bg-background text-foreground shadow-xs font-bold"
@@ -1659,7 +1947,7 @@ const Auth = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={() => { setForgotPasswordMethod("email"); setForgotPasswordIdentifier(""); }}
+                    onClick={() => { setForgotPasswordMethod("email"); setForgotPasswordIdentifier(""); setForgotPasswordError(null); }}
                     className={`flex-1 py-2 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
                       forgotPasswordMethod === "email"
                         ? "bg-background text-foreground shadow-xs font-bold"
@@ -1669,6 +1957,30 @@ const Auth = () => {
                     <Mail className="h-3.5 w-3.5" /> Email Address
                   </button>
                 </div>
+
+                {forgotPasswordError && (
+                  <div className="p-4 mb-5 rounded-xl bg-red-50 border-2 border-red-300 text-red-700 text-xs space-y-2.5 animate-in fade-in">
+                    <div className="flex items-center gap-2 font-bold text-sm text-red-700">
+                      <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
+                      Account Not Registered
+                    </div>
+                    <p className="text-red-600/90 leading-relaxed font-medium">
+                      {forgotPasswordError}
+                    </p>
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="sm"
+                      onClick={() => {
+                        setForgotPasswordError(null);
+                        setStep("signup-role");
+                      }}
+                      className="w-full font-bold text-xs h-9 bg-red-600 hover:bg-red-700 text-white mt-1 shadow-xs"
+                    >
+                      Redirect to Sign Up
+                    </Button>
+                  </div>
+                )}
 
                 <form onSubmit={handleSendForgotPasswordOtp} className="space-y-4">
                   {forgotPasswordMethod === "phone" ? (
@@ -1684,7 +1996,10 @@ const Auth = () => {
                             placeholder="9876543210" 
                             className="pl-10" 
                             value={forgotPasswordIdentifier} 
-                            onChange={(e) => setForgotPasswordIdentifier(e.target.value.replace(/\D/g, "").slice(0, 10))} 
+                            onChange={(e) => {
+                              setForgotPasswordIdentifier(e.target.value.replace(/\D/g, "").slice(0, 10));
+                              if (forgotPasswordError) setForgotPasswordError(null);
+                            }} 
                             required 
                             autoFocus
                           />
@@ -1702,7 +2017,10 @@ const Auth = () => {
                           placeholder="you@example.com" 
                           className="pl-10" 
                           value={forgotPasswordIdentifier} 
-                          onChange={(e) => setForgotPasswordIdentifier(e.target.value)} 
+                          onChange={(e) => {
+                            setForgotPasswordIdentifier(e.target.value);
+                            if (forgotPasswordError) setForgotPasswordError(null);
+                          }} 
                           required 
                           autoFocus
                         />

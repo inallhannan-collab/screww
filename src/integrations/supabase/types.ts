@@ -54,12 +54,16 @@ export type Database = {
       }
       contractor_profiles: {
         Row: {
+          aadhar_number: string | null
+          address: string | null
           approval_status: string
           areas_served: string[] | null
+          banner_url: string | null
           bio: string | null
           business_name: string
           business_registration_url: string | null
           category: Database["public"]["Enums"]["contractor_category"]
+          city: string | null
           created_at: string
           govt_id_url: string | null
           id: string
@@ -69,6 +73,7 @@ export type Database = {
           pricing_max: number | null
           pricing_min: number | null
           reference_contacts: Json | null
+          reference_details: string | null
           trust_score: number | null
           updated_at: string
           user_id: string
@@ -76,12 +81,16 @@ export type Database = {
           years_experience: number | null
         }
         Insert: {
+          aadhar_number?: string | null
+          address?: string | null
           approval_status?: string
           areas_served?: string[] | null
+          banner_url?: string | null
           bio?: string | null
           business_name?: string
           business_registration_url?: string | null
           category?: Database["public"]["Enums"]["contractor_category"]
+          city?: string | null
           created_at?: string
           govt_id_url?: string | null
           id?: string
@@ -91,6 +100,7 @@ export type Database = {
           pricing_max?: number | null
           pricing_min?: number | null
           reference_contacts?: Json | null
+          reference_details?: string | null
           trust_score?: number | null
           updated_at?: string
           user_id: string
@@ -98,12 +108,16 @@ export type Database = {
           years_experience?: number | null
         }
         Update: {
+          aadhar_number?: string | null
+          address?: string | null
           approval_status?: string
           areas_served?: string[] | null
+          banner_url?: string | null
           bio?: string | null
           business_name?: string
           business_registration_url?: string | null
           category?: Database["public"]["Enums"]["contractor_category"]
+          city?: string | null
           created_at?: string
           govt_id_url?: string | null
           id?: string
@@ -113,6 +127,7 @@ export type Database = {
           pricing_max?: number | null
           pricing_min?: number | null
           reference_contacts?: Json | null
+          reference_details?: string | null
           trust_score?: number | null
           updated_at?: string
           user_id?: string
@@ -671,6 +686,10 @@ export type Database = {
           _user_id: string
         }
         Returns: boolean
+      }
+      purge_test_launch_data: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
       }
     }
     Enums: {

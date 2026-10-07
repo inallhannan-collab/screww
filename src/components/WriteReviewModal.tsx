@@ -39,13 +39,23 @@ const WriteReviewModal = ({
   existingReview,
   onReviewSubmitted,
 }: WriteReviewModalProps) => {
-  const { user } = useAuth();
+  const { user, role, openAuthModal } = useAuth();
   const navigate = useNavigate();
   const [rating, setRating] = useState<number>(0);
   const [hoverRating, setHoverRating] = useState<number>(0);
   const [feedback, setFeedback] = useState("");
   const [clientName, setClientName] = useState(user?.user_metadata?.full_name || "");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isContractorAccount, setIsContractorAccount] = useState(false);
+
+  const isContractorUser = Boolean(
+    role === "contractor" ||
+    user?.user_metadata?.role === "contractor" ||
+    user?.user_metadata?.account_type === "contractor" ||
+    localStorage.getItem("screww_cached_role") === "contractor" ||
+    (user?.id && localStorage.getItem(`screww_contractor_profile_${user.id}`)) ||
+    localStorage.getItem("screww_contractor_profile")
+  );
 
   const isSelf = Boolean(
     user && (
@@ -56,6 +66,37 @@ const WriteReviewModal = ({
       (user.user_metadata?.phone && contractorPhone && String(user.user_metadata.phone).slice(-10) === contractorPhone.slice(-10))
     )
   );
+
+  useEffect(() => {
+    let isMounted = true;
+    const checkContractorStatus = async () => {
+      if (!user?.id || !isValidUUID(user.id)) return;
+      if (isContractorUser) {
+        if (isMounted) setIsContractorAccount(true);
+        return;
+      }
+      try {
+        const { data } = await supabase
+          .from("contractor_profiles")
+          .select("id")
+          .eq("user_id", user.id)
+          .maybeSingle();
+        if (isMounted && data) {
+          setIsContractorAccount(true);
+        }
+      } catch {
+        // ignore
+      }
+    };
+    if (isOpen && user) {
+      checkContractorStatus();
+    }
+    return () => {
+      isMounted = false;
+    };
+  }, [isOpen, user, isContractorUser]);
+
+  const cannotReviewAsContractor = isContractorUser || isContractorAccount;
 
   const isEditing = Boolean(existingReview?.id);
 
@@ -74,30 +115,36 @@ const WriteReviewModal = ({
     }
   }, [isOpen, existingReview, user]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (isSelf) {
-      toast.error("You cannot rate or review your own profile.");
+  const submitReview = async (overrideUser?: any) => {
+    const activeUser = overrideUser || (await supabase.auth.getUser()).data.user || user;
+    if (!activeUser) {
+      toast.error("Please login to review");
       return;
     }
 
-    const activeUser = (await supabase.auth.getUser()).data.user || user;
-    if (!activeUser) {
-      toast.error("Please login to review");
-      navigate("/auth?mode=login");
-      return;
-    }
-    if (!rating) {
-      toast.error("Please select a star rating (1-5 stars)");
-      return;
-    }
-    if (!feedback.trim()) {
-      toast.error("Please write a short review or feedback");
+    if (cannotReviewAsContractor) {
+      toast.error("Contractor accounts cannot review other contractors. Only homeowners and clients can submit reviews.");
       return;
     }
 
     setIsSubmitting(true);
     try {
+      // Async verify contractor status to guarantee contractors cannot insert review
+      if (activeUser?.id && isValidUUID(activeUser.id)) {
+        const { data: contractorRow } = await supabase
+          .from("contractor_profiles")
+          .select("id")
+          .eq("user_id", activeUser.id)
+          .maybeSingle();
+
+        if (contractorRow) {
+          setIsContractorAccount(true);
+          toast.error("Contractor accounts cannot review other contractors. Only homeowners and clients can submit reviews.");
+          setIsSubmitting(false);
+          return;
+        }
+      }
+
       let homeownerId = activeUser.id;
       if (!isValidUUID(homeownerId)) {
         const cleanPhone = (activeUser?.user_metadata?.phone || (activeUser as any)?.phone || String(homeownerId).replace(/\D/g, "")).slice(-10);
@@ -159,7 +206,13 @@ const WriteReviewModal = ({
       if (onReviewSubmitted) onReviewSubmitted();
     } catch (err: any) {
       console.error("Error submitting review:", err);
-      if (err.message && err.message.toLowerCase().includes("row-level security")) {
+      const errMsg = String(err?.message || "").toLowerCase();
+      if (
+        errMsg.includes("contractor_reviews_homeowner_id_fkey") ||
+        errMsg.includes("foreign key constraint")
+      ) {
+        toast.error("Contractor accounts cannot review other contractors. Only registered homeowners and clients can submit reviews.");
+      } else if (errMsg.includes("row-level security")) {
         toast.error("Database RLS permission: Please run the SQL in fix_rls_security.sql in Supabase SQL editor to allow reviews.");
       } else {
         toast.error(err.message || "Failed to submit review. Please try again.");
@@ -167,6 +220,44 @@ const WriteReviewModal = ({
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSelf) {
+      toast.error("You cannot rate or review your own profile.");
+      return;
+    }
+
+    if (cannotReviewAsContractor) {
+      toast.error("Contractor accounts cannot review other contractors. Only homeowners and clients can submit reviews.");
+      return;
+    }
+
+    if (!rating) {
+      toast.error("Please select a star rating (1-5 stars)");
+      return;
+    }
+    if (!feedback.trim()) {
+      toast.error("Please write a short review or feedback");
+      return;
+    }
+
+    const activeUser = (await supabase.auth.getUser()).data.user || user;
+    if (!activeUser) {
+      openAuthModal({
+        title: "Sign In to Submit Review",
+        description: "Your review details and rating are saved! Sign in to publish your review.",
+        initialMode: "login",
+        roleHint: "homeowner",
+        onSuccess: () => {
+          submitReview();
+        },
+      });
+      return;
+    }
+
+    await submitReview(activeUser);
   };
 
   return (
@@ -202,6 +293,23 @@ const WriteReviewModal = ({
               Close
             </Button>
           </div>
+        ) : cannotReviewAsContractor ? (
+          <div className="py-6 text-center space-y-3 bg-red-50 dark:bg-red-950/30 rounded-xl border border-red-200 dark:border-red-900/50 p-5">
+            <AlertCircle className="h-9 w-9 text-red-600 dark:text-red-400 mx-auto" />
+            <div className="space-y-1">
+              <p className="text-sm font-bold text-red-900 dark:text-red-200">
+                You cannot give reviews as a contractor
+              </p>
+              <p className="text-xs text-red-700 dark:text-red-300 max-w-sm mx-auto">
+                Contractor accounts cannot review or rate other contractors. Reviews and ratings can only be submitted by registered homeowners and clients.
+              </p>
+            </div>
+            <div className="pt-2">
+              <Button type="button" variant="destructive" onClick={onClose} className="font-semibold text-xs px-6">
+                Close
+              </Button>
+            </div>
+          </div>
         ) : !user ? (
           <div className="py-8 text-center space-y-4">
             <p className="text-sm font-semibold text-gray-700">
@@ -213,8 +321,12 @@ const WriteReviewModal = ({
               </Button>
               <Button
                 onClick={() => {
-                  onClose();
-                  navigate("/auth?mode=login");
+                  openAuthModal({
+                    title: "Sign In to Review",
+                    description: "Please sign in or register to rate and review this contractor.",
+                    initialMode: "login",
+                    roleHint: "homeowner",
+                  });
                 }}
                 className="bg-primary text-primary-foreground font-bold px-6 h-10 rounded-xl"
               >
@@ -227,7 +339,7 @@ const WriteReviewModal = ({
             {/* Star Rating Selector */}
             <div className="space-y-2 text-center py-2 bg-muted/40 rounded-xl border">
               <Label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block">
-                Overall Rating
+                Overall Rating <span className="text-red-500 font-bold">*</span>
               </Label>
               <div className="flex justify-center items-center gap-2 py-1">
                 {[1, 2, 3, 4, 5].map((star) => (

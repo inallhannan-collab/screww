@@ -10,10 +10,11 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogD
 import { Textarea } from "@/components/ui/textarea";
 import Layout from "@/components/Layout";
 import { toast } from "sonner";
-import { CheckCircle2, Clock, MessageSquare, Star, HardHat, ArrowRight, Loader2, ShieldCheck, LogOut } from "lucide-react";
+import { CheckCircle2, Clock, MessageSquare, Star, HardHat, ArrowRight, Loader2, ShieldCheck, LogOut, XCircle, Phone } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useNavigate } from "react-router-dom";
 import StatusTracker from "@/components/StatusTracker";
+import { getBriefApprovalState, handleApproveProjectRequest, handleRejectProjectRequest } from "@/lib/projectApprovals";
 
 interface RequestWithContractor {
   id: string;
@@ -51,7 +52,7 @@ interface MaterialInquiry {
 }
 
 const HomeownerDashboard = () => {
-  const { user, signOut } = useAuth();
+  const { user, role, signOut } = useAuth();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -74,6 +75,7 @@ const HomeownerDashboard = () => {
   const [rating, setRating] = useState(5);
   const [feedback, setFeedback] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [expandedBriefId, setExpandedBriefId] = useState<string | null>(null);
 
   useEffect(() => {
     if (user) {
@@ -143,6 +145,19 @@ const HomeownerDashboard = () => {
   const handleSubmitReview = async () => {
     if (!selectedRequest || !user) return;
     
+    const isContractorUser = Boolean(
+      role === "contractor" ||
+      user?.user_metadata?.role === "contractor" ||
+      user?.user_metadata?.account_type === "contractor" ||
+      localStorage.getItem("screww_cached_role") === "contractor" ||
+      (user?.id && localStorage.getItem(`screww_contractor_profile_${user.id}`)) ||
+      localStorage.getItem("screww_contractor_profile")
+    );
+    if (isContractorUser) {
+      toast.error("Contractor accounts cannot submit reviews. Only registered homeowners can rate contractors.");
+      return;
+    }
+
     console.log("Submitting review for request:", selectedRequest.id);
     setIsSubmitting(true);
     try {
@@ -178,7 +193,12 @@ const HomeownerDashboard = () => {
       setTimeout(() => fetchRequests(), 500);
     } catch (error: any) {
       console.error("Error submitting review:", error);
-      toast.error("Failed to submit review: " + error.message);
+      const errMsg = String(error?.message || "").toLowerCase();
+      if (errMsg.includes("contractor_reviews_homeowner_id_fkey") || errMsg.includes("foreign key constraint")) {
+        toast.error("Contractor accounts cannot submit reviews. Only registered homeowners can rate contractors.");
+      } else {
+        toast.error("Failed to submit review: " + (error?.message || "Please try again"));
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -225,7 +245,14 @@ const HomeownerDashboard = () => {
     }
   };
 
-  const activeRequests = requests.filter(r => r.status !== "completed" && r.status !== "rejected");
+  const myProjects = requests.filter(r => {
+    const approval = getBriefApprovalState(r);
+    return (approval.isBothApproved || r.status === "in_progress" || r.status === "accepted") && r.status !== "completed" && r.status !== "rejected";
+  });
+  const pendingApprovalRequests = requests.filter(r => {
+    const approval = getBriefApprovalState(r);
+    return !approval.isBothApproved && !approval.isRejected && r.status === "pending";
+  });
   const completedRequests = requests.filter(r => r.status === "completed");
 
   if (loading) {
@@ -247,50 +274,228 @@ const HomeownerDashboard = () => {
               My Construction Projects
             </h1>
             <p className="text-muted-foreground mt-2 text-lg">
-              Track your requests and share feedback with professionals.
+              Manage your active projects, review pending briefs, and track approvals.
             </p>
           </div>
         </header>
 
-        <Tabs defaultValue="active" className="space-y-8">
-          <TabsList className="bg-muted/50 p-1">
-            <TabsTrigger value="active" className="px-8">Active Projects ({activeRequests.length})</TabsTrigger>
-            <TabsTrigger value="completed" className="px-8">Completed ({completedRequests.length})</TabsTrigger>
+        <Tabs defaultValue={myProjects.length === 0 && pendingApprovalRequests.length > 0 ? "approvals" : "projects"} className="space-y-8">
+          <TabsList className="bg-muted/50 p-1 flex flex-wrap gap-1">
+            <TabsTrigger value="projects" className="px-6 font-bold text-xs sm:text-sm">
+              <HardHat className="h-4 w-4 mr-2 text-primary" />
+              My Projects ({myProjects.length})
+            </TabsTrigger>
+            <TabsTrigger value="approvals" className="px-6 font-bold text-xs sm:text-sm relative">
+              <Clock className="h-4 w-4 mr-2 text-amber-500" />
+              Pending Approvals ({pendingApprovalRequests.length})
+              {pendingApprovalRequests.some(r => !getBriefApprovalState(r).homeownerApproved) && (
+                <span className="ml-1.5 h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+              )}
+            </TabsTrigger>
+            <TabsTrigger value="completed" className="px-6 font-bold text-xs sm:text-sm">
+              <CheckCircle2 className="h-4 w-4 mr-2 text-emerald-600" />
+              Completed ({completedRequests.length})
+            </TabsTrigger>
           </TabsList>
 
-          <TabsContent value="active" className="space-y-6">
-            {activeRequests.length > 0 ? (
+          {/* TAB 1: MY PROJECTS (Approved by both Contractor & Homeowner) */}
+          <TabsContent value="projects" className="space-y-6">
+            {myProjects.length > 0 ? (
               <div className="grid gap-6 md:grid-cols-2">
-                {activeRequests.map((req) => (
-                  <Card key={req.id} className="overflow-hidden border-none shadow-lg shadow-black/5 hover:shadow-xl transition-shadow">
-                    <div className={`h-1.5 w-full ${req.status === 'pending' ? 'bg-primary/40' : 'bg-primary'}`} />
-                    <CardHeader>
-                      <div className="flex justify-between items-start">
-                        <div>
-                          <Badge variant="outline" className="mb-2 capitalize">
-                            {req.contractor_profiles.category?.replace("_", " ")}
+                {myProjects.map((req) => {
+                  const approval = getBriefApprovalState(req);
+                  return (
+                    <Card key={req.id} className="overflow-hidden border border-emerald-200/80 shadow-lg shadow-black/5 hover:shadow-xl transition-shadow bg-white">
+                      <div className="h-1.5 w-full bg-emerald-600" />
+                      <CardHeader>
+                        <div className="flex justify-between items-start gap-2">
+                          <div>
+                            <Badge variant="outline" className="mb-2 capitalize text-xs">
+                              {req.contractor_profiles?.category?.replace("_", " ") || "Contractor"}
+                            </Badge>
+                            <CardTitle className="text-xl font-bold">{req.contractor_profiles?.business_name || req.title}</CardTitle>
+                          </div>
+                          <Badge className="bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold text-xs flex items-center gap-1">
+                            <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                            Both Approved • Active
                           </Badge>
-                          <CardTitle className="text-xl">{req.contractor_profiles.business_name}</CardTitle>
                         </div>
-                        <Badge className={`${req.status === 'pending' ? 'bg-primary/10 text-primary' : 'bg-primary/10 text-primary'} border-none`}>
-                          {req.status.replace("_", " ")}
-                        </Badge>
-                      </div>
-                    </CardHeader>
-                    <CardContent className="space-y-3">
-                      <StatusTracker status={req.status} />
-                      <p className="text-sm text-muted-foreground pt-1 border-t border-dashed line-clamp-2">{req.description}</p>
-                      <div className="flex items-center text-xs text-muted-foreground gap-4">
-                        <span className="flex items-center gap-1"><Clock className="h-3 w-3" /> Requested {new Date(req.created_at).toLocaleDateString()}</span>
-                      </div>
-                    </CardContent>
-                  </Card>
-                ))}
+                      </CardHeader>
+                      <CardContent className="space-y-3">
+                        <StatusTracker status={req.status === "accepted" ? "in_progress" : req.status} />
+                        <div className="pt-1 border-t border-dashed">
+                          {(() => {
+                            const descText = approval.cleanDescription || req.description || "";
+                            const isExpanded = expandedBriefId === req.id;
+                            const isLong = descText.length > 120 || descText.split("\n").length > 3;
+
+                            return (
+                              <div>
+                                <p className={`text-sm text-gray-700 whitespace-pre-line ${isExpanded ? "" : "line-clamp-3"}`}>
+                                  {descText}
+                                </p>
+                                {isLong && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setExpandedBriefId(isExpanded ? null : req.id)}
+                                    className="text-xs font-bold text-emerald-700 hover:underline mt-1 flex items-center gap-1"
+                                  >
+                                    {isExpanded ? "Collapse Brief" : "Read Full Project Brief"}
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })()}
+                        </div>
+                        <div className="flex items-center text-xs text-gray-500 gap-4 pt-1">
+                          <span className="flex items-center gap-1">
+                            <Clock className="h-3.5 w-3.5 text-gray-400" /> Started {new Date(req.created_at).toLocaleDateString()}
+                          </span>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  );
+                })}
               </div>
             ) : (
               <EmptyState 
-                title="No active projects" 
-                description="When you request quotes from contractors, they will appear here."
+                title="No active projects in My Projects" 
+                description={
+                  pendingApprovalRequests.length > 0 
+                    ? `You have ${pendingApprovalRequests.length} project brief(s) awaiting approval. Once both you and the contractor click "Project Approved", they will be active here in My Projects.`
+                    : "When you and a contractor both approve a project brief, it will appear here in My Projects."
+                }
+              />
+            )}
+          </TabsContent>
+
+          {/* TAB 2: PENDING APPROVALS (Contractor & Homeowner 2 Options) */}
+          <TabsContent value="approvals" className="space-y-6">
+            {pendingApprovalRequests.length > 0 ? (
+              <div className="grid gap-6 md:grid-cols-2">
+                {pendingApprovalRequests.map((req) => {
+                  const approval = getBriefApprovalState(req);
+                  return (
+                    <Card key={req.id} className="overflow-hidden border border-amber-200/80 shadow-md shadow-black/5 hover:shadow-lg transition-shadow bg-white">
+                      <div className={`h-1.5 w-full ${approval.contractorApproved ? "bg-emerald-500" : "bg-amber-500"}`} />
+                      <CardHeader className="pb-3">
+                        <div className="flex justify-between items-start gap-2">
+                          <div>
+                            <Badge variant="outline" className="mb-2 capitalize text-xs">
+                              {req.contractor_profiles?.category?.replace("_", " ") || "Contractor"}
+                            </Badge>
+                            <CardTitle className="text-xl font-bold">{req.contractor_profiles?.business_name || req.title}</CardTitle>
+                          </div>
+                          <Badge className={`${approval.contractorApproved ? "bg-emerald-50 text-emerald-700 border-emerald-300" : "bg-amber-50 text-amber-700 border-amber-300"} text-xs font-semibold`}>
+                            {approval.contractorApproved
+                              ? "Contractor Approved! Action Needed"
+                              : approval.homeownerApproved
+                              ? "You Approved • Awaiting Contractor"
+                              : "Pending Dual Approvals"}
+                          </Badge>
+                        </div>
+                      </CardHeader>
+                      <CardContent className="space-y-4">
+                        <div className="bg-gray-50/70 p-3 rounded-xl border border-gray-100">
+                          {(() => {
+                            const descText = approval.cleanDescription || req.description || "";
+                            const isExpanded = expandedBriefId === req.id;
+                            const isLong = descText.length > 120 || descText.split("\n").length > 3;
+
+                            return (
+                              <div>
+                                <p className={`text-sm text-gray-700 whitespace-pre-line ${isExpanded ? "" : "line-clamp-3"}`}>
+                                  {descText}
+                                </p>
+                                {isLong && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setExpandedBriefId(isExpanded ? null : req.id)}
+                                    className="text-xs font-bold text-amber-700 hover:underline mt-1.5 flex items-center gap-1"
+                                  >
+                                    {isExpanded ? "Collapse Brief" : "Read Full Project Brief"}
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })()}
+                        </div>
+
+                        {/* Dual Approval Status Box */}
+                        <div className="p-3 rounded-xl border border-gray-200 bg-gray-50/50 space-y-2 text-xs">
+                          <div className="flex items-center justify-between font-bold text-gray-800">
+                            <span>Approval Status:</span>
+                            <span className={approval.contractorApproved && approval.homeownerApproved ? "text-emerald-600" : "text-amber-600"}>
+                              {approval.contractorApproved && approval.homeownerApproved
+                                ? "Both Approved ✓"
+                                : approval.contractorApproved
+                                ? "1 of 2 (Contractor Approved! Ready for you)"
+                                : approval.homeownerApproved
+                                ? "1 of 2 (You Approved • Waiting for Contractor)"
+                                : "0 of 2 Approved"}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2 text-[11px] text-gray-600 pt-1 border-t border-gray-200">
+                            <span className="flex items-center gap-1.5">
+                              {approval.homeownerApproved ? (
+                                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                              ) : (
+                                <Clock className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                              )}
+                              You (Client): {approval.homeownerApproved ? "Approved" : "Pending"}
+                            </span>
+                            <span className="flex items-center gap-1.5">
+                              {approval.contractorApproved ? (
+                                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                              ) : (
+                                <Clock className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                              )}
+                              Contractor: {approval.contractorApproved ? "Approved" : "Pending"}
+                            </span>
+                          </div>
+                          <p className="text-[10px] text-gray-500 pt-1">
+                            Once both you and the contractor click "Project Approved", this will move to <strong>My Projects</strong>.
+                          </p>
+                        </div>
+
+                        {/* 2 Action Options: Project Approved & Rejected */}
+                        <div className="grid grid-cols-2 gap-3 pt-1">
+                          {approval.homeownerApproved ? (
+                            <Button
+                              disabled
+                              className="bg-emerald-50 text-emerald-700 border border-emerald-300 font-bold text-xs h-10 cursor-default"
+                            >
+                              <CheckCircle2 className="h-4 w-4 mr-1.5 text-emerald-600" />
+                              You Approved (Waiting)
+                            </Button>
+                          ) : (
+                            <Button
+                              onClick={() => handleApproveProjectRequest(req, "homeowner", fetchRequests)}
+                              className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs h-10 shadow-sm transition-all"
+                            >
+                              <CheckCircle2 className="h-4 w-4 mr-1.5" />
+                              Project Approved
+                            </Button>
+                          )}
+
+                          <Button
+                            onClick={() => handleRejectProjectRequest(req.id, fetchRequests)}
+                            variant="outline"
+                            className="border-red-300 text-red-600 hover:bg-red-50 hover:text-red-700 font-bold text-xs h-10 transition-colors"
+                          >
+                            <XCircle className="h-4 w-4 mr-1.5" />
+                            Rejected
+                          </Button>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  );
+                })}
+              </div>
+            ) : (
+              <EmptyState 
+                title="No pending briefs awaiting approval" 
+                description="Project briefs sent between you and contractors will appear here for mutual approval."
               />
             )}
           </TabsContent>

@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
+import { useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -16,7 +17,7 @@ import {
   MessageSquare, Clock, Edit, XCircle, User, ArrowRight,
   Upload, Loader2, Plus, Lock, X, MessageCircle, ShieldCheck,
   Bell, MapPin, Sparkles, Send, Flame, IndianRupee, Eye, PlusCircle,
-  BarChart3, Activity, PieChart, Users, ThumbsUp, Calendar, Camera, LogOut, RefreshCw, Phone, Mail
+  BarChart3, Activity, PieChart, Users, ThumbsUp, Calendar, Camera, LogOut, RefreshCw, Phone, Mail, Trash2, Headphones
 } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
@@ -25,10 +26,28 @@ import { useNavigate, Link } from "react-router-dom";
 import StatusTracker from "@/components/StatusTracker";
 import AddProjectModal from "@/components/AddProjectModal";
 import CityAutocomplete from "@/components/CityAutocomplete";
+import SupportModal from "@/components/SupportModal";
 import { validatePasswordStrength } from "@/pages/Auth";
 import { compressImage } from "@/lib/utils";
 import { sendOtp, verifyOtp } from "@/services/otpService";
-import { getDefaultTradeBanner, getDefaultTradeBio } from "@/lib/tradeBanners";
+import { getDefaultTradeBanner, getDefaultTradeBio, normalizeCategoryToEnum } from "@/lib/tradeBanners";
+import { getBriefApprovalState, handleApproveProjectRequest, handleRejectProjectRequest } from "@/lib/projectApprovals";
+import ProjectBriefDetailModal from "@/components/ProjectBriefDetailModal";
+import { parseJobBrief, formatRelativeTime } from "@/lib/projectBriefParser";
+import ContractorEditProfileModal from "@/components/ContractorEditProfileModal";
+
+const CATEGORIES = [
+  { value: "builder", label: "Builder / Construction Firm" },
+  { value: "electrician", label: "Electrician" },
+  { value: "carpenter", label: "Carpenter" },
+  { value: "plumber", label: "Plumber" },
+  { value: "mason", label: "Mason" },
+  { value: "painter", label: "Painter" },
+  { value: "tiler", label: "Tiler & Flooring" },
+  { value: "interior_designer", label: "Interior Designer" },
+  { value: "architect", label: "Architect / Planner" },
+  { value: "other", label: "Other Construction Trade (Custom)" },
+];
 
 interface ProjectRequest {
   id: string;
@@ -53,6 +72,7 @@ interface ProjectRequest {
 const ContractorDashboard = () => {
   const { user, role, loading: authLoading, updatePassword, signOut } = useAuth();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
   const [showSignOutConfirm, setShowSignOutConfirm] = useState(false);
   const [newEmailInput, setNewEmailInput] = useState("");
@@ -172,12 +192,16 @@ const ContractorDashboard = () => {
   const [reviews, setReviews] = useState<any[]>([]);
   const [nearbyJobs, setNearbyJobs] = useState<any[]>([]);
   const [myInterests, setMyInterests] = useState<Set<string>>(new Set());
+  const [selectedLeadBrief, setSelectedLeadBrief] = useState<any | null>(null);
+  const [expandedBriefReqId, setExpandedBriefReqId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [newPassword, setNewPassword] = useState("");
   const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
   const [isAddProjectOpen, setIsAddProjectOpen] = useState(false);
+  const [isSupportOpen, setIsSupportOpen] = useState(false);
   const [contractorId, setContractorId] = useState("");
   const [dashboardTab, setDashboardTab] = useState("overview");
+  const [profileViewsCount, setProfileViewsCount] = useState<number>(0);
 
   const [editingRequest, setEditingRequest] = useState<ProjectRequest | null>(null);
   const [editPrice, setEditPrice] = useState("");
@@ -187,11 +211,14 @@ const ContractorDashboard = () => {
   const [editingProfile, setEditingProfile] = useState(false);
   const [profileData, setProfileData] = useState({
     business_name: "",
+    category: "builder",
+    custom_trade: "",
     bio: "",
     years_experience: 0,
     pricing_min: 0,
     pricing_max: 0,
     pricing_unit: "sq.ft",
+    pricing_rates: [] as { id: string; title?: string; min: string; max: string; unit: string }[],
     areas_served: [] as string[],
     avatar_url: "",
     portfolio_images: [] as string[]
@@ -249,29 +276,73 @@ const ContractorDashboard = () => {
           return;
         }
 
-        setApprovalStatus(contractorInfo.approval_status || "pending");
+        // Auto-heal onboarding status in DB if marked completed locally or in user metadata
+        if (isCompleted && !contractorInfo.onboarding_completed) {
+          try {
+            (supabase.rpc as any)("save_contractor_profile_direct", {
+              p_user_id: user.id,
+              p_onboarding_completed: true,
+            }).catch(() => {});
+            supabase.from("contractor_profiles").update({ onboarding_completed: true, approval_status: 'approved' }).eq("user_id", user.id).then(() => {});
+          } catch (e) {}
+        }
+
+        setApprovalStatus(contractorInfo.approval_status || "approved");
         setIsVerified(contractorInfo.is_verified || false);
+
+        const refObj: Record<string, any> = (typeof contractorInfo.reference_contacts === "object" && contractorInfo.reference_contacts && !Array.isArray(contractorInfo.reference_contacts))
+          ? (contractorInfo.reference_contacts as Record<string, any>)
+          : {};
+        const uniqueViewersList = Array.isArray(refObj.unique_viewers) ? refObj.unique_viewers : [];
+        let effectiveViews = 0;
+
+        if (uniqueViewersList.length > 0) {
+          // Canonical unique count from distinct viewers array
+          effectiveViews = uniqueViewersList.length;
+        } else {
+          // If unique_viewers list is not yet populated, check distinct viewers from profile_views table
+          let dbUniqueCount = 0;
+          try {
+            const { data: pvRows } = await supabase
+              .from("profile_views" as any)
+              .select("viewer_id, viewer_name")
+              .or(`target_id.eq.${contractorInfo.id}${user?.id ? `,target_user_id.eq.${user.id}` : ''}`);
+            if (pvRows && pvRows.length > 0) {
+              const uniqueSet = new Set(pvRows.map((r: any) => r.viewer_id || r.viewer_name));
+              dbUniqueCount = uniqueSet.size;
+            }
+          } catch {}
+
+          if (dbUniqueCount > 0) {
+            effectiveViews = dbUniqueCount;
+          } else {
+            const rawRefViews = Number(refObj.profile_views || 0);
+            effectiveViews = rawRefViews;
+          }
+        }
+
+        setProfileViewsCount(effectiveViews);
+        if (contractorInfo.id) localStorage.setItem(`screww_profile_views_${contractorInfo.id}`, String(effectiveViews));
+        if (user?.id) localStorage.setItem(`screww_profile_views_${user.id}`, String(effectiveViews));
 
         // Merge local storage backup if available
         let localBackupData: any = {};
         try {
-          const raw = localStorage.getItem(`screww_contractor_profile_${user.id}`) || localStorage.getItem("screww_contractor_profile");
+          const raw = localStorage.getItem(`screww_contractor_profile_${user.id}`);
           if (raw) localBackupData = JSON.parse(raw);
         } catch (e) { }
 
         const tradeCategory = contractorInfo.category || (contractorInfo as any).trade || "";
-        const defaultBanner = getDefaultTradeBanner(tradeCategory);
-        const defaultBio = getDefaultTradeBio(tradeCategory, contractorInfo.business_name, contractorInfo.years_experience);
 
         const refBanner = (typeof contractorInfo.reference_contacts === "object" && !Array.isArray(contractorInfo.reference_contacts))
           ? (contractorInfo.reference_contacts as any)?.banner_url
           : undefined;
 
-        const effectiveBanner = (refBanner && refBanner !== "/contr_1.png")
-          || ((contractorInfo as any).banner_url && (contractorInfo as any).banner_url !== "/contr_1.png")
-          || (user?.user_metadata?.banner_url && user?.user_metadata?.banner_url !== "/contr_1.png" ? user.user_metadata.banner_url : undefined)
-          || (localBackupData.banner_url && localBackupData.banner_url !== "/contr_1.png" ? localBackupData.banner_url : undefined)
-          || defaultBanner;
+        const effectiveBanner = (refBanner && refBanner !== "/contr_1.png" && refBanner !== "white")
+          || ((contractorInfo as any).banner_url && (contractorInfo as any).banner_url !== "/contr_1.png" && (contractorInfo as any).banner_url !== "white" ? (contractorInfo as any).banner_url : undefined)
+          || (user?.user_metadata?.banner_url && user?.user_metadata?.banner_url !== "/contr_1.png" && user.user_metadata.banner_url !== "white" ? user.user_metadata.banner_url : undefined)
+          || (localBackupData.banner_url && localBackupData.banner_url !== "/contr_1.png" && localBackupData.banner_url !== "white" ? localBackupData.banner_url : undefined)
+          || "";
 
         const effectivePortfolio = (contractorInfo.portfolio_images && contractorInfo.portfolio_images.length > 0)
           ? contractorInfo.portfolio_images
@@ -279,23 +350,94 @@ const ContractorDashboard = () => {
             ? localBackupData.portfolio_images
             : user?.user_metadata?.portfolio_images || [];
 
-        const effectiveBio = (contractorInfo.bio && contractorInfo.bio !== "Professional contractor ready for your construction project." && !contractorInfo.bio.includes("providing high-quality construction services"))
+        const effectiveBio = (contractorInfo.bio && contractorInfo.bio !== "Professional contractor ready for your construction project." && !contractorInfo.bio.includes("providing high-quality construction services") && !contractorInfo.bio.includes("Welcome to"))
           ? contractorInfo.bio
-          : localBackupData.bio || user?.user_metadata?.bio || defaultBio;
+          : localBackupData.bio || user?.user_metadata?.bio || "";
 
         const effectivePricingUnit = (typeof contractorInfo.reference_contacts === "object" && !Array.isArray(contractorInfo.reference_contacts))
           ? (contractorInfo.reference_contacts as any)?.pricing_unit
           : (contractorInfo as any).pricing_unit || localBackupData.pricing_unit || user?.user_metadata?.pricing_unit || "sq.ft";
 
+        const rawBiz = contractorInfo.business_name;
+        const validBiz = (rawBiz && rawBiz !== "My Business")
+          ? rawBiz
+          : user?.user_metadata?.full_name || (contractorInfo.profiles as any)?.full_name || "";
+
+        const effectivePricingMin = Number(
+          contractorInfo.pricing_min ||
+          (typeof contractorInfo.reference_contacts === "object" ? (contractorInfo.reference_contacts as any)?.pricing_min : null) ||
+          localBackupData.pricing_min ||
+          user?.user_metadata?.pricing_min ||
+          0
+        );
+        const effectivePricingMax = Number(
+          contractorInfo.pricing_max ||
+          (typeof contractorInfo.reference_contacts === "object" ? (contractorInfo.reference_contacts as any)?.pricing_max : null) ||
+          localBackupData.pricing_max ||
+          user?.user_metadata?.pricing_max ||
+          0
+        );
+
+        const effectiveAvatar = (Array.isArray(contractorInfo.profiles) ? contractorInfo.profiles[0]?.avatar_url : (contractorInfo.profiles as any)?.avatar_url) ||
+          (typeof contractorInfo.reference_contacts === "object" ? (contractorInfo.reference_contacts as any)?.avatar_url : null) ||
+          localBackupData.avatar_url ||
+          user?.user_metadata?.avatar_url ||
+          "";
+
+        if (effectiveAvatar && !(Array.isArray(contractorInfo.profiles) ? contractorInfo.profiles[0]?.avatar_url : (contractorInfo.profiles as any)?.avatar_url)) {
+          supabase.from("profiles").update({ avatar_url: effectiveAvatar }).eq("id", user.id).then(() => {});
+        }
+
+        const refPricingRates = (typeof contractorInfo.reference_contacts === "object" && !Array.isArray(contractorInfo.reference_contacts))
+          ? (contractorInfo.reference_contacts as any)?.pricing_rates
+          : undefined;
+
+        const effectivePricingRates = Array.isArray(refPricingRates) && refPricingRates.length > 0
+          ? refPricingRates.map((r: any, idx: number) => ({
+              id: r.id || `rate-${idx + 1}`,
+              title: r.title || "",
+              min: String(r.min ?? r.pricing_min ?? ""),
+              max: String(r.max ?? r.pricing_max ?? ""),
+              unit: r.unit || r.pricing_unit || "sq.ft",
+            }))
+          : Array.isArray(localBackupData.pricing_rates) && localBackupData.pricing_rates.length > 0
+            ? localBackupData.pricing_rates.map((r: any, idx: number) => ({
+                id: r.id || `rate-${idx + 1}`,
+                title: r.title || "",
+                min: String(r.min ?? r.pricing_min ?? ""),
+                max: String(r.max ?? r.pricing_max ?? ""),
+                unit: r.unit || r.pricing_unit || "sq.ft",
+              }))
+            : [
+                {
+                  id: "rate-1",
+                  title: "",
+                  min: effectivePricingMin ? String(effectivePricingMin) : "450",
+                  max: effectivePricingMax ? String(effectivePricingMax) : "650",
+                  unit: effectivePricingUnit || "sq.ft"
+                }
+              ];
+
+        const refSpecialty = (typeof contractorInfo.reference_contacts === "object" && !Array.isArray(contractorInfo.reference_contacts))
+          ? (contractorInfo.reference_contacts as any)?.specialty_title
+          : null;
+        const initialCategory = contractorInfo.category || "builder";
+        const isStandardCat = CATEGORIES.some(c => (c.value as string) === (initialCategory as string) && c.value !== "other");
+        const effectiveCat = isStandardCat && (!refSpecialty || refSpecialty.toLowerCase() === initialCategory.toLowerCase()) ? initialCategory : "other";
+        const effectiveCustomTrade = refSpecialty || (isStandardCat ? "" : initialCategory) || user?.user_metadata?.custom_trade || "";
+
         setProfileData({
-          business_name: contractorInfo.business_name || user?.user_metadata?.full_name || "",
+          business_name: validBiz,
+          category: effectiveCat,
+          custom_trade: effectiveCustomTrade,
           bio: effectiveBio,
           years_experience: contractorInfo.years_experience || 0,
-          pricing_min: contractorInfo.pricing_min || 0,
-          pricing_max: contractorInfo.pricing_max || 0,
+          pricing_min: effectivePricingMin,
+          pricing_max: effectivePricingMax,
           pricing_unit: effectivePricingUnit,
+          pricing_rates: effectivePricingRates,
           areas_served: contractorInfo.areas_served || [],
-          avatar_url: (Array.isArray(contractorInfo.profiles) ? contractorInfo.profiles[0]?.avatar_url : (contractorInfo.profiles as any)?.avatar_url) || user?.user_metadata?.avatar_url || "",
+          avatar_url: effectiveAvatar,
           portfolio_images: effectivePortfolio
         });
         setBannerUrl(effectiveBanner);
@@ -348,35 +490,108 @@ const ContractorDashboard = () => {
           setMyInterests(new Set(interestsRes.data.map((d: any) => d.job_id)));
         }
       } else {
-        console.log("fetchRequests: No contractor profile found in DB, checking local backup...");
-        const localBackup = localStorage.getItem("screww_contractor_profile");
+        console.log("fetchRequests: No contractor profile found in DB, auto-creating/healing...");
+        const localBackup = localStorage.getItem(`screww_contractor_profile_${user.id}`);
+        let parsed: any = null;
         if (localBackup) {
           try {
-            const parsed = JSON.parse(localBackup);
-            setContractorId(parsed.id || user.id);
-            setApprovalStatus(parsed.approval_status || "pending");
-            setIsVerified(Boolean(parsed.is_verified));
-            const tradeCategory = parsed.category || (parsed as any).trade || "";
-            const defaultBanner = getDefaultTradeBanner(tradeCategory);
-            setProfileData({
-              business_name: parsed.business_name || user?.user_metadata?.full_name || "",
-              bio: parsed.bio || "",
-              years_experience: parsed.years_experience || 0,
-              pricing_min: parsed.pricing_min || 0,
-              pricing_max: parsed.pricing_max || 0,
-              pricing_unit: parsed.pricing_unit || user?.user_metadata?.pricing_unit || "sq.ft",
-              areas_served: parsed.areas_served || [],
-              avatar_url: parsed.avatar_url || "",
-              portfolio_images: parsed.portfolio_images || []
-            });
-            setBannerUrl(parsed.banner_url && parsed.banner_url !== "/contr_1.png" ? parsed.banner_url : defaultBanner);
-            setLoading(false);
-            return;
+            parsed = JSON.parse(localBackup);
           } catch (err) {
             console.warn("Could not parse local profile backup:", err);
           }
         }
-        setApprovalStatus("not_found");
+
+        const tradeCategory = parsed?.category || user?.user_metadata?.category || "general";
+        const normalizedCat = normalizeCategoryToEnum(tradeCategory);
+        const parsedBiz = (parsed?.business_name && parsed.business_name !== "My Business") 
+          ? parsed.business_name 
+          : user?.user_metadata?.full_name || user?.user_metadata?.business_name || "Professional Contractor";
+        const bioText = parsed?.bio || user?.user_metadata?.bio || "Professional contractor ready for your construction project.";
+        const banner = (parsed?.banner_url && parsed.banner_url !== "/contr_1.png" && parsed.banner_url !== "white")
+          ? parsed.banner_url 
+          : (user?.user_metadata?.banner_url && user.user_metadata.banner_url !== "/contr_1.png" && user.user_metadata.banner_url !== "white")
+          ? user.user_metadata.banner_url
+          : "";
+
+        // Auto-heal by inserting a record into contractor_profiles so contractor has a valid DB row and public profile!
+        let dbContractorId = user.id;
+        try {
+          const { data: createdProfile } = await supabase
+            .from("contractor_profiles")
+            .upsert({
+              user_id: user.id,
+              business_name: parsedBiz,
+              category: normalizedCat as any,
+              onboarding_completed: true,
+              approval_status: "approved",
+              bio: bioText,
+              years_experience: Number(parsed?.years_experience || user?.user_metadata?.years_experience || 0),
+              pricing_min: Number(parsed?.pricing_min || user?.user_metadata?.pricing_min || 0),
+              pricing_max: Number(parsed?.pricing_max || user?.user_metadata?.pricing_max || 0),
+              reference_contacts: {
+                specialty_title: parsed?.reference_contacts?.specialty_title || user?.user_metadata?.occupation || "Builder",
+                pricing_unit: parsed?.pricing_unit || user?.user_metadata?.pricing_unit || "sq.ft",
+                banner_url: banner,
+              },
+              areas_served: parsed?.areas_served || user?.user_metadata?.areas_served || ["Vizag"],
+            }, { onConflict: "user_id" })
+            .select()
+            .maybeSingle();
+
+          if (createdProfile?.id) {
+            dbContractorId = createdProfile.id;
+          }
+        } catch (e) {
+          console.warn("Auto-heal contractor_profiles warning:", e);
+        }
+
+        setContractorId(dbContractorId);
+        setApprovalStatus("approved");
+        setIsVerified(Boolean(parsed?.is_verified));
+
+        const backupPricingRates = Array.isArray(parsed?.pricing_rates) && parsed.pricing_rates.length > 0
+          ? parsed.pricing_rates.map((r: any, idx: number) => ({
+              id: r.id || `rate-${idx + 1}`,
+              title: r.title || "",
+              min: String(r.min ?? r.pricing_min ?? ""),
+              max: String(r.max ?? r.pricing_max ?? ""),
+              unit: r.unit || r.pricing_unit || "sq.ft",
+            }))
+          : (Array.isArray(parsed?.reference_contacts?.pricing_rates) && parsed.reference_contacts.pricing_rates.length > 0
+              ? parsed.reference_contacts.pricing_rates.map((r: any, idx: number) => ({
+                  id: r.id || `rate-${idx + 1}`,
+                  title: r.title || "",
+                  min: String(r.min ?? r.pricing_min ?? ""),
+                  max: String(r.max ?? r.pricing_max ?? ""),
+                  unit: r.unit || r.pricing_unit || "sq.ft",
+                }))
+              : [
+                  {
+                    id: "rate-1",
+                    title: "",
+                    min: parsed?.pricing_min ? String(parsed.pricing_min) : "",
+                    max: parsed?.pricing_max ? String(parsed.pricing_max) : "",
+                    unit: parsed?.pricing_unit || user?.user_metadata?.pricing_unit || "sq.ft"
+                  }
+                ]);
+
+        setProfileData({
+          business_name: parsedBiz,
+          category: tradeCategory || "builder",
+          custom_trade: parsed?.custom_trade || user?.user_metadata?.custom_trade || "",
+          bio: bioText,
+          years_experience: Number(parsed?.years_experience || user?.user_metadata?.years_experience || 0),
+          pricing_min: Number(parsed?.pricing_min || user?.user_metadata?.pricing_min || 0),
+          pricing_max: Number(parsed?.pricing_max || user?.user_metadata?.pricing_max || 0),
+          pricing_unit: parsed?.pricing_unit || user?.user_metadata?.pricing_unit || "sq.ft",
+          pricing_rates: backupPricingRates,
+          areas_served: parsed?.areas_served || user?.user_metadata?.areas_served || ["Vizag"],
+          avatar_url: parsed?.avatar_url || user?.user_metadata?.avatar_url || "",
+          portfolio_images: parsed?.portfolio_images || user?.user_metadata?.portfolio_images || []
+        });
+        setBannerUrl(banner);
+        setLoading(false);
+        return;
       }
     } catch (e: any) {
       console.error("fetchRequests: Unexpected error:", e);
@@ -498,7 +713,76 @@ const ContractorDashboard = () => {
       setIsUploadingAvatar(true);
       const publicUrl = await uploadFile(file, "avatar");
       setProfileData(prev => ({ ...prev, avatar_url: publicUrl }));
-      toast.success("Profile picture uploaded!");
+
+      // Immediately persist to profiles table, contractor_profiles reference_contacts, auth metadata and localStorage
+      if (user) {
+        // 1. Update profiles table
+        const { error: pErr } = await supabase
+          .from("profiles")
+          .update({ avatar_url: publicUrl })
+          .eq("id", user.id);
+        if (pErr) console.warn("Avatar auto-save to profiles warning:", pErr);
+
+        // 2. Update contractor_profiles reference_contacts JSON
+        try {
+          const { data: currentCP } = await supabase
+            .from("contractor_profiles")
+            .select("reference_contacts")
+            .eq("user_id", user.id)
+            .maybeSingle();
+
+          const existingRef = (typeof currentCP?.reference_contacts === "object" && !Array.isArray(currentCP?.reference_contacts))
+            ? (currentCP?.reference_contacts as any)
+            : {};
+
+          await supabase
+            .from("contractor_profiles")
+            .update({
+              reference_contacts: {
+                ...existingRef,
+                avatar_url: publicUrl
+              }
+            })
+            .eq("user_id", user.id);
+        } catch (cpErr) {
+          console.warn("Avatar auto-save to contractor_profiles warning:", cpErr);
+        }
+
+        // 2b. Call direct RPC function (runs with SECURITY DEFINER to bypass RLS)
+        try {
+          await (supabase.rpc as any)("save_contractor_profile_direct", {
+            p_user_id: user.id,
+            p_avatar_url: publicUrl,
+          });
+        } catch (rpcErr) {
+          console.warn("Avatar auto-save to RPC warning:", rpcErr);
+        }
+
+        // 3. Update auth metadata
+        try {
+          await supabase.auth.updateUser({
+            data: { avatar_url: publicUrl }
+          });
+        } catch (authErr) {
+          console.warn("Avatar auto-save to auth metadata warning:", authErr);
+        }
+
+        // 4. Update user-scoped local storage backup
+        try {
+          const rawLocal = localStorage.getItem(`screww_contractor_profile_${user.id}`);
+          const existingLocal = rawLocal ? JSON.parse(rawLocal) : {};
+          const updatedLocal = { ...existingLocal, avatar_url: publicUrl };
+          localStorage.setItem(`screww_contractor_profile_${user.id}`, JSON.stringify(updatedLocal));
+          localStorage.removeItem("screww_contractor_profile"); // Purge legacy shared key
+        } catch (storageErr) {
+          console.warn("Avatar auto-save to localStorage warning:", storageErr);
+        }
+
+        queryClient.invalidateQueries({ queryKey: ["contractors-list"] });
+        queryClient.invalidateQueries({ queryKey: ["contractor-profile"] });
+      }
+
+      toast.success("Profile picture uploaded and saved!");
     } catch (error: any) {
       console.error("Avatar upload error:", error);
       toast.error("Failed to upload avatar: " + error.message);
@@ -589,20 +873,40 @@ const ContractorDashboard = () => {
         ? (currentCP?.reference_contacts as any)
         : {};
 
+      const primaryRate = profileData.pricing_rates?.[0] || { min: String(profileData.pricing_min), max: String(profileData.pricing_max), unit: profileData.pricing_unit };
+      const resolvedMin = parseFloat(String(primaryRate.min)) || Number(profileData.pricing_min) || 0;
+      const resolvedMax = parseFloat(String(primaryRate.max)) || Number(profileData.pricing_max) || 0;
+      const resolvedUnit = (primaryRate.unit || profileData.pricing_unit || "sq.ft").trim();
+
+      const normalizedCat = normalizeCategoryToEnum(
+        profileData.category === "other"
+          ? (profileData.custom_trade || "general")
+          : profileData.category
+      );
+      const effectiveSpecialtyTitle = profileData.category === "other"
+        ? (profileData.custom_trade?.trim() || "Specialist Contractor")
+        : (CATEGORIES.find(c => c.value === profileData.category)?.label || "Professional");
+
       const updatedRef = {
         ...existingRef,
+        avatar_url: profileData.avatar_url,
         banner_url: bannerUrl,
-        pricing_unit: profileData.pricing_unit || "sq.ft",
+        specialty_title: effectiveSpecialtyTitle,
+        pricing_min: resolvedMin,
+        pricing_max: resolvedMax,
+        pricing_unit: resolvedUnit,
+        pricing_rates: profileData.pricing_rates || [],
         portfolio_images: profileData.portfolio_images
       };
 
       // Update contractor profile
       const updateData: any = {
         business_name: profileData.business_name,
+        category: normalizedCat,
         bio: profileData.bio,
         years_experience: profileData.years_experience,
-        pricing_min: profileData.pricing_min,
-        pricing_max: profileData.pricing_max,
+        pricing_min: resolvedMin,
+        pricing_max: resolvedMax,
         areas_served: profileData.areas_served,
         reference_contacts: updatedRef as any,
       };
@@ -616,15 +920,44 @@ const ContractorDashboard = () => {
         console.warn("contractor_profiles update warning:", contractorError);
       }
 
-      // Save banner_url, pricing_unit, and portfolio in user auth metadata to guarantee persistence
+      // Try direct RPC function (runs with SECURITY DEFINER to bypass RLS and persist DB changes for all users)
+      try {
+        await (supabase.rpc as any)("save_contractor_profile_direct", {
+          p_user_id: user.id,
+          p_business_name: profileData.business_name,
+          p_category: normalizedCat,
+          p_bio: profileData.bio,
+          p_years_experience: profileData.years_experience,
+          p_pricing_min: resolvedMin,
+          p_pricing_max: resolvedMax,
+          p_pricing_unit: resolvedUnit,
+          p_areas_served: profileData.areas_served,
+          p_avatar_url: profileData.avatar_url,
+          p_banner_url: bannerUrl,
+          p_portfolio_images: profileData.portfolio_images,
+          p_reference_contacts: updatedRef,
+          p_onboarding_completed: true,
+        });
+      } catch (rpcErr) {
+        console.warn("save_contractor_profile_direct RPC warning:", rpcErr);
+      }
+
+      // Save banner_url, pricing_unit, and portfolio in user auth metadata if session exists
       try {
         await supabase.auth.updateUser({
           data: {
+            avatar_url: profileData.avatar_url,
             banner_url: bannerUrl,
-            pricing_unit: profileData.pricing_unit || "sq.ft",
+            pricing_min: resolvedMin,
+            pricing_max: resolvedMax,
+            pricing_unit: resolvedUnit,
+            pricing_rates: profileData.pricing_rates || [],
             portfolio_images: profileData.portfolio_images,
             business_name: profileData.business_name,
             bio: profileData.bio,
+            category: normalizedCat,
+            occupation: effectiveSpecialtyTitle,
+            custom_trade: profileData.category === "other" ? profileData.custom_trade?.trim() : null,
           }
         });
       } catch (authErr) {
@@ -636,21 +969,27 @@ const ContractorDashboard = () => {
         const profilePayload = {
           user_id: user.id,
           business_name: profileData.business_name,
+          category: normalizedCat,
+          custom_trade: profileData.category === "other" ? profileData.custom_trade?.trim() : null,
           bio: profileData.bio,
           years_experience: profileData.years_experience,
-          pricing_min: profileData.pricing_min,
-          pricing_max: profileData.pricing_max,
-          pricing_unit: profileData.pricing_unit || "sq.ft",
+          pricing_min: resolvedMin,
+          pricing_max: resolvedMax,
+          pricing_unit: resolvedUnit,
+          pricing_rates: profileData.pricing_rates || [],
           areas_served: profileData.areas_served,
           avatar_url: profileData.avatar_url,
           portfolio_images: profileData.portfolio_images,
           banner_url: bannerUrl,
         };
         localStorage.setItem(`screww_contractor_profile_${user.id}`, JSON.stringify(profilePayload));
-        localStorage.setItem("screww_contractor_profile", JSON.stringify(profilePayload));
+        localStorage.removeItem("screww_contractor_profile"); // Purge legacy shared key
       } catch (backupErr) {
         console.warn("Could not sync local backup:", backupErr);
       }
+
+      queryClient.invalidateQueries({ queryKey: ["contractors-list"] });
+      queryClient.invalidateQueries({ queryKey: ["contractor-profile"] });
 
       toast.success("Profile updated successfully");
       setEditingProfile(false);
@@ -689,8 +1028,14 @@ const ContractorDashboard = () => {
     }));
   };
 
-  const pendingRequests = requests.filter(r => r.status === "pending");
-  const ongoingProjects = requests.filter(r => r.status === "in_progress" || r.status === "accepted");
+  const pendingRequests = requests.filter(r => {
+    const approval = getBriefApprovalState(r);
+    return !approval.isBothApproved && !approval.isRejected && r.status === "pending";
+  });
+  const ongoingProjects = requests.filter(r => {
+    const approval = getBriefApprovalState(r);
+    return (approval.isBothApproved || r.status === "in_progress" || r.status === "accepted") && r.status !== "completed" && r.status !== "rejected";
+  });
   const completedProjects = requests.filter(r => r.status === "completed");
 
   const averageRating = reviews.length > 0
@@ -801,36 +1146,46 @@ const ContractorDashboard = () => {
     );
   }
 
+  const isWhiteBanner = !bannerUrl || bannerUrl === "/contr_1.png" || bannerUrl === "white";
+
   return (
     <Layout>
       <div className="container py-8 md:py-12">
-        {/* Hero Banner with background image - same style as ContractorProfile */}
+        {/* Hero Banner with background image or clean white */}
         <div
-          className="relative overflow-hidden rounded-3xl mb-10 shadow-2xl"
-          style={{
+          className={`relative overflow-hidden rounded-3xl mb-10 ${
+            isWhiteBanner ? "bg-white border border-gray-200 shadow-sm" : "shadow-2xl"
+          }`}
+          style={!isWhiteBanner ? {
             backgroundImage: `url('${bannerUrl}')`,
             backgroundSize: "cover",
             backgroundPosition: "center",
             minHeight: 220,
-          }}
+          } : { minHeight: 220 }}
         >
-          {/* Dark overlay for readability */}
-          <div className="absolute inset-0 bg-gradient-to-br from-black/80 via-black/65 to-black/40" />
+          {/* Dark overlay for readability only on banner images */}
+          {!isWhiteBanner && (
+            <div className="absolute inset-0 bg-gradient-to-br from-black/80 via-black/65 to-black/40" />
+          )}
           <div className="relative z-10 p-8 md:p-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
             <div className="flex items-start sm:items-center gap-5">
               <div className="relative group shrink-0">
-                <div className="h-20 w-20 rounded-2xl overflow-hidden bg-white/10 border-2 border-white/20 shadow-md flex items-center justify-center">
+                <div className={`h-20 w-20 rounded-2xl overflow-hidden ${isWhiteBanner ? 'bg-gray-100 border-2 border-gray-200' : 'bg-slate-900 border-2 border-white/20'} shadow-md flex items-center justify-center relative`}>
                   {profileData.avatar_url ? (
                     <img
                       src={profileData.avatar_url}
                       alt={profileData.business_name || "Profile"}
                       className="h-full w-full object-cover"
+                      onError={(e) => {
+                        (e.currentTarget as HTMLElement).style.display = 'none';
+                        const fallback = e.currentTarget.parentElement?.querySelector('.avatar-fallback') as HTMLElement;
+                        if (fallback) fallback.style.display = 'flex';
+                      }}
                     />
-                  ) : (
-                    <span className="text-3xl font-extrabold text-white">
-                      {(profileData.business_name || user?.user_metadata?.full_name || "P").charAt(0).toUpperCase()}
-                    </span>
-                  )}
+                  ) : null}
+                  <span className={`text-3xl font-extrabold ${isWhiteBanner ? 'text-gray-800' : 'text-white'} select-none items-center justify-center ${profileData.avatar_url ? 'hidden avatar-fallback' : 'flex'}`}>
+                    {(profileData.business_name || user?.user_metadata?.full_name || "P").charAt(0).toUpperCase()}
+                  </span>
                 </div>
                 <label className="absolute -bottom-1 -right-1 h-7 w-7 rounded-full bg-accent text-accent-foreground flex items-center justify-center cursor-pointer shadow-md hover:scale-105 transition-transform" title="Upload profile photo">
                   <Camera className="h-3.5 w-3.5" />
@@ -844,31 +1199,49 @@ const ContractorDashboard = () => {
               </div>
 
               <div>
-                <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-0.5 text-xs text-white mb-2 backdrop-blur-sm">
-                  {isInterior ? (
-                    <ShieldCheck className="h-3.5 w-3.5 text-purple-300" />
-                  ) : isArchitect ? (
-                    <Clock className="h-3.5 w-3.5 text-blue-300" />
-                  ) : (
-                    <HardHat className="h-3.5 w-3.5 text-white" />
+                <div className="flex flex-wrap items-center gap-2 mb-2">
+                  <div className={`inline-flex items-center gap-2 rounded-full border ${isWhiteBanner ? 'border-gray-300 bg-gray-100 text-gray-800' : 'border-white/20 bg-white/10 text-white backdrop-blur-sm'} px-3 py-1 text-xs`}>
+                    {!isInterior && (
+                      isArchitect ? (
+                        <Clock className={`h-3.5 w-3.5 ${isWhiteBanner ? 'text-blue-600' : 'text-blue-300'}`} />
+                      ) : (
+                        <HardHat className={`h-3.5 w-3.5 ${isWhiteBanner ? 'text-gray-700' : 'text-white'}`} />
+                      )
+                    )}
+                    <span className={`font-semibold ${isWhiteBanner ? 'text-gray-800' : 'text-white'}`}>
+                      {isInterior 
+                        ? "Interior Designer Studio Portal" 
+                        : isArchitect 
+                        ? "Architect & Planner Portal" 
+                        : (profileData.category === "other" && profileData.custom_trade?.trim()
+                            ? `${profileData.custom_trade.trim()} Portal`
+                            : "Contractor Portal")}
+                    </span>
+                  </div>
+                  {profileData.category === "other" && profileData.custom_trade?.trim() && (
+                    <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full ${isWhiteBanner ? 'bg-orange-50 border border-orange-300 text-orange-800' : 'bg-accent/25 border border-accent/60 text-white backdrop-blur-sm'} text-xs font-bold shadow-xs`}>
+                      {profileData.custom_trade.trim()}
+                    </span>
                   )}
-                  <span className="text-white font-semibold">
-                    {isInterior ? "Interior Designer Studio Portal" : isArchitect ? "Architect & Planner Portal" : "Contractor Portal"}
-                  </span>
+                  {profileData.category !== "other" && profileData.category && (
+                    <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full ${isWhiteBanner ? 'bg-gray-100 border border-gray-300 text-gray-800' : 'bg-white/10 border border-white/20 text-white backdrop-blur-sm'} text-xs font-bold shadow-xs capitalize`}>
+                      {isInterior ? null : <HardHat className={`h-3.5 w-3.5 ${isWhiteBanner ? 'text-gray-700' : 'text-white'}`} />} {CATEGORIES.find(c => c.value === profileData.category)?.label || profileData.category}
+                    </span>
+                  )}
                   {isVerified ? (
-                    <span className="flex items-center gap-1 text-white font-bold ml-1" title="Verified">
-                      • <CheckCircle className="h-4 w-4 text-white" />
+                    <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full ${isWhiteBanner ? 'bg-emerald-50 border border-emerald-300 text-emerald-800' : 'bg-emerald-500/25 border border-emerald-400/60 text-emerald-200'} text-xs font-bold shadow-xs`} title="Verified Professional">
+                      <CheckCircle className="h-3.5 w-3.5 text-emerald-600" /> Verified Partner
                     </span>
                   ) : (
-                    <span className="flex items-center gap-1 text-white font-medium ml-1">
-                      • Verification Pending Admin Review
+                    <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full ${isWhiteBanner ? 'bg-amber-50 border border-amber-300 text-amber-800' : 'bg-amber-500/30 border border-amber-400/80 text-amber-200'} text-xs font-bold shadow-sm`} title="Verification Pending Admin Review">
+                      <Clock className="h-3.5 w-3.5 text-amber-600 animate-pulse" /> Verification Pending Admin Review
                     </span>
                   )}
                 </div>
-                <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
-                  Welcome back, <span className="text-white">{profileData.business_name || user?.user_metadata?.full_name || "Professional"}</span>
+                <h1 className={`font-display text-2xl sm:text-3xl font-extrabold tracking-tight ${isWhiteBanner ? 'text-gray-900' : 'text-white'}`}>
+                  Welcome back, <span>{(profileData.business_name && profileData.business_name !== "My Business") ? profileData.business_name : user?.user_metadata?.full_name || "Professional"}</span>
                 </h1>
-                <p className="text-white text-sm mt-1 max-w-xl">
+                <p className={`${isWhiteBanner ? 'text-gray-600' : 'text-white'} text-sm mt-1 max-w-xl`}>
                   {isInterior 
                     ? "Overview of your client design consultations, project briefs, and studio trust score"
                     : isArchitect 
@@ -881,7 +1254,7 @@ const ContractorDashboard = () => {
             <div className="flex flex-wrap gap-3 items-center">
               {(contractorId || user?.id) && (
                 <Link to={`/contractor/${contractorId || user?.id}`}>
-                  <Button variant="outline" className="border-white/30 bg-white/10 text-white hover:bg-white/20 font-bold h-11 px-4 rounded-xl backdrop-blur-sm text-xs">
+                  <Button variant="outline" className={`${isWhiteBanner ? 'border-gray-300 bg-gray-50 text-gray-800 hover:bg-gray-100 shadow-2xs' : 'border-white/30 bg-white/10 text-white hover:bg-white/20 backdrop-blur-sm'} font-bold h-11 px-4 rounded-xl text-xs`}>
                     <Eye className="w-3.5 h-3.5 mr-1.5" /> 
                     {isInterior ? "View Studio Profile" : isArchitect ? "View Architect Profile" : "View Public Profile"}
                   </Button>
@@ -895,12 +1268,64 @@ const ContractorDashboard = () => {
                 <PlusCircle className="w-3.5 h-3.5 mr-1.5" /> Add / Record Project
               </Button>
 
-              <Button onClick={() => setEditingProfile(true)} variant="outline" className="border-white/30 bg-white/10 text-white hover:bg-white/20 font-bold h-11 px-4 rounded-xl backdrop-blur-sm text-xs">
+              <Button onClick={() => setEditingProfile(true)} variant="outline" className={`${isWhiteBanner ? 'border-gray-300 bg-gray-50 text-gray-800 hover:bg-gray-100 shadow-2xs' : 'border-white/30 bg-white/10 text-white hover:bg-white/20 backdrop-blur-sm'} font-bold h-11 px-4 rounded-xl text-xs`}>
                 <User className="w-3.5 h-3.5 mr-1.5" /> Edit Profile
               </Button>
             </div>
           </div>
         </div>
+
+        {/* Verification Pending Notice Alert */}
+        {!isVerified && (
+          <div className="mb-8 p-4 sm:p-5 rounded-2xl bg-amber-50 border-2 border-amber-300 text-amber-950 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 animate-in fade-in">
+            <div className="flex items-start sm:items-center gap-3.5">
+              <div className="h-10 w-10 rounded-xl bg-amber-200/90 border border-amber-300 flex items-center justify-center shrink-0 shadow-2xs">
+                <Clock className="h-5 w-5 text-amber-800 animate-pulse" />
+              </div>
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h4 className="font-display font-bold text-sm sm:text-base text-amber-950">
+                    Verification Pending Admin Review
+                  </h4>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-200 text-amber-900 border border-amber-400">
+                    Under Review
+                  </span>
+                </div>
+                <p className="text-xs text-amber-900/85 max-w-2xl leading-relaxed">
+                  Your business credentials and documents have been submitted and are currently awaiting administrative review. You have full access to manage projects, add your portfolio, and record clients while the review is in progress.
+                </p>
+                <div className="pt-1.5 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsSupportOpen(true)}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-black hover:text-neutral-700 underline cursor-pointer"
+                  >
+                    <Headphones className="h-3.5 w-3.5 text-black" />
+                    <span>Contact Support & Help regarding your verification</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setIsSupportOpen(true)}
+                className="w-full sm:w-auto h-9 px-3.5 text-xs font-bold border-neutral-900 bg-white hover:bg-black hover:text-white text-black rounded-xl shadow-xs flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <Headphones className="h-3.5 w-3.5" />
+                <span>Contact Support & Help</span>
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => setEditingProfile(true)}
+                className="w-full sm:w-auto h-9 px-4 text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white rounded-xl shadow-xs"
+              >
+                Review Profile
+              </Button>
+            </div>
+          </div>
+        )}
 
 
         {/* Dashboard Navigation Tabs */}
@@ -1022,38 +1447,136 @@ const ContractorDashboard = () => {
                   <div className="space-y-4">
                     {pendingRequests.map(req => {
                       const clientProfile = Array.isArray(req.profiles) ? req.profiles[0] : req.profiles;
+                      const rawPhone = req.customer_phone || clientProfile?.phone || "";
+                      const clientPhone = rawPhone.replace(/\D/g, "").slice(-10);
+                      const approval = getBriefApprovalState(req);
+
                       return (
                         <Card key={req.id} className="border shadow-sm">
                           <CardHeader className="pb-3">
-                            <div className="flex justify-between items-start">
+                            <div className="flex justify-between items-start gap-2">
                               <div>
-                                <CardTitle className="text-lg">{req.title}</CardTitle>
+                                <CardTitle className="text-lg font-bold">{req.title}</CardTitle>
                                 <CardDescription className="flex flex-col gap-1 mt-1">
                                   <span className="font-medium text-foreground">From: {req.customer_name || clientProfile?.full_name || "Unknown"}</span>
                                   <span className="text-xs text-muted-foreground flex items-center gap-2">
                                     {(req.customer_email || clientProfile?.email) && <span>{req.customer_email || clientProfile.email}</span>}
-                                    {(req.customer_phone || clientProfile?.phone) && <span>• {req.customer_phone || clientProfile.phone}</span>}
+                                    {clientPhone && <span className="text-emerald-700 font-medium">• +91 {clientPhone}</span>}
                                   </span>
                                 </CardDescription>
                               </div>
-                              <Badge variant="secondary" className="bg-primary/10 text-primary border-primary/20">Pending</Badge>
+                              <Badge className={
+                                approval.homeownerApproved
+                                  ? "bg-emerald-50 text-emerald-700 border-emerald-300 text-xs"
+                                  : approval.contractorApproved
+                                  ? "bg-blue-50 text-blue-700 border-blue-300 text-xs"
+                                  : "bg-amber-50 text-amber-700 border-amber-300 text-xs"
+                              }>
+                                {approval.homeownerApproved
+                                  ? "Client Approved! Action Needed"
+                                  : approval.contractorApproved
+                                  ? "You Approved • Awaiting Client"
+                                  : "Pending Both Approvals"}
+                              </Badge>
                             </div>
                           </CardHeader>
                           <CardContent>
-                            <p className="text-sm text-foreground/80 mb-4">{req.description}</p>
-                            <div className="flex gap-2">
+                            {(() => {
+                              const descText = approval.cleanDescription || req.description || "";
+                              const isExpanded = expandedBriefReqId === req.id;
+                              const isLongDesc = descText.length > 120 || descText.split("\n").length > 3;
+
+                              return (
+                                <div className="mb-3 bg-muted/30 p-2.5 rounded-lg border border-border/50">
+                                  <p className={`text-sm text-foreground/80 whitespace-pre-line ${isExpanded ? "" : "line-clamp-3"}`}>
+                                    {descText}
+                                  </p>
+                                  {isLongDesc && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setExpandedBriefReqId(isExpanded ? null : req.id)}
+                                      className="text-xs font-bold text-primary hover:underline mt-1.5 flex items-center gap-1"
+                                    >
+                                      <FileText className="h-3 w-3" />
+                                      {isExpanded ? "Collapse Brief" : "Read Full Project Brief"}
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })()}
+
+                            {/* Approval Status Progress Box */}
+                            <div className="p-2.5 rounded-xl border border-border/60 bg-muted/20 space-y-1.5 text-xs mb-3">
+                              <div className="flex items-center justify-between font-bold">
+                                <span>Approval Status:</span>
+                                <span className={approval.contractorApproved && approval.homeownerApproved ? "text-emerald-600" : "text-amber-600"}>
+                                  {approval.contractorApproved && approval.homeownerApproved
+                                    ? "Both Approved ✓"
+                                    : approval.homeownerApproved
+                                    ? "1 of 2 (Client Approved! Ready for you)"
+                                    : approval.contractorApproved
+                                    ? "1 of 2 (You Approved • Waiting for Client)"
+                                    : "0 of 2 Approved"}
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-2 gap-2 text-[11px] text-muted-foreground pt-1 border-t border-border/40">
+                                <span className="flex items-center gap-1.5">
+                                  {approval.contractorApproved ? (
+                                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                                  ) : (
+                                    <Clock className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                                  )}
+                                  Contractor: {approval.contractorApproved ? "Approved" : "Pending"}
+                                </span>
+                                <span className="flex items-center gap-1.5">
+                                  {approval.homeownerApproved ? (
+                                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                                  ) : (
+                                    <Clock className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                                  )}
+                                  Client: {approval.homeownerApproved ? "Approved" : "Pending"}
+                                </span>
+                              </div>
+                              <p className="text-[10px] text-muted-foreground pt-1">
+                                Once both parties click "Project Approved", this moves to <strong>Active Projects</strong>.
+                              </p>
+                            </div>
+
+                            {clientPhone && (
                               <Button
-                                onClick={() => handleUpdateStatus(req.id, "accepted")}
-                                className="w-full bg-primary hover:bg-primary/90"
+                                asChild
+                                size="sm"
+                                className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold h-9 mb-2 shadow-xs"
                               >
-                                <CheckCircle2 className="w-4 h-4 mr-2" /> Accept
+                                <a href={`tel:${clientPhone}`}>
+                                  <Phone className="w-3.5 h-3.5 mr-2" /> Call Client (+91 {clientPhone})
+                                </a>
                               </Button>
+                            )}
+
+                            {/* 2 Options for Contractor: Project Approved and Rejected */}
+                            <div className="grid grid-cols-2 gap-2">
+                              {approval.contractorApproved ? (
+                                <Button
+                                  disabled
+                                  className="w-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-xs h-9 cursor-default"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5 mr-1 text-emerald-600" /> You Approved (Waiting)
+                                </Button>
+                              ) : (
+                                <Button
+                                  onClick={() => handleApproveProjectRequest(req, "contractor", fetchRequests)}
+                                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs h-9 shadow-sm"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Project Approved
+                                </Button>
+                              )}
                               <Button
-                                onClick={() => handleUpdateStatus(req.id, "rejected")}
+                                onClick={() => handleRejectProjectRequest(req.id, fetchRequests)}
                                 variant="outline"
-                                className="w-full border-destructive text-destructive hover:bg-destructive/10"
+                                className="w-full border-destructive text-destructive hover:bg-destructive/10 font-bold text-xs h-9"
                               >
-                                <XCircle className="w-4 h-4 mr-2" /> Reject
+                                <XCircle className="w-3.5 h-3.5 mr-1" /> Rejected
                               </Button>
                             </div>
                           </CardContent>
@@ -1149,37 +1672,111 @@ const ContractorDashboard = () => {
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                   {nearbyJobs.slice(0, 6).map((job) => {
                     const hasInterest = myInterests.has(job.id);
+                    const cleanPhone = (job.homeowner_phone || "").replace(/\D/g, "").slice(-10);
+                    const parsed = parseJobBrief(job);
+
                     return (
-                      <Card key={job.id} className="border shadow-sm hover:shadow-md transition-shadow">
+                      <Card key={job.id} className="border shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between">
                         <CardHeader className="pb-2">
                           <div className="flex items-center justify-between gap-2 mb-1">
                             <Badge variant="outline" className="text-[10px] capitalize">
-                              {job.trade_category || "General"}
+                              {job.trade_category || job.trade_needed || "General"}
                             </Badge>
-                            {job.city && (
-                              <span className="text-[11px] text-muted-foreground flex items-center gap-1">
-                                <MapPin className="h-3 w-3 text-primary" /> {job.city}
-                              </span>
-                            )}
+                            <div className="flex items-center gap-2">
+                              {job.city && (
+                                <span className="text-[11px] text-muted-foreground flex items-center gap-1">
+                                  <MapPin className="h-3 w-3 text-primary" /> {job.city}
+                                </span>
+                              )}
+                              {job.created_at && (
+                                <span className="text-[10px] text-muted-foreground flex items-center gap-1">
+                                  <Clock className="h-2.5 w-2.5" /> {formatRelativeTime(job.created_at)}
+                                </span>
+                              )}
+                            </div>
                           </div>
-                          <CardTitle className="text-base line-clamp-1">{job.title}</CardTitle>
+                          <CardTitle 
+                            onClick={() => setSelectedLeadBrief(job)}
+                            className="text-base line-clamp-1 cursor-pointer hover:text-primary transition-colors hover:underline decoration-1 underline-offset-2"
+                          >
+                            {job.title}
+                          </CardTitle>
+                          {parsed.propertyType && (
+                            <span className="text-[11px] text-muted-foreground font-medium inline-block">
+                              {parsed.propertyType} {parsed.areaDisplay ? `• ${parsed.areaDisplay}` : ""}
+                            </span>
+                          )}
                         </CardHeader>
                         <CardContent className="space-y-3">
-                          <p className="text-xs text-muted-foreground line-clamp-2">{job.description}</p>
-                          <Button
-                            size="sm"
-                            onClick={() => handleToggleInterest(job.id)}
-                            className={`w-full font-bold rounded-xl text-xs h-9 ${hasInterest
-                                ? "bg-emerald-50 text-emerald-700 border border-emerald-300 hover:bg-red-50 hover:text-red-600 hover:border-red-300"
-                                : "bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm"
-                              }`}
+                          <p 
+                            onClick={() => setSelectedLeadBrief(job)}
+                            className="text-xs text-muted-foreground line-clamp-2 cursor-pointer hover:text-foreground transition-colors"
                           >
-                            {hasInterest ? (
-                              <><CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Interested (Withdraw)</>
+                            {parsed.cleanDescription || job.description}
+                          </p>
+
+                          {/* Client Contact Info with Phone Badge */}
+                          <div className="flex items-center justify-between text-xs bg-muted/40 px-2.5 py-1.5 rounded-lg border border-border/40">
+                            <span className="font-medium text-foreground truncate max-w-[130px]">
+                              {job.homeowner_name || "Client Lead"}
+                            </span>
+                            {cleanPhone ? (
+                              <span className="text-emerald-600 font-semibold text-[11px] flex items-center gap-1 shrink-0">
+                                <Phone className="h-3 w-3 text-emerald-600" /> +91 {cleanPhone}
+                              </span>
                             ) : (
-                              <><Send className="h-3.5 w-3.5 mr-1" /> Express Interest</>
+                              <span className="text-muted-foreground text-[10px] shrink-0">In-app only</span>
                             )}
+                          </div>
+
+                          {/* View Detailed Project Brief Button */}
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setSelectedLeadBrief(job)}
+                            className="w-full text-xs font-bold h-8 rounded-xl border-border/80 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors flex items-center justify-center gap-1.5 shadow-2xs"
+                          >
+                            <FileText className="h-3.5 w-3.5 text-primary" /> View Detailed Brief
                           </Button>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            {cleanPhone ? (
+                              <Button
+                                asChild
+                                size="sm"
+                                className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs h-9 shadow-xs"
+                              >
+                                <a href={`tel:${cleanPhone}`}>
+                                  <Phone className="h-3.5 w-3.5 mr-1" /> Call Client
+                                </a>
+                              </Button>
+                            ) : (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled
+                                className="rounded-xl text-xs h-9 text-muted-foreground border-dashed"
+                              >
+                                <Phone className="h-3.5 w-3.5 mr-1" /> No Phone
+                              </Button>
+                            )}
+
+                            <Button
+                              size="sm"
+                              onClick={() => handleToggleInterest(job.id)}
+                              className={`font-bold rounded-xl text-xs h-9 ${hasInterest
+                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-300 hover:bg-red-50 hover:text-red-600 hover:border-red-300"
+                                  : "bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm"
+                                }`}
+                            >
+                              {hasInterest ? (
+                                <><CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Interested</>
+                              ) : (
+                                <><Send className="h-3.5 w-3.5 mr-1" /> Express Interest</>
+                              )}
+                            </Button>
+                          </div>
                         </CardContent>
                       </Card>
                     );
@@ -1323,13 +1920,7 @@ const ContractorDashboard = () => {
                 </CardHeader>
                 <CardContent>
                   <div className="text-3xl font-display font-extrabold text-foreground">
-                    {(() => {
-                      try {
-                        return contractorId ? parseInt(localStorage.getItem(`screww_profile_views_${contractorId}`) || "0", 10) : 0;
-                      } catch {
-                        return 0;
-                      }
-                    })()}
+                    {profileViewsCount}
                   </div>
                   <p className="text-xs text-muted-foreground font-medium mt-1 flex items-center gap-1">
                     <TrendingUp className="h-3.5 w-3.5 text-emerald-600" /> Real-time unique visits
@@ -1377,7 +1968,7 @@ const ContractorDashboard = () => {
                 <div className="space-y-3">
                   {[5, 4, 3, 2, 1].map((starCount) => {
                     const count = reviews.filter(r => r.rating === starCount).length;
-                    const percent = reviews.length > 0 ? (count / reviews.length) * 100 : starCount === 5 ? 85 : starCount === 4 ? 15 : 0;
+                    const percent = reviews.length > 0 ? Math.round((count / reviews.length) * 100) : 0;
                     return (
                       <div key={starCount} className="flex items-center gap-3 text-xs">
                         <span className="w-12 font-bold flex items-center gap-1">
@@ -1390,7 +1981,7 @@ const ContractorDashboard = () => {
                           />
                         </div>
                         <span className="w-10 text-right text-muted-foreground font-medium">
-                          {reviews.length > 0 ? count : `${percent}%`}
+                          {percent}%
                         </span>
                       </div>
                     );
@@ -1408,12 +1999,7 @@ const ContractorDashboard = () => {
                   <Activity className="h-5 w-5 text-primary" /> Profile Views (Weekly Trend)
                 </h3>
                 {(() => {
-                  let realViews = 0;
-                  try {
-                    realViews = contractorId ? parseInt(localStorage.getItem(`screww_profile_views_${contractorId}`) || "0", 10) : 0;
-                  } catch {
-                    realViews = 0;
-                  }
+                  const realViews = profileViewsCount;
 
                   const weeklyTrend = [
                     { day: "Mon", count: Math.round(realViews * 0.12) },
@@ -1472,7 +2058,7 @@ const ContractorDashboard = () => {
                       </div>
                       <div className="flex mb-3">
                         {Array.from({ length: 5 }).map((_, i) => (
-                          <Star key={i} className={`h-4 w-4 ${i < review.rating ? 'fill-black text-black' : 'text-muted-foreground/30'}`} />
+                          <Star key={i} className={`h-4 w-4 ${i < review.rating ? 'fill-black text-black' : 'text-gray-200 fill-gray-200'}`} />
                         ))}
                       </div>
                       <p className="text-sm text-foreground/80 leading-relaxed italic">"{review.feedback || "No comment left."}"</p>
@@ -1529,447 +2115,11 @@ const ContractorDashboard = () => {
       </Dialog>
 
       {/* Edit Profile Dialog */}
-      <Dialog open={editingProfile} onOpenChange={setEditingProfile}>
-        <DialogContent className="sm:max-w-[500px]">
-          <DialogHeader>
-            <DialogTitle>Edit Your Professional Profile</DialogTitle>
-          </DialogHeader>
-          <div className="grid gap-6 py-4 max-h-[70vh] overflow-y-auto pr-2">
-            <div className="space-y-4">
-              {/* Linked Email Address Section with OTP */}
-              <div className="p-4 rounded-2xl bg-muted/40 border space-y-2">
-                <div className="flex items-center justify-between">
-                  <Label className="font-bold text-xs flex items-center gap-1.5">
-                    <Mail className="h-4 w-4 text-primary" /> Contact Email ID
-                  </Label>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-white border text-gray-700">
-                    {user?.email && !user.email.endsWith("@screww.in") ? "Linked" : "Not given"}
-                  </span>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  {user?.email && !user.email.endsWith("@screww.in")
-                    ? `Current email: ${user.email}`
-                    : "No email provided. Appears as 'Not given' to clients. Add an email to receive quotes and briefs."}
-                </p>
-                {!isAddingEmail ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setIsAddingEmail(true)}
-                    className="text-xs font-semibold h-8 rounded-lg"
-                  >
-                    {user?.email && !user.email.endsWith("@screww.in") ? "Change Email" : "+ Add Email (Confirm via OTP)"}
-                  </Button>
-                ) : (
-                  <div className="space-y-2 pt-1">
-                    <div className="flex gap-2">
-                      <Input
-                        type="email"
-                        placeholder="Enter your email address"
-                        value={newEmailInput}
-                        onChange={(e) => setNewEmailInput(e.target.value)}
-                        className="h-9 text-xs"
-                      />
-                      {!isEmailOtpSent && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          onClick={handleSendEmailOtp}
-                          disabled={!newEmailInput.trim() || isSendingEmailOtp}
-                          className="text-xs font-bold shrink-0 h-9"
-                        >
-                          {isSendingEmailOtp ? <Loader2 className="h-3 w-3 animate-spin" /> : "Send OTP"}
-                        </Button>
-                      )}
-                    </div>
-                    {isEmailOtpSent && (
-                      <div className="flex gap-2">
-                        <Input
-                          type="text"
-                          placeholder="Enter OTP from email"
-                          value={emailOtpInput}
-                          onChange={(e) => setEmailOtpInput(e.target.value)}
-                          className="h-9 text-xs"
-                        />
-                        <Button
-                          type="button"
-                          size="sm"
-                          onClick={handleVerifyEmailOtp}
-                          disabled={!emailOtpInput.trim() || isVerifyingEmailOtp}
-                          className="text-xs font-bold shrink-0 h-9 bg-black text-white"
-                        >
-                          {isVerifyingEmailOtp ? <Loader2 className="h-3 w-3 animate-spin" /> : "Verify OTP"}
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* Linked Phone Number Section with OTP */}
-              <div className="p-4 rounded-2xl bg-muted/40 border space-y-2">
-                <div className="flex items-center justify-between">
-                  <Label className="font-bold text-xs flex items-center gap-1.5">
-                    <Phone className="h-4 w-4 text-primary" /> Verified Mobile Number
-                  </Label>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-white border text-gray-700">
-                    {user?.user_metadata?.phone ? "Verified" : "Not given"}
-                  </span>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  {user?.user_metadata?.phone
-                    ? `Current mobile: +91 ${user.user_metadata.phone}`
-                    : "No mobile number provided. Add a phone number to receive instant SMS and WhatsApp project requests."}
-                </p>
-                {!isAddingPhone ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setIsAddingPhone(true)}
-                    className="text-xs font-semibold h-8 rounded-lg"
-                  >
-                    {user?.user_metadata?.phone ? "Change Phone" : "+ Add Mobile Number (Confirm via OTP)"}
-                  </Button>
-                ) : (
-                  <div className="space-y-2 pt-1">
-                    <div className="flex gap-2">
-                      <Input
-                        type="tel"
-                        placeholder="Enter 10-digit mobile number"
-                        value={newPhoneInput}
-                        onChange={(e) => setNewPhoneInput(e.target.value.replace(/\D/g, "").slice(0, 10))}
-                        className="h-9 text-xs"
-                      />
-                      {!isPhoneOtpSent && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          onClick={handleSendPhoneOtp}
-                          disabled={newPhoneInput.length !== 10 || isSendingPhoneOtp}
-                          className="text-xs font-bold shrink-0 h-9"
-                        >
-                          {isSendingPhoneOtp ? <Loader2 className="h-3 w-3 animate-spin" /> : "Send OTP"}
-                        </Button>
-                      )}
-                    </div>
-                    {isPhoneOtpSent && (
-                      <div className="flex gap-2">
-                        <Input
-                          type="text"
-                          placeholder="Enter 6-digit OTP"
-                          value={phoneOtpInput}
-                          onChange={(e) => setPhoneOtpInput(e.target.value)}
-                          className="h-9 text-xs"
-                        />
-                        <Button
-                          type="button"
-                          size="sm"
-                          onClick={handleVerifyPhoneOtp}
-                          disabled={!phoneOtpInput.trim() || isVerifyingPhoneOtp}
-                          className="text-xs font-bold shrink-0 h-9 bg-black text-white"
-                        >
-                          {isVerifyingPhoneOtp ? <Loader2 className="h-3 w-3 animate-spin" /> : "Verify OTP"}
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* Cover Banner Upload */}
-              <div className="grid gap-2">
-                <Label htmlFor="bannerUpload" className="font-bold text-sm">Cover Banner (Profile Header)</Label>
-                <div className="relative rounded-2xl overflow-hidden border-2 border-primary/15 bg-muted/40 h-28 group">
-                  <img
-                    src={bannerUrl || "/contr_1.png"}
-                    alt="Cover Banner"
-                    className="w-full h-full object-cover"
-                  />
-                  <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                    <label
-                      htmlFor="bannerUpload"
-                      className="cursor-pointer bg-white text-gray-900 px-3 py-1.5 rounded-lg text-xs font-bold shadow-md hover:bg-gray-100 transition-colors flex items-center gap-1.5"
-                    >
-                      <Upload className="h-3.5 w-3.5" /> Change Banner
-                    </label>
-                  </div>
-                  {isUploadingBanner && (
-                    <div className="absolute inset-0 bg-black/50 flex items-center justify-center text-white text-xs font-bold gap-2">
-                      <Loader2 className="h-4 w-4 animate-spin" /> Uploading banner...
-                    </div>
-                  )}
-                </div>
-                <input
-                  type="file"
-                  id="bannerUpload"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={handleBannerUpload}
-                  disabled={isUploadingBanner}
-                />
-                <p className="text-[10px] text-muted-foreground">Recommended: Wide landscape image (1200×400px), max 5MB</p>
-              </div>
-
-              <div className="grid gap-2">
-                <Label htmlFor="avatarUpload">Profile Picture</Label>
-                <div className="flex gap-4 items-center">
-                  <div className="h-20 w-20 rounded-2xl overflow-hidden bg-muted border-2 border-primary/10 shrink-0 relative group">
-                    {profileData.avatar_url ? (
-                      <img src={profileData.avatar_url} alt="Profile" className="h-full w-full object-cover" />
-                    ) : (
-                      <User className="h-full w-full p-4 text-muted-foreground" />
-                    )}
-                    {isUploadingAvatar && (
-                      <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
-                        <Loader2 className="h-6 w-6 text-white animate-spin" />
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex-1">
-                    <label
-                      htmlFor="avatarUpload"
-                      className={`flex items-center justify-center gap-2 px-4 py-2 rounded-xl border-2 border-dashed border-primary/30 hover:border-primary/60 cursor-pointer transition-colors text-sm font-semibold ${isUploadingAvatar ? 'opacity-50 pointer-events-none' : ''}`}
-                    >
-                      <Upload className="h-4 w-4" />
-                      {profileData.avatar_url ? "Change Photo" : "Upload Photo"}
-                    </label>
-                    <input
-                      type="file"
-                      id="avatarUpload"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={handleAvatarUpload}
-                      disabled={isUploadingAvatar}
-                    />
-                    <p className="text-[10px] text-muted-foreground mt-2">Recommended: Square image, max 2MB</p>
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid gap-2">
-                <Label htmlFor="businessName">Business Name</Label>
-                <Input
-                  id="businessName"
-                  value={profileData.business_name}
-                  onChange={(e) => setProfileData({ ...profileData, business_name: e.target.value })}
-                />
-              </div>
-
-              <div className="grid gap-2">
-                <div className="flex justify-between items-center">
-                  <Label htmlFor="areas_served" className="font-bold text-sm">Service Areas (Cities)</Label>
-                  <span className="text-[10px] text-muted-foreground">{profileData.areas_served.length} cities selected</span>
-                </div>
-                <CityAutocomplete
-                  value=""
-                  onChange={(newCity) => {
-                    if (newCity && !profileData.areas_served.includes(newCity)) {
-                      setProfileData({
-                        ...profileData,
-                        areas_served: [...profileData.areas_served, newCity],
-                      });
-                    }
-                  }}
-                  placeholder="Type city and click '+' to add..."
-                  showAddButton={true}
-                  inputClassName="border-2 rounded-xl h-11 bg-white"
-                />
-
-                <div className="flex flex-wrap gap-2 mt-1 p-2.5 bg-muted/30 rounded-xl border border-dashed">
-                  {profileData.areas_served.length > 0 ? (
-                    profileData.areas_served.map((city) => (
-                      <Badge
-                        key={city}
-                        variant="secondary"
-                        className="bg-white border text-primary font-bold pl-2.5 pr-1 py-0.5 rounded-lg animate-in fade-in zoom-in duration-300 text-[11px]"
-                      >
-                        {city}
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="h-4 w-4 ml-1 hover:bg-destructive/10 hover:text-destructive p-0 rounded-full"
-                          onClick={() => setProfileData({
-                            ...profileData,
-                            areas_served: profileData.areas_served.filter(c => c !== city)
-                          })}
-                        >
-                          <X className="h-3 w-3" />
-                        </Button>
-                      </Badge>
-                    ))
-                  ) : (
-                    <p className="text-[10px] text-muted-foreground w-full text-center py-1.5 font-medium">Select cities to show up in local searches.</p>
-                  )}
-                </div>
-              </div>
-
-              <div className="grid gap-2">
-                <Label htmlFor="bio">Professional Bio</Label>
-                <Textarea
-                  id="bio"
-                  value={profileData.bio}
-                  onChange={(e) => setProfileData({ ...profileData, bio: e.target.value })}
-                  placeholder="Describe your business, specializations and experience..."
-                  className="min-h-[90px] text-xs resize-none rounded-xl"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                <div className="grid gap-2">
-                  <Label htmlFor="years_experience">Experience (Yrs)</Label>
-                  <Input
-                    id="years_experience"
-                    type="number"
-                    value={profileData.years_experience}
-                    onChange={(e) => setProfileData({ ...profileData, years_experience: parseInt(e.target.value) || 0 })}
-                  />
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="pricing_min">Min Price (₹)</Label>
-                  <Input
-                    id="pricing_min"
-                    type="number"
-                    value={profileData.pricing_min}
-                    onChange={(e) => setProfileData({ ...profileData, pricing_min: parseFloat(e.target.value) || 0 })}
-                  />
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="pricing_max">Max Price (₹)</Label>
-                  <Input
-                    id="pricing_max"
-                    type="number"
-                    value={profileData.pricing_max}
-                    onChange={(e) => setProfileData({ ...profileData, pricing_max: parseFloat(e.target.value) || 0 })}
-                  />
-                </div>
-                <div className="grid gap-2">
-                  <Label htmlFor="pricing_unit">Price Per (Metric)</Label>
-                  <Input
-                    id="pricing_unit"
-                    type="text"
-                    placeholder="e.g. sq.ft, point, day, room"
-                    value={profileData.pricing_unit || ""}
-                    onChange={(e) => setProfileData({ ...profileData, pricing_unit: e.target.value })}
-                  />
-                </div>
-              </div>
-
-              {profileData.pricing_min > 0 && profileData.pricing_max > 0 && profileData.pricing_max <= profileData.pricing_min && (
-                <p className="text-destructive text-xs font-semibold animate-in fade-in slide-in-from-top-1 duration-200">
-                  Max price must be greater than min price.
-                </p>
-              )}
-
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <Label>Work Portfolio (Gallery)</Label>
-                  <label
-                    htmlFor="portfolioUpload"
-                    className={`text-xs font-bold text-primary flex items-center gap-1 cursor-pointer hover:underline ${isUploadingPortfolio ? 'opacity-50 pointer-events-none' : ''}`}
-                  >
-                    <Plus className="h-3 w-3" /> Add Photos
-                  </label>
-                  <input
-                    type="file"
-                    id="portfolioUpload"
-                    accept="image/*"
-                    multiple
-                    className="hidden"
-                    onChange={handlePortfolioUpload}
-                    disabled={isUploadingPortfolio}
-                  />
-                </div>
-
-                {isUploadingPortfolio && (
-                  <div className="flex items-center gap-2 text-xs font-medium text-primary animate-pulse py-2">
-                    <Loader2 className="h-3 w-3 animate-spin" /> Uploading project photos...
-                  </div>
-                )}
-
-                <div className="grid grid-cols-3 gap-2 mt-2">
-                  {profileData.portfolio_images.map((img, idx) => (
-                    <div key={idx} className="relative group aspect-square rounded-lg overflow-hidden border">
-                      <img src={img} alt={`Work ${idx}`} className="h-full w-full object-cover" />
-
-                      {/* Action buttons on hover: Replace and Delete */}
-                      <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
-                        <label
-                          htmlFor={`replace-img-${idx}`}
-                          className="bg-white hover:bg-gray-100 text-gray-900 rounded-lg p-1.5 cursor-pointer transition-colors shadow-sm"
-                          title="Replace Photo"
-                        >
-                          <RefreshCw className="h-3.5 w-3.5" />
-                        </label>
-                        <input
-                          id={`replace-img-${idx}`}
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) => handleReplacePortfolioImage(idx, e)}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => removePortfolioImage(idx)}
-                          className="bg-red-600 hover:bg-red-700 text-white rounded-lg p-1.5 transition-colors shadow-sm"
-                          title="Delete Photo"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                  {profileData.portfolio_images.length === 0 && (
-                    <div className="col-span-3 py-4 text-center text-xs text-muted-foreground border border-dashed rounded-lg">
-                      No portfolio images added yet.
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="pt-6 border-t mt-4">
-                <h3 className="font-bold flex items-center gap-2 mb-4">
-                  <Lock className="h-4 w-4 text-primary" /> Security & Password
-                </h3>
-                <div className="space-y-4 bg-muted/30 p-4 rounded-xl">
-                  <div className="grid gap-2">
-                    <Label htmlFor="changePassword">New Password</Label>
-                    <div className="flex gap-2">
-                      <Input
-                        id="changePassword"
-                        type="password"
-                        placeholder="Min 6 characters"
-                        className="h-11 border-2"
-                        value={newPassword}
-                        onChange={(e) => setNewPassword(e.target.value)}
-                      />
-                      <Button
-                        onClick={handleUpdatePassword}
-                        disabled={isUpdatingPassword || !newPassword}
-                        variant="secondary"
-                        className="h-11 px-4 font-bold border-2"
-                      >
-                        {isUpdatingPassword ? <Loader2 className="h-4 w-4 animate-spin" /> : "Update"}
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setEditingProfile(false)}>Cancel</Button>
-            <Button
-              onClick={saveProfile}
-              disabled={profileData.pricing_min > 0 && profileData.pricing_max > 0 && profileData.pricing_max <= profileData.pricing_min}
-            >
-              Save Profile
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ContractorEditProfileModal
+        isOpen={editingProfile}
+        onClose={() => setEditingProfile(false)}
+        onProfileUpdated={fetchRequests}
+      />
 
       <AddProjectModal
         isOpen={isAddProjectOpen}
@@ -2048,6 +2198,21 @@ const ContractorDashboard = () => {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <SupportModal
+        isOpen={isSupportOpen}
+        onClose={() => setIsSupportOpen(false)}
+        defaultCategory="Verification & Admin Approval"
+      />
+
+      <ProjectBriefDetailModal
+        isOpen={Boolean(selectedLeadBrief)}
+        onClose={() => setSelectedLeadBrief(null)}
+        job={selectedLeadBrief}
+        hasInterest={selectedLeadBrief ? myInterests.has(selectedLeadBrief.id) : false}
+        onToggleInterest={(jobId) => handleToggleInterest(jobId)}
+        isContractor={true}
+      />
     </Layout>
   );
 };

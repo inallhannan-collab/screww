@@ -4,13 +4,12 @@ import Layout from "@/components/Layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
-  Search, Star, MapPin, CheckCircle, Clock, ChevronUp, Palette
+  Search, Star, MapPin, CheckCircle, Clock, ChevronUp, Palette, IndianRupee
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import Loading from "@/components/Loading";
-import InstantEstimateModal from "@/components/InstantEstimateModal";
 import StructuredBriefModal from "@/components/StructuredBriefModal";
 import CityAutocomplete from "@/components/CityAutocomplete";
 import ListPagination from "@/components/ListPagination";
@@ -27,7 +26,6 @@ const Interior = () => {
   const [currentPage, setCurrentPage] = useState<number>(1);
 
   // Modals state
-  const [estimateContractor, setEstimateContractor] = useState<{ id: string; name: string; trade: string } | null>(null);
   const [briefContractor, setBriefContractor] = useState<{ id: string; name: string } | null>(null);
 
   // Reset page when filters change
@@ -65,8 +63,22 @@ const Interior = () => {
         ? c.project_requests.filter((p: any) => p.status === "completed").length
         : 0;
 
-      const minPrice = c.pricing_min && c.pricing_min > 0 ? c.pricing_min : 1200;
-      const maxPrice = c.pricing_max && c.pricing_max > 0 ? c.pricing_max : 2500;
+      const refMin = (typeof c.reference_contacts === "object" && !Array.isArray(c.reference_contacts))
+        ? (c.reference_contacts as any)?.pricing_min
+        : undefined;
+      const refMax = (typeof c.reference_contacts === "object" && !Array.isArray(c.reference_contacts))
+        ? (c.reference_contacts as any)?.pricing_max
+        : undefined;
+
+      const rawMin = (c.pricing_min != null && Number(c.pricing_min) > 0)
+        ? Number(c.pricing_min)
+        : (refMin != null && Number(refMin) > 0 ? Number(refMin) : 0);
+      const rawMax = (c.pricing_max != null && Number(c.pricing_max) > 0)
+        ? Number(c.pricing_max)
+        : (refMax != null && Number(refMax) > 0 ? Number(refMax) : 0);
+
+      const minPrice = rawMin;
+      const maxPrice = rawMax;
       const image = c.contractor_portfolio?.[0]?.image_url || "/screww/15.png";
 
       const customPricingUnit = (typeof c.reference_contacts === "object" && !Array.isArray(c.reference_contacts))
@@ -74,9 +86,25 @@ const Interior = () => {
         : (c as any).pricing_unit;
       const priceUnit = customPricingUnit || "sq.ft";
 
+      const rawBiz = c.business_name;
+      const resolvedName = (rawBiz && rawBiz !== "My Business")
+        ? rawBiz
+        : (c.profiles?.full_name || "Interior Design Studio");
+
+      const directP = Array.isArray(c.profiles) ? c.profiles[0] : c.profiles;
+      const rawAvatarCandidate =
+        (directP?.avatar_url && directP.avatar_url.trim()) ||
+        ((typeof c.reference_contacts === "object" && !Array.isArray(c.reference_contacts)) && (c.reference_contacts as any)?.avatar_url) ||
+        ((c as any).avatar_url && (c as any).avatar_url.trim()) ||
+        null;
+
+      const resolvedAvatar = (rawAvatarCandidate && !rawAvatarCandidate.includes("placeholder"))
+        ? rawAvatarCandidate
+        : null;
+
       return {
         id: c.id,
-        name: c.business_name || "Interior Design Studio",
+        name: resolvedName,
         trade: c.category === "interior_designer" ? "Interior Designer" : (c.category?.replace("_", " ") || "Interior Specialist"),
         rawCategory: c.category || "interior_designer",
         rating: avgRating,
@@ -91,7 +119,7 @@ const Interior = () => {
         yearsExpNum: c.years_experience || 3,
         verified: Boolean(c.is_verified) && c.approval_status === "approved",
         image,
-        avatarImage: c.profiles?.avatar_url || null,
+        avatarImage: resolvedAvatar,
         description: (c.bio && !c.bio.includes("providing high-quality construction services")) ? c.bio : "Custom residential and commercial interior design solutions, 3D visualization, aesthetic space planning & turnkey styling.",
         phone: c.profiles?.phone || "Private Contact"
       };
@@ -311,7 +339,7 @@ const Interior = () => {
                           className="rounded border-gray-300 text-[#17253d]"
                         />
                         <span className="flex items-center gap-1 text-xs font-medium">
-                          <Star className="h-3.5 w-3.5 fill-black text-black" /> {r} & above
+                          <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" /> {r} & above
                         </span>
                       </label>
                     ))}
@@ -385,16 +413,33 @@ const Interior = () => {
                     >
                       {/* Left Side: Thumbnail Photo + Details (Trade, Name, Experience, Location, Reviews) */}
                       <div className="flex flex-col sm:flex-row gap-4 sm:gap-5 items-start sm:items-center flex-1 min-w-0 w-full">
-                        {/* Fixed Uniform Image Thumbnail - Clickable */}
+                        {/* Title Card DP Thumbnail - Clickable */}
                         <Link
                           to={`/contractor/${designer.id}`}
-                          className="relative block w-full sm:w-48 h-44 rounded-xl overflow-hidden bg-gray-100 shrink-0 border border-gray-100 group cursor-pointer"
+                          className="relative block w-full sm:w-48 h-44 rounded-xl overflow-hidden bg-slate-900 shrink-0 border border-gray-100 group cursor-pointer flex items-center justify-center shadow-xs"
                         >
-                          <img
-                            src={designer.image}
-                            alt={designer.name}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                          />
+                          {designer.avatarImage ? (
+                            <img
+                              src={designer.avatarImage}
+                              alt={designer.name}
+                              loading="lazy"
+                              decoding="async"
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                              onError={(e) => {
+                                (e.currentTarget as HTMLElement).style.display = 'none';
+                                const fallback = e.currentTarget.parentElement?.querySelector('.avatar-fallback') as HTMLElement;
+                                if (fallback) fallback.style.display = 'flex';
+                              }}
+                            />
+                          ) : null}
+                          <div className={`w-full h-full bg-gradient-to-br from-slate-800 via-slate-900 to-black flex flex-col items-center justify-center text-white select-none group-hover:scale-105 transition-transform duration-300 p-4 text-center ${designer.avatarImage ? 'hidden avatar-fallback' : 'flex'}`}>
+                            <span className="font-display font-black text-5xl text-white/95 drop-shadow-md">
+                              {(designer.name || "I").charAt(0).toUpperCase()}
+                            </span>
+                            <span className="text-[10px] uppercase font-bold text-gray-400 mt-2 tracking-widest px-2.5 py-0.5 rounded bg-white/10 max-w-[90%] truncate">
+                              {designer.trade}
+                            </span>
+                          </div>
                         </Link>
 
                         {/* Details: Name first, then Trade (job), then Experience, Location, Reviews */}
@@ -430,10 +475,28 @@ const Interior = () => {
 
                           {/* Reviews / Rating */}
                           <div className="flex items-center gap-1.5 text-xs font-bold text-gray-900 pt-0.5">
-                            <Star className="h-4 w-4 fill-black text-black" />
+                            <Star className="h-4 w-4 fill-amber-400 text-amber-400" />
                             <span>{designer.rating}</span>
                             <span className="text-gray-400 font-normal">({designer.reviewCount} reviews)</span>
                           </div>
+
+                          {/* Pricing Estimate */}
+                          {designer.startingPrice > 0 ? (
+                            <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 pt-0.5">
+                              <IndianRupee className="h-3.5 w-3.5 text-emerald-600" />
+                              <span>
+                                Pricing Estimate: ₹{Number(designer.startingPrice).toLocaleString()}
+                                {designer.maxPrice && Number(designer.maxPrice) > Number(designer.startingPrice) ? ` - ₹${Number(designer.maxPrice).toLocaleString()}` : ""}
+                                <span className="text-gray-500 font-normal ml-0.5">/ {designer.priceUnit || "sq.ft"}</span>
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 pt-0.5">
+                              <span className="inline-flex items-center px-2 py-0.5 rounded bg-gray-100 text-gray-700 font-medium text-[11px]">
+                                Contact for Custom Quote
+                              </span>
+                            </div>
+                          )}
                         </div>
                       </div>
 
@@ -481,16 +544,6 @@ const Interior = () => {
           recipientId={briefContractor.id}
           recipientName={briefContractor.name}
           recipientType="contractor"
-        />
-      )}
-
-      {estimateContractor && (
-        <InstantEstimateModal
-          isOpen={!!estimateContractor}
-          onClose={() => setEstimateContractor(null)}
-          contractorId={estimateContractor.id}
-          contractorName={estimateContractor.name}
-          defaultTrade="interior_designer"
         />
       )}
     </Layout>

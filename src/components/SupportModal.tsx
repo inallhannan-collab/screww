@@ -156,7 +156,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
     <Dialog open={isOpen} onOpenChange={onClose}>
       <DialogContent className="max-w-lg rounded-2xl p-6">
         <DialogHeader>
-          <div className="flex items-center gap-2 mb-1 text-primary">
+          <div className="flex items-center gap-2 mb-1 text-black">
             <Headphones className="h-5 w-5" />
             <span className="text-xs font-bold uppercase tracking-wider">SCREWW Help Desk</span>
           </div>
@@ -197,7 +197,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
               type="button"
               onClick={() => setModalTab("new")}
               className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-all ${
-                modalTab === "new" ? "bg-white text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                modalTab === "new" ? "bg-black text-white shadow-xs" : "text-muted-foreground hover:text-foreground"
               }`}
             >
               New Help Request
@@ -206,7 +206,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
               type="button"
               onClick={() => setModalTab("history")}
               className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-all ${
-                modalTab === "history" ? "bg-white text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                modalTab === "history" ? "bg-black text-white shadow-xs" : "text-muted-foreground hover:text-foreground"
               }`}
             >
               My Tickets & Admin Replies {myTickets.length > 0 ? `(${myTickets.length})` : ""}
@@ -255,7 +255,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
               myTickets.map((t) => (
                 <div key={t.id} className="p-3.5 rounded-xl border bg-card/60 space-y-2 text-xs">
                   <div className="flex items-center justify-between">
-                    <span className="font-mono font-bold text-primary">{t.id}</span>
+                    <span className="font-mono font-bold text-black">{t.id}</span>
                     <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
                       t.status === "resolved" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
                     }`}>

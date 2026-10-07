@@ -21,7 +21,7 @@ const faqs = [
   {
     id: "item-2",
     question: "Is it completely free for homeowners to search and request quotes?",
-    answer: "Yes, 100% free! Homeowners can browse verified contractor profiles, use instant estimate calculators, post projects to the job board, and request personalized consultations without any hidden fees.",
+    answer: "Yes, 100% free! Homeowners can browse verified contractor profiles, post projects to the job board, and request personalized consultations and quotes without any hidden fees.",
     icon: DollarSign,
   },
   {

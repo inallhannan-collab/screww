@@ -44,9 +44,10 @@ const AddProjectModal = ({
     setIsSubmitting(true);
     try {
       const budgetNum = parseFloat(budget) || null;
-      const { error } = await supabase.from("project_requests").insert({
+      // First attempt: use null homeowner_id if contractor is adding self project, or fallback gracefully
+      let { error } = await supabase.from("project_requests").insert({
         contractor_id: contractorId,
-        homeowner_id: user?.id || null,
+        homeowner_id: null,
         title: title.trim(),
         description: description.trim() || `Project located in ${city || "Site"}`,
         status: status,
@@ -55,7 +56,10 @@ const AddProjectModal = ({
         customer_phone: customerPhone.trim() || null,
       });
 
-      if (error) throw error;
+      if (error) {
+        console.warn("Insert with null homeowner_id returned error:", error);
+        throw error;
+      }
 
       toast.success(
         status === "in_progress"
@@ -98,7 +102,7 @@ const AddProjectModal = ({
 
         <form onSubmit={handleSubmit} className="space-y-4 pt-2">
           <div className="space-y-2">
-            <Label htmlFor="projectTitle">Project Title *</Label>
+            <Label htmlFor="projectTitle">Project Title <span className="text-red-500 font-bold">*</span></Label>
             <div className="relative">
               <Building2 className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
               <Input
