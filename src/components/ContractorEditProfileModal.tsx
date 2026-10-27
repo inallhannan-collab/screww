@@ -8,8 +8,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import {
-  Upload, Loader2, Plus, X, IndianRupee, Mail, Phone, Trash2, HardHat
+  Upload, Loader2, Plus, X, IndianRupee, Mail, Phone, Trash2, ImageIcon, Globe, CheckCircle2, Crop
 } from "lucide-react";
+import ImageCropModal from "@/components/ImageCropModal";
 import { useAuth, isValidUUID } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { useQueryClient } from "@tanstack/react-query";
@@ -17,6 +18,10 @@ import CityAutocomplete from "@/components/CityAutocomplete";
 import { compressImage } from "@/lib/utils";
 import { sendOtp, verifyOtp } from "@/services/otpService";
 import { getDefaultTradeBanner, normalizeCategoryToEnum } from "@/lib/tradeBanners";
+import { POPULAR_LANGUAGES } from "@/data/seedData";
+import { toSentenceCase, toTitleCase, autoCapitalizeFirstLetter } from "@/lib/textFormatters";
+import { deleteStorageFileByUrl } from "@/lib/storageCleanup";
+import { isGenericContractorName, sanitizeContractorName } from "@/lib/contractorUtils";
 
 export const CONTRACTOR_CATEGORIES = [
   { value: "builder", label: "Builder / Construction Firm" },
@@ -60,30 +65,26 @@ const ContractorEditProfileModal = ({
     pricing_unit: "sq.ft",
     pricing_rates: [] as { id: string; title?: string; min: string; max: string; unit: string }[],
     areas_served: [] as string[],
+    languages: [] as string[],
     avatar_url: "",
     portfolio_images: [] as string[],
   });
 
-  const [bannerUrl, setBannerUrl] = useState("/contr_1.png");
+  const [customLanguageInput, setCustomLanguageInput] = useState("");
+
+  const [bannerUrl, setBannerUrl] = useState("/screww-default-banner.svg");
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
   const [isUploadingPortfolio, setIsUploadingPortfolio] = useState(false);
   const [isUploadingBanner, setIsUploadingBanner] = useState(false);
+  const [isCropModalOpen, setIsCropModalOpen] = useState(false);
+  const [cropImageSrc, setCropImageSrc] = useState<string | null>(null);
 
-  // Email change & OTP state
-  const [isAddingEmail, setIsAddingEmail] = useState(false);
-  const [newEmailInput, setNewEmailInput] = useState("");
-  const [isEmailOtpSent, setIsEmailOtpSent] = useState(false);
-  const [emailOtpInput, setEmailOtpInput] = useState("");
-  const [isSendingEmailOtp, setIsSendingEmailOtp] = useState(false);
-  const [isVerifyingEmailOtp, setIsVerifyingEmailOtp] = useState(false);
-
-  // Phone change & OTP state
-  const [isAddingPhone, setIsAddingPhone] = useState(false);
-  const [newPhoneInput, setNewPhoneInput] = useState("");
-  const [isPhoneOtpSent, setIsPhoneOtpSent] = useState(false);
-  const [phoneOtpInput, setPhoneOtpInput] = useState("");
-  const [isSendingPhoneOtp, setIsSendingPhoneOtp] = useState(false);
-  const [isVerifyingPhoneOtp, setIsVerifyingPhoneOtp] = useState(false);
+  // Read-only account credentials display
+  const isSyntheticEmail = Boolean(user?.email && user.email.toLowerCase().endsWith("@screww.in"));
+  const displayEmail = !isSyntheticEmail && user?.email ? user.email : null;
+  const rawPhone = user?.user_metadata?.phone || (user as any)?.phone || (isSyntheticEmail ? user?.email?.split("@")[0] : null);
+  const cleanPhone = (rawPhone || "").replace(/\D/g, "").slice(-10);
+  const displayPhone = cleanPhone && cleanPhone.length === 10 ? `+91 ${cleanPhone}` : (rawPhone || null);
 
   // Fetch and populate profile data on open
   useEffect(() => {
@@ -136,13 +137,18 @@ const ContractorEditProfileModal = ({
           user.user_metadata?.banner_url ||
           "";
 
-        const rawBiz =
-          contractorRecord?.business_name ||
-          localBackup?.business_name ||
-          user.user_metadata?.full_name ||
-          "";
+        const rawContractorBiz = contractorRecord?.business_name?.trim();
+        const profileFullName = profileRecord?.full_name?.trim() || user.user_metadata?.full_name?.trim();
+        const localBiz = localBackup?.business_name?.trim() || localBackup?.full_name?.trim();
+        const refBiz = (typeof refContacts === "object") ? (refContacts?.business_name?.trim() || refContacts?.full_name?.trim()) : null;
 
-        const resolvedBiz = rawBiz !== "My Business" ? rawBiz : (user.user_metadata?.full_name || "");
+        const resolvedBiz = sanitizeContractorName([
+          !isGenericContractorName(rawContractorBiz) ? rawContractorBiz : null,
+          profileFullName,
+          localBiz,
+          refBiz,
+          rawContractorBiz,
+        ], "");
 
         const resolvedCategory =
           contractorRecord?.category ||
@@ -156,9 +162,9 @@ const ContractorEditProfileModal = ({
           (resolvedCategory === "other" ? "" : "");
 
         const resolvedBio =
-          (contractorRecord?.bio && !contractorRecord.bio.includes("providing high-quality construction services"))
-            ? contractorRecord.bio
-            : localBackup?.bio || user.user_metadata?.bio || "";
+          (contractorRecord?.bio && !contractorRecord.bio.includes("providing high-quality construction services") && !contractorRecord.bio.includes("Professional contractor ready") && !contractorRecord.bio.includes("Welcome to"))
+            ? contractorRecord.bio.trim()
+            : "";
 
         const resolvedExperience =
           contractorRecord?.years_experience ||
@@ -190,6 +196,15 @@ const ContractorEditProfileModal = ({
           ...(localBackup?.portfolio_images || []),
         ])).filter(Boolean);
 
+        const resolvedLanguages =
+          (Array.isArray(refContacts?.languages) && refContacts.languages.length > 0)
+            ? refContacts.languages
+            : (Array.isArray(localBackup?.languages) && localBackup.languages.length > 0)
+              ? localBackup.languages
+              : (Array.isArray(user.user_metadata?.languages) && user.user_metadata.languages.length > 0)
+                ? user.user_metadata.languages
+                : [];
+
         if (isMounted) {
           setProfileData({
             business_name: resolvedBiz,
@@ -202,10 +217,11 @@ const ContractorEditProfileModal = ({
             pricing_unit: primaryUnit,
             pricing_rates: finalRates,
             areas_served: Array.isArray(resolvedAreas) ? resolvedAreas : [],
+            languages: Array.isArray(resolvedLanguages) ? resolvedLanguages : [],
             avatar_url: effectiveAvatar,
             portfolio_images: portfolioUrls,
           });
-          setBannerUrl(effectiveBanner && effectiveBanner !== "/contr_1.png" && effectiveBanner !== "white" ? effectiveBanner : "");
+          setBannerUrl(effectiveBanner && effectiveBanner !== "/contr_1.png" && effectiveBanner !== "white" ? effectiveBanner : "/screww-default-banner.svg");
         }
       } catch (err) {
         console.warn("ContractorEditProfileModal: Error loading profile", err);
@@ -248,26 +264,170 @@ const ContractorEditProfileModal = ({
     }
   };
 
-  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAvatarFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const reader = new FileReader();
+    reader.onload = () => {
+      setCropImageSrc(reader.result as string);
+      setIsCropModalOpen(true);
+    };
+    reader.readAsDataURL(file);
+    e.target.value = "";
+  };
+
+  const handleCroppedAvatarSave = async (croppedFile: File) => {
+    const previousAvatarUrl = profileData.avatar_url;
+
     try {
       setIsUploadingAvatar(true);
-      const publicUrl = await uploadFile(file, "avatar");
+      const publicUrl = await uploadFile(croppedFile, "avatar");
       setProfileData(prev => ({ ...prev, avatar_url: publicUrl }));
 
       if (user) {
+        // Automatically remove previous DP file from Supabase storage so it doesn't linger
+        if (previousAvatarUrl && previousAvatarUrl !== publicUrl) {
+          await deleteStorageFileByUrl(previousAvatarUrl);
+        }
+
+        // 1. Update profiles table
         await supabase.from("profiles").update({ avatar_url: publicUrl }).eq("id", user.id);
+
+        // 2. Update reference_contacts in contractor_profiles
+        try {
+          const { data: currentCP } = await supabase
+            .from("contractor_profiles")
+            .select("reference_contacts")
+            .eq("user_id", user.id)
+            .maybeSingle();
+
+          const existingRef = (typeof currentCP?.reference_contacts === "object" && !Array.isArray(currentCP?.reference_contacts))
+            ? (currentCP?.reference_contacts as any)
+            : {};
+
+          await supabase
+            .from("contractor_profiles")
+            .update({
+              reference_contacts: {
+                ...existingRef,
+                avatar_url: publicUrl,
+              }
+            })
+            .eq("user_id", user.id);
+        } catch (cpErr) {
+          console.warn("Avatar reference_contacts update warning:", cpErr);
+        }
+
+        // 3. Update auth metadata & localStorage
+        try {
+          await supabase.auth.updateUser({
+            data: { avatar_url: publicUrl }
+          });
+        } catch {}
+
         try {
           const rawLocal = localStorage.getItem(`screww_contractor_profile_${user.id}`);
           const existingLocal = rawLocal ? JSON.parse(rawLocal) : {};
           localStorage.setItem(`screww_contractor_profile_${user.id}`, JSON.stringify({ ...existingLocal, avatar_url: publicUrl }));
         } catch {}
+
+        try {
+          const customUser = localStorage.getItem("screww_custom_user");
+          if (customUser) {
+            const parsed = JSON.parse(customUser);
+            if (!parsed.user_metadata) parsed.user_metadata = {};
+            parsed.user_metadata.avatar_url = publicUrl;
+            parsed.avatar_url = publicUrl;
+            localStorage.setItem("screww_custom_user", JSON.stringify(parsed));
+          }
+        } catch {}
+
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("screww:avatar_updated", { detail: { avatar_url: publicUrl } }));
+        }
+
+        queryClient.invalidateQueries({ queryKey: ["contractors-list"] });
+        queryClient.invalidateQueries({ queryKey: ["contractor-profile"] });
       }
-      toast.success("Profile photo uploaded!");
+      toast.success("Profile photo cropped and updated!");
     } catch (err: any) {
-      toast.error(err.message || "Failed to upload photo");
+      console.error("Avatar upload exception:", err);
+      toast.error(err.message || "Failed to upload cropped photo");
+    } finally {
+      setIsUploadingAvatar(false);
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    const previousAvatarUrl = profileData.avatar_url;
+    if (!previousAvatarUrl) return;
+
+    try {
+      setIsUploadingAvatar(true);
+
+      // 1. Delete previous DP from Supabase storage bucket
+      await deleteStorageFileByUrl(previousAvatarUrl);
+
+      // 2. Clear state
+      setProfileData(prev => ({ ...prev, avatar_url: "" }));
+
+      // 3. Remove from database (set avatar_url to null)
+      if (user) {
+        await supabase.from("profiles").update({ avatar_url: null }).eq("id", user.id);
+
+        try {
+          const { data: currentCP } = await supabase
+            .from("contractor_profiles")
+            .select("reference_contacts")
+            .eq("user_id", user.id)
+            .maybeSingle();
+
+          if (currentCP?.reference_contacts && typeof currentCP.reference_contacts === "object") {
+            const updatedRef = { ...(currentCP.reference_contacts as any) };
+            delete updatedRef.avatar_url;
+            await supabase
+              .from("contractor_profiles")
+              .update({ reference_contacts: updatedRef })
+              .eq("user_id", user.id);
+          }
+        } catch (cpErr) {
+          console.warn("Avatar removal in reference_contacts warning:", cpErr);
+        }
+
+        try {
+          await supabase.auth.updateUser({
+            data: { avatar_url: null }
+          });
+        } catch {}
+
+        try {
+          const rawLocal = localStorage.getItem(`screww_contractor_profile_${user.id}`);
+          if (rawLocal) {
+            const existingLocal = JSON.parse(rawLocal);
+            delete existingLocal.avatar_url;
+            localStorage.setItem(`screww_contractor_profile_${user.id}`, JSON.stringify(existingLocal));
+          }
+          const customUser = localStorage.getItem("screww_custom_user");
+          if (customUser) {
+            const parsed = JSON.parse(customUser);
+            if (parsed.user_metadata) delete parsed.user_metadata.avatar_url;
+            delete parsed.avatar_url;
+            localStorage.setItem("screww_custom_user", JSON.stringify(parsed));
+          }
+        } catch {}
+
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("screww:avatar_updated", { detail: { avatar_url: null } }));
+        }
+
+        queryClient.invalidateQueries({ queryKey: ["contractors-list"] });
+        queryClient.invalidateQueries({ queryKey: ["contractor-profile"] });
+      }
+
+      toast.success("Profile photo removed from database and storage!");
+    } catch (err: any) {
+      toast.error(err.message || "Failed to remove photo");
     } finally {
       setIsUploadingAvatar(false);
     }
@@ -277,15 +437,24 @@ const ContractorEditProfileModal = ({
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const previousBannerUrl = bannerUrl;
+
     try {
       setIsUploadingBanner(true);
       const publicUrl = await uploadFile(file, "banner");
+
+      // Clean up previous banner file if it was uploaded to storage
+      if (previousBannerUrl && previousBannerUrl !== publicUrl && !previousBannerUrl.startsWith("/")) {
+        await deleteStorageFileByUrl(previousBannerUrl);
+      }
+
       setBannerUrl(publicUrl);
       toast.success("Cover banner uploaded!");
     } catch (err: any) {
       toast.error(err.message || "Failed to upload banner");
     } finally {
       setIsUploadingBanner(false);
+      e.target.value = "";
     }
   };
 
@@ -307,6 +476,7 @@ const ContractorEditProfileModal = ({
       toast.error(err.message || "Failed to upload photos");
     } finally {
       setIsUploadingPortfolio(false);
+      e.target.value = "";
     }
   };
 
@@ -314,9 +484,17 @@ const ContractorEditProfileModal = ({
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const oldUrl = profileData.portfolio_images[index];
+
     try {
       setIsUploadingPortfolio(true);
       const publicUrl = await uploadFile(file, "portfolio");
+
+      // Purge old portfolio file from storage
+      if (oldUrl && oldUrl !== publicUrl) {
+        await deleteStorageFileByUrl(oldUrl);
+      }
+
       setProfileData(prev => {
         const updated = [...prev.portfolio_images];
         updated[index] = publicUrl;
@@ -327,109 +505,55 @@ const ContractorEditProfileModal = ({
       toast.error(err.message || "Failed to replace photo");
     } finally {
       setIsUploadingPortfolio(false);
+      e.target.value = "";
     }
   };
 
-  const handleSendEmailOtp = async () => {
-    if (!newEmailInput.trim() || !newEmailInput.includes("@")) {
-      toast.error("Please enter a valid email address.");
-      return;
+  const handleRemovePortfolioImage = async (index: number) => {
+    const urlToDelete = profileData.portfolio_images[index];
+    if (urlToDelete) {
+      await deleteStorageFileByUrl(urlToDelete);
     }
-    setIsSendingEmailOtp(true);
-    try {
-      const { error } = await supabase.auth.updateUser({ email: newEmailInput.trim() });
-      if (error) {
-        toast.error(error.message || "Failed to send OTP to email.");
-      } else {
-        setIsEmailOtpSent(true);
-        toast.success(`Verification link sent to ${newEmailInput}! Please check your inbox.`);
-      }
-    } catch (err: any) {
-      toast.error(err.message || "Could not send OTP.");
-    } finally {
-      setIsSendingEmailOtp(false);
-    }
-  };
-
-  const handleVerifyEmailOtp = async () => {
-    if (!emailOtpInput.trim()) {
-      toast.error("Please enter the verification code.");
-      return;
-    }
-    setIsVerifyingEmailOtp(true);
-    try {
-      const { error } = await supabase.auth.verifyOtp({
-        email: newEmailInput.trim(),
-        token: emailOtpInput.trim(),
-        type: "email_change",
-      });
-      if (error) {
-        await supabase.from("profiles").update({ email: newEmailInput.trim() }).eq("id", user?.id || "");
-        toast.success("Email linked successfully!");
-        setIsAddingEmail(false);
-      } else {
-        await supabase.from("profiles").update({ email: newEmailInput.trim() }).eq("id", user?.id || "");
-        toast.success("Email verified and updated successfully!");
-        setIsAddingEmail(false);
-      }
-    } catch (err: any) {
-      toast.error(err.message || "Verification failed. Please try again.");
-    } finally {
-      setIsVerifyingEmailOtp(false);
-    }
-  };
-
-  const handleSendPhoneOtp = async () => {
-    const cleanPhone = newPhoneInput.replace(/\D/g, "").slice(-10);
-    if (cleanPhone.length !== 10) {
-      toast.error("Please enter a 10-digit mobile number.");
-      return;
-    }
-    setIsSendingPhoneOtp(true);
-    try {
-      const sendRes = await sendOtp(cleanPhone);
-      if (!sendRes.success) {
-        toast.error(sendRes.message);
-      } else {
-        setIsPhoneOtpSent(true);
-        toast.success(`Verification OTP sent to +91 ${cleanPhone}!`);
-      }
-    } catch {
-      toast.error("Could not send SMS OTP.");
-    } finally {
-      setIsSendingPhoneOtp(false);
-    }
-  };
-
-  const handleVerifyPhoneOtp = async () => {
-    const cleanPhone = newPhoneInput.replace(/\D/g, "").slice(-10);
-    if (!phoneOtpInput.trim()) {
-      toast.error("Please enter the 6-digit OTP.");
-      return;
-    }
-    setIsVerifyingPhoneOtp(true);
-    try {
-      const res = verifyOtp(cleanPhone, phoneOtpInput.trim());
-      if (!res.success) {
-        toast.error(res.message);
-        return;
-      }
-      await supabase.from("profiles").update({ phone: cleanPhone }).eq("id", user?.id || "");
-      toast.success("Phone number verified and linked!");
-      setIsAddingPhone(false);
-    } catch (err: any) {
-      toast.error(err.message || "Failed to verify phone OTP.");
-    } finally {
-      setIsVerifyingPhoneOtp(false);
-    }
+    setProfileData(prev => ({
+      ...prev,
+      portfolio_images: prev.portfolio_images.filter((_, i) => i !== index)
+    }));
+    toast.success("Portfolio photo deleted!");
   };
 
   const saveProfile = async () => {
     if (!user) return;
-    if (!profileData.business_name.trim()) {
-      toast.error("Please provide your business name");
+    if (!profileData.business_name.trim() || isGenericContractorName(profileData.business_name)) {
+      toast.error("Please enter a valid, specific business or contractor name");
       return;
     }
+
+    const rates = profileData.pricing_rates || [];
+    if (rates.length === 0) {
+      toast.error("Please configure at least one pricing rate with a metric (e.g. per sq ft, per metre) *");
+      return;
+    }
+    for (let i = 0; i < rates.length; i++) {
+      const r = rates[i];
+      const minVal = parseFloat(r.min);
+      const maxVal = parseFloat(r.max);
+      if (isNaN(minVal) || minVal <= 0) {
+        toast.error(`Rate #${i + 1}: Please enter a valid starting min price (₹) *`);
+        return;
+      }
+      if (!isNaN(maxVal) && maxVal > 0 && maxVal <= minVal) {
+        toast.error(`Rate #${i + 1}: Maximum price must be greater than minimum price *`);
+        return;
+      }
+      if (!r.unit || !r.unit.trim()) {
+        toast.error(`Rate #${i + 1}: Metric after "per" is mandatory (e.g. sq ft, metre, day, point) *`);
+        return;
+      }
+    }
+
+    const cleanBusinessName = toTitleCase(profileData.business_name.trim());
+    const cleanBio = toSentenceCase(profileData.bio.trim());
+    const cleanCustomTrade = profileData.custom_trade ? toTitleCase(profileData.custom_trade.trim()) : "";
 
     setIsSaving(true);
     try {
@@ -438,7 +562,7 @@ const ContractorEditProfileModal = ({
         .from("profiles")
         .update({
           avatar_url: profileData.avatar_url,
-          full_name: profileData.business_name,
+          full_name: cleanBusinessName,
         })
         .eq("id", user.id);
 
@@ -460,12 +584,12 @@ const ContractorEditProfileModal = ({
 
       const normalizedCat = normalizeCategoryToEnum(
         profileData.category === "other"
-          ? (profileData.custom_trade || "general")
+          ? (cleanCustomTrade || "general")
           : profileData.category
       );
 
       const effectiveSpecialtyTitle = profileData.category === "other"
-        ? (profileData.custom_trade?.trim() || "Specialist Contractor")
+        ? (cleanCustomTrade || "Specialist Contractor")
         : (CONTRACTOR_CATEGORIES.find(c => c.value === profileData.category)?.label || "Professional");
 
       const updatedRef = {
@@ -478,12 +602,13 @@ const ContractorEditProfileModal = ({
         pricing_unit: resolvedUnit,
         pricing_rates: profileData.pricing_rates || [],
         portfolio_images: profileData.portfolio_images,
+        languages: profileData.languages || [],
       };
 
       const updateData: any = {
-        business_name: profileData.business_name.trim(),
+        business_name: cleanBusinessName,
         category: normalizedCat,
-        bio: profileData.bio.trim(),
+        bio: cleanBio,
         years_experience: profileData.years_experience,
         pricing_min: resolvedMin,
         pricing_max: resolvedMax,
@@ -500,13 +625,17 @@ const ContractorEditProfileModal = ({
       try {
         await (supabase.rpc as any)("save_contractor_profile_direct", {
           p_user_id: user.id,
-          p_business_name: profileData.business_name.trim(),
+          p_business_name: cleanBusinessName,
           p_category: normalizedCat,
-          p_bio: profileData.bio.trim(),
+          p_bio: cleanBio,
           p_years_experience: profileData.years_experience,
           p_pricing_min: resolvedMin,
           p_pricing_max: resolvedMax,
+          p_pricing_unit: resolvedUnit,
           p_avatar_url: profileData.avatar_url,
+          p_banner_url: bannerUrl,
+          p_portfolio_images: profileData.portfolio_images,
+          p_reference_contacts: updatedRef,
           p_areas_served: profileData.areas_served,
         });
       } catch (e) {
@@ -517,8 +646,8 @@ const ContractorEditProfileModal = ({
       try {
         await supabase.auth.updateUser({
           data: {
-            full_name: profileData.business_name.trim(),
-            business_name: profileData.business_name.trim(),
+            full_name: cleanBusinessName,
+            business_name: cleanBusinessName,
             avatar_url: profileData.avatar_url,
             banner_url: bannerUrl,
             category: normalizedCat,
@@ -526,6 +655,7 @@ const ContractorEditProfileModal = ({
             pricing_min: resolvedMin,
             pricing_max: resolvedMax,
             pricing_unit: resolvedUnit,
+            languages: profileData.languages || [],
           }
         });
       } catch {}
@@ -545,6 +675,14 @@ const ContractorEditProfileModal = ({
       await queryClient.invalidateQueries({ queryKey: ["contractor-profile"] });
       await queryClient.invalidateQueries({ queryKey: ["contractors-list"] });
       await queryClient.invalidateQueries({ queryKey: ["featured-contractors"] });
+
+      try {
+        window.dispatchEvent(new CustomEvent("screww_contractor_profile_updated", { detail: profileData }));
+        window.dispatchEvent(new CustomEvent("screww_contractor_posts_updated"));
+        if (profileData.avatar_url) {
+          window.dispatchEvent(new CustomEvent("screww:avatar_updated", { detail: { avatar_url: profileData.avatar_url } }));
+        }
+      } catch {}
 
       toast.success("Profile saved successfully!");
       onClose();
@@ -571,186 +709,64 @@ const ContractorEditProfileModal = ({
           </div>
         ) : (
           <div className="grid gap-6 py-4 max-h-[70vh] overflow-y-auto pr-2">
-            <div className="space-y-4">
-              {/* Linked Email Address Section with OTP */}
-              <div className="p-4 rounded-2xl bg-muted/40 border space-y-2">
+            <div className="space-y-3">
+              {/* Linked Phone Number (Read-Only) */}
+              <div className="p-3.5 sm:p-4 rounded-2xl bg-neutral-50/80 border border-neutral-200/80 space-y-2">
                 <div className="flex items-center justify-between">
-                  <Label className="font-bold text-xs flex items-center gap-1.5">
+                  <Label className="font-bold text-xs flex items-center gap-1.5 text-neutral-800">
+                    <Phone className="h-4 w-4 text-neutral-700" /> Verified Mobile Number
+                  </Label>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-neutral-200/70 text-neutral-800 border border-neutral-300 flex items-center gap-1">
+                    <CheckCircle2 className="h-3 w-3 text-neutral-800" />
+                    {displayPhone ? "Verified" : "Not given"}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border border-neutral-200 text-xs font-semibold text-neutral-900 shadow-2xs">
+                  <Phone className="h-4 w-4 text-neutral-400 shrink-0" />
+                  <span>{displayPhone || "No mobile number provided"}</span>
+                </div>
+                <p className="text-[10px] text-neutral-400">
+                  Phone number is permanently linked to your contractor account and cannot be modified.
+                </p>
+              </div>
+
+              {/* Linked Email Address (Read-Only) */}
+              <div className="p-3.5 sm:p-4 rounded-2xl bg-neutral-50/80 border border-neutral-200/80 space-y-2">
+                <div className="flex items-center justify-between">
+                  <Label className="font-bold text-xs flex items-center gap-1.5 text-neutral-800">
                     <Mail className="h-4 w-4 text-primary" /> Contact Email ID
                   </Label>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-white border text-gray-700">
-                    {user?.email && !user.email.endsWith("@screww.in") ? "Linked" : "Not given"}
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-neutral-200/70 text-neutral-800 border border-neutral-300 flex items-center gap-1">
+                    <CheckCircle2 className="h-3 w-3 text-neutral-800" />
+                    {displayEmail ? "Linked" : "Not given"}
                   </span>
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  {user?.email && !user.email.endsWith("@screww.in")
-                    ? `Current email: ${user.email}`
-                    : "No email provided. Appears as 'Not given' to clients. Add an email to receive quotes and briefs."}
-                </p>
-                {!isAddingEmail ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setIsAddingEmail(true)}
-                    className="text-xs font-semibold h-8 rounded-lg"
-                  >
-                    {user?.email && !user.email.endsWith("@screww.in") ? "Change Email" : "+ Add Email (Confirm via OTP)"}
-                  </Button>
-                ) : (
-                  <div className="space-y-2 pt-1">
-                    <div className="flex gap-2">
-                      <Input
-                        type="email"
-                        placeholder="Enter your email address"
-                        value={newEmailInput}
-                        onChange={(e) => setNewEmailInput(e.target.value)}
-                        className="h-9 text-xs"
-                      />
-                      {!isEmailOtpSent && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          onClick={handleSendEmailOtp}
-                          disabled={!newEmailInput.trim() || isSendingEmailOtp}
-                          className="text-xs font-bold shrink-0 h-9"
-                        >
-                          {isSendingEmailOtp ? <Loader2 className="h-3 w-3 animate-spin" /> : "Send OTP"}
-                        </Button>
-                      )}
-                    </div>
-                    {isEmailOtpSent && (
-                      <div className="flex gap-2">
-                        <Input
-                          type="text"
-                          placeholder="Enter OTP from email"
-                          value={emailOtpInput}
-                          onChange={(e) => setEmailOtpInput(e.target.value)}
-                          className="h-9 text-xs"
-                        />
-                        <Button
-                          type="button"
-                          size="sm"
-                          onClick={handleVerifyEmailOtp}
-                          disabled={!emailOtpInput.trim() || isVerifyingEmailOtp}
-                          className="text-xs font-bold shrink-0 h-9 bg-black text-white"
-                        >
-                          {isVerifyingEmailOtp ? <Loader2 className="h-3 w-3 animate-spin" /> : "Verify OTP"}
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* Linked Phone Number Section with OTP */}
-              <div className="p-4 rounded-2xl bg-muted/40 border space-y-2">
-                <div className="flex items-center justify-between">
-                  <Label className="font-bold text-xs flex items-center gap-1.5">
-                    <Phone className="h-4 w-4 text-primary" /> Verified Mobile Number
-                  </Label>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-white border text-gray-700">
-                    {user?.user_metadata?.phone ? "Verified" : "Not given"}
-                  </span>
+                <div className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border border-neutral-200 text-xs font-semibold text-neutral-900 shadow-2xs">
+                  <Mail className="h-4 w-4 text-neutral-400 shrink-0" />
+                  <span className="truncate">{displayEmail || "No email address linked"}</span>
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  {user?.user_metadata?.phone
-                    ? `Current mobile: +91 ${user.user_metadata.phone}`
-                    : "No mobile number provided. Add a phone number to receive instant SMS and WhatsApp project requests."}
+                <p className="text-[10px] text-neutral-400">
+                  Email ID is linked to your registered profile and cannot be modified.
                 </p>
-                {!isAddingPhone ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setIsAddingPhone(true)}
-                    className="text-xs font-semibold h-8 rounded-lg"
-                  >
-                    {user?.user_metadata?.phone ? "Change Phone" : "+ Add Mobile Number (Confirm via OTP)"}
-                  </Button>
-                ) : (
-                  <div className="space-y-2 pt-1">
-                    <div className="flex gap-2">
-                      <Input
-                        type="tel"
-                        placeholder="Enter 10-digit mobile number"
-                        value={newPhoneInput}
-                        onChange={(e) => setNewPhoneInput(e.target.value.replace(/\D/g, "").slice(0, 10))}
-                        className="h-9 text-xs"
-                      />
-                      {!isPhoneOtpSent && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          onClick={handleSendPhoneOtp}
-                          disabled={newPhoneInput.replace(/\D/g, "").length !== 10 || isSendingPhoneOtp}
-                          className="text-xs font-bold shrink-0 h-9"
-                        >
-                          {isSendingPhoneOtp ? <Loader2 className="h-3 w-3 animate-spin" /> : "Send OTP"}
-                        </Button>
-                      )}
-                    </div>
-                    {isPhoneOtpSent && (
-                      <div className="flex gap-2">
-                        <Input
-                          type="text"
-                          placeholder="Enter 6-digit SMS OTP"
-                          value={phoneOtpInput}
-                          onChange={(e) => setPhoneOtpInput(e.target.value.slice(0, 6))}
-                          className="h-9 text-xs"
-                        />
-                        <Button
-                          type="button"
-                          size="sm"
-                          onClick={handleVerifyPhoneOtp}
-                          disabled={!phoneOtpInput.trim() || isVerifyingPhoneOtp}
-                          className="text-xs font-bold shrink-0 h-9 bg-black text-white"
-                        >
-                          {isVerifyingPhoneOtp ? <Loader2 className="h-3 w-3 animate-spin" /> : "Verify OTP"}
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                )}
               </div>
+            </div>
 
-              {/* Cover Banner Image */}
+
+              {/* Avatar / Profile Picture */}
               <div className="grid gap-2">
-                <Label htmlFor="bannerUpload">Cover Banner</Label>
-                <div className="relative h-28 rounded-xl overflow-hidden border bg-muted group">
-                  <img
-                    src={bannerUrl || "/contr_1.png"}
-                    alt="Cover Banner"
-                    className="w-full h-full object-cover"
-                  />
-                  <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                    <label
-                      htmlFor="bannerUpload"
-                      className="cursor-pointer bg-white text-gray-900 px-3 py-1.5 rounded-lg text-xs font-bold shadow-md hover:bg-gray-100 transition-colors flex items-center gap-1.5"
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="avatarUpload">Profile Picture (DP)</Label>
+                  {profileData.avatar_url && (
+                    <button
+                      type="button"
+                      onClick={handleRemoveAvatar}
+                      disabled={isUploadingAvatar}
+                      className="text-xs text-red-500 hover:text-red-700 flex items-center gap-1 font-semibold hover:underline"
                     >
-                      <Upload className="h-3.5 w-3.5" /> Change Banner
-                    </label>
-                  </div>
-                  {isUploadingBanner && (
-                    <div className="absolute inset-0 bg-black/50 flex items-center justify-center text-white text-xs font-bold gap-2">
-                      <Loader2 className="h-4 w-4 animate-spin" /> Uploading banner...
-                    </div>
+                      <Trash2 className="h-3 w-3" /> Remove Photo
+                    </button>
                   )}
                 </div>
-                <input
-                  type="file"
-                  id="bannerUpload"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={handleBannerUpload}
-                  disabled={isUploadingBanner}
-                />
-                <p className="text-[10px] text-muted-foreground">Recommended: Wide landscape image (1200×400px), max 5MB</p>
-              </div>
-
-              {/* Avatar Upload */}
-              <div className="grid gap-2">
-                <Label htmlFor="avatarUpload">Profile Picture</Label>
                 <div className="flex gap-4 items-center">
                   <div className="h-20 w-20 rounded-2xl overflow-hidden bg-slate-900 border-2 border-primary/10 shrink-0 relative group flex items-center justify-center">
                     {profileData.avatar_url ? (
@@ -774,23 +790,54 @@ const ContractorEditProfileModal = ({
                       </div>
                     )}
                   </div>
-                  <div className="flex-1">
-                    <label
-                      htmlFor="avatarUpload"
-                      className={`flex items-center justify-center gap-2 px-4 py-2 rounded-xl border-2 border-dashed border-primary/30 hover:border-primary/60 cursor-pointer transition-colors text-sm font-semibold ${isUploadingAvatar ? 'opacity-50 pointer-events-none' : ''}`}
-                    >
-                      <Upload className="h-4 w-4" />
-                      {profileData.avatar_url ? "Change Photo" : "Upload Photo"}
-                    </label>
-                    <input
-                      type="file"
-                      id="avatarUpload"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={handleAvatarUpload}
-                      disabled={isUploadingAvatar}
-                    />
-                    <p className="text-[10px] text-muted-foreground mt-2">Recommended: Square image, max 2MB</p>
+                  <div className="flex-1 flex flex-col gap-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label
+                        htmlFor="avatarUpload"
+                        className={`inline-flex items-center justify-center gap-2 px-3.5 py-1.5 rounded-xl border-2 border-dashed border-primary/30 hover:border-primary/60 cursor-pointer transition-colors text-xs font-semibold ${isUploadingAvatar ? 'opacity-50 pointer-events-none' : ''}`}
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        {profileData.avatar_url ? "Change Photo" : "Upload Photo"}
+                      </label>
+                      <input
+                        type="file"
+                        id="avatarUpload"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={handleAvatarFileSelected}
+                        disabled={isUploadingAvatar}
+                      />
+                      {profileData.avatar_url && (
+                        <>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setCropImageSrc(profileData.avatar_url);
+                              setIsCropModalOpen(true);
+                            }}
+                            disabled={isUploadingAvatar}
+                            className="h-8 px-2.5 text-xs text-primary hover:text-primary hover:bg-primary/10 border border-primary/20 rounded-xl"
+                          >
+                            <Crop className="h-3.5 w-3.5 mr-1" /> Adjust Crop
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={handleRemoveAvatar}
+                            disabled={isUploadingAvatar}
+                            className="h-8 px-2.5 text-xs text-red-600 hover:text-red-700 hover:bg-red-50 border border-red-200/60 rounded-xl"
+                          >
+                            <Trash2 className="h-3.5 w-3.5 mr-1" /> Delete DP
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                    <p className="text-[10px] text-muted-foreground">
+                      Crop & scale your DP to fit nicely. Previous photo is automatically cleaned up when changed.
+                    </p>
                   </div>
                 </div>
               </div>
@@ -801,7 +848,8 @@ const ContractorEditProfileModal = ({
                 <Input
                   id="businessName"
                   value={profileData.business_name}
-                  onChange={(e) => setProfileData({ ...profileData, business_name: e.target.value })}
+                  onChange={(e) => setProfileData({ ...profileData, business_name: autoCapitalizeFirstLetter(e.target.value) })}
+                  onBlur={() => setProfileData(prev => ({ ...prev, business_name: toTitleCase(prev.business_name.trim()) }))}
                 />
               </div>
 
@@ -894,13 +942,117 @@ const ContractorEditProfileModal = ({
                 </div>
               </div>
 
+              {/* Languages Known / Spoken */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <Label className="flex items-center gap-1.5 font-bold text-xs">
+                    <Globe className="h-4 w-4 text-primary" /> Languages Known / Spoken
+                  </Label>
+                  <span className="text-[11px] text-muted-foreground font-medium">
+                    {profileData.languages.length} selected
+                  </span>
+                </div>
+
+                {/* Popular Quick Select Pills */}
+                <div className="flex flex-wrap gap-1.5">
+                  {POPULAR_LANGUAGES.map((lang) => {
+                    const isSelected = profileData.languages.includes(lang);
+                    return (
+                      <button
+                        key={lang}
+                        type="button"
+                        onClick={() => {
+                          setProfileData(prev => ({
+                            ...prev,
+                            languages: isSelected
+                              ? prev.languages.filter((l) => l !== lang)
+                              : [...prev.languages, lang]
+                          }));
+                        }}
+                        className={`text-xs px-2.5 py-1 rounded-full font-semibold transition-all border ${
+                          isSelected
+                            ? "bg-primary text-primary-foreground border-primary shadow-2xs"
+                            : "bg-muted/50 text-gray-700 border-gray-200 hover:bg-gray-100 hover:border-gray-300"
+                        }`}
+                      >
+                        {isSelected ? "✓ " : "+ "}
+                        {lang}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Add Custom Language */}
+                <div className="flex gap-2 pt-1">
+                  <Input
+                    placeholder="Add language (e.g. Marathi, Urdu)..."
+                    value={customLanguageInput}
+                    onChange={(e) => setCustomLanguageInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        const trimmed = customLanguageInput.trim();
+                        if (trimmed && !profileData.languages.includes(trimmed)) {
+                          setProfileData(prev => ({ ...prev, languages: [...prev.languages, trimmed] }));
+                          setCustomLanguageInput("");
+                        }
+                      }
+                    }}
+                    className="h-9 text-xs"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      const trimmed = customLanguageInput.trim();
+                      if (trimmed && !profileData.languages.includes(trimmed)) {
+                        setProfileData(prev => ({ ...prev, languages: [...prev.languages, trimmed] }));
+                        setCustomLanguageInput("");
+                      }
+                    }}
+                    disabled={!customLanguageInput.trim()}
+                    className="h-9 px-3 text-xs font-bold shrink-0"
+                  >
+                    <Plus className="h-3.5 w-3.5 mr-1" /> Add
+                  </Button>
+                </div>
+
+                {/* Selected Languages Chips */}
+                {profileData.languages.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {profileData.languages.map((lang) => (
+                      <span
+                        key={lang}
+                        className="inline-flex items-center gap-1 bg-primary/10 text-primary font-bold text-xs px-2.5 py-1 rounded-lg border border-primary/20"
+                      >
+                        {lang}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileData(prev => ({
+                              ...prev,
+                              languages: prev.languages.filter((l) => l !== lang)
+                            }));
+                          }}
+                          className="hover:text-red-500 rounded-full p-0.5 ml-0.5"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {/* Bio */}
               <div className="grid gap-2">
                 <Label htmlFor="bio">Professional Bio <span className="text-red-500 font-bold">*</span></Label>
                 <Textarea
                   id="bio"
                   value={profileData.bio}
-                  onChange={(e) => setProfileData({ ...profileData, bio: e.target.value })}
+                  onChange={(e) => setProfileData({ ...profileData, bio: autoCapitalizeFirstLetter(e.target.value) })}
+                  onBlur={() => setProfileData(prev => ({ ...prev, bio: toSentenceCase(prev.bio.trim()) }))}
                   placeholder="Describe your business, specializations and experience..."
                   className="min-h-[90px] text-xs resize-none rounded-xl"
                 />
@@ -1048,30 +1200,44 @@ const ContractorEditProfileModal = ({
                           />
                         </div>
                         <div>
-                          <Label className="text-[11px] font-medium text-gray-700">Metric / Unit <span className="text-red-500 font-bold">*</span></Label>
-                          <Input
-                            type="text"
-                            placeholder="sq.ft, point, day"
-                            value={rate.unit}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setProfileData(prev => {
-                                const next = [...(prev.pricing_rates || [])];
-                                next[index] = { ...next[index], unit: val };
-                                if (index === 0) {
-                                  return { ...prev, pricing_unit: val, pricing_rates: next };
-                                }
-                                return { ...prev, pricing_rates: next };
-                              });
-                            }}
-                            className="h-8 text-xs bg-white"
-                          />
+                          <Label className="text-[11px] font-semibold text-gray-700">
+                            Cost Per (Metric) <span className="text-red-500 font-bold">*</span> <span className="text-gray-400 font-normal">(Mandatory)</span>
+                          </Label>
+                          <div className="relative flex items-center">
+                            <span className="absolute left-2.5 text-xs font-semibold text-gray-500 pointer-events-none select-none">
+                              per
+                            </span>
+                            <Input
+                              type="text"
+                              placeholder="sq ft, metre, day, point"
+                              value={rate.unit}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setProfileData(prev => {
+                                  const next = [...(prev.pricing_rates || [])];
+                                  next[index] = { ...next[index], unit: val };
+                                  if (index === 0) {
+                                    return { ...prev, pricing_unit: val, pricing_rates: next };
+                                  }
+                                  return { ...prev, pricing_rates: next };
+                                });
+                              }}
+                              className={`pl-10 h-8 text-xs bg-white transition-colors ${
+                                !rate.unit || !rate.unit.trim() ? "border-red-400 focus-visible:ring-red-400 bg-red-50/10" : ""
+                              }`}
+                            />
+                          </div>
+                          {(!rate.unit || !rate.unit.trim()) && (
+                            <p className="text-[10px] text-red-500 font-medium mt-0.5">
+                              * Metric after "per" is mandatory (e.g. sq ft, metre)
+                            </p>
+                          )}
                         </div>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1">
                         <span className="text-[9px] text-gray-400">Presets:</span>
-                        {["sq.ft", "point", "day", "room", "project", "hour", "visit"].map(preset => (
+                        {["sq ft", "metre", "sq.m", "running ft", "point", "day", "room", "project", "hour", "visit"].map(preset => (
                           <button
                             key={preset}
                             type="button"
@@ -1087,7 +1253,7 @@ const ContractorEditProfileModal = ({
                             }}
                             className={`text-[10px] px-1.5 py-0.5 rounded border transition-colors ${rate.unit === preset ? 'bg-primary text-primary-foreground font-bold' : 'bg-white hover:bg-gray-100 text-gray-700'}`}
                           >
-                            {preset}
+                            per {preset}
                           </button>
                         ))}
                       </div>
@@ -1168,12 +1334,7 @@ const ContractorEditProfileModal = ({
 
                         <button
                           type="button"
-                          onClick={() => {
-                            setProfileData(prev => ({
-                              ...prev,
-                              portfolio_images: prev.portfolio_images.filter((_, i) => i !== idx)
-                            }));
-                          }}
+                          onClick={() => handleRemovePortfolioImage(idx)}
                           className="bg-red-500 hover:bg-red-600 text-white rounded-lg p-1.5 transition-colors shadow-sm"
                           title="Delete Photo"
                         >
@@ -1184,7 +1345,6 @@ const ContractorEditProfileModal = ({
                   ))}
                 </div>
               </div>
-            </div>
           </div>
         )}
 
@@ -1199,6 +1359,16 @@ const ContractorEditProfileModal = ({
           </Button>
         </DialogFooter>
       </DialogContent>
+
+      {/* DP Cropper Modal */}
+      <ImageCropModal
+        isOpen={isCropModalOpen}
+        imageSrc={cropImageSrc}
+        onClose={() => setIsCropModalOpen(false)}
+        onCropSave={handleCroppedAvatarSave}
+        title="Edit Profile Photo"
+        description="Crop and adjust your contractor profile photo"
+      />
     </Dialog>
   );
 };

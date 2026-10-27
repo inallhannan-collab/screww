@@ -1,11 +1,16 @@
 import { useState, useEffect, useCallback } from "react";
 import { useAuth } from "@/hooks/useAuth";
+import { supabase } from "@/integrations/supabase/client";
 import { 
   AppNotification, 
   fetchUserNotifications, 
   markNotificationAsRead, 
-  markAllNotificationsAsRead 
+  markAllNotificationsAsRead,
+  deleteNotification,
+  clearAllNotifications,
+  stripEmojisAndSymbols
 } from "@/services/notificationService";
+import { toast } from "sonner";
 
 export function useNotifications() {
   const { user } = useAuth();
@@ -32,10 +37,260 @@ export function useNotifications() {
   useEffect(() => {
     refreshNotifications();
 
-    // Periodic refresh every 15 seconds to catch live updates
-    const interval = setInterval(refreshNotifications, 15000);
-    return () => clearInterval(interval);
-  }, [refreshNotifications]);
+    // Resolve contractor profile id if current user is a contractor
+    let contractorProfId: string | null = null;
+    try {
+      const localProf = localStorage.getItem(`screww_contractor_profile_${user?.id}`);
+      if (localProf) {
+        const parsed = JSON.parse(localProf);
+        if (parsed?.id) contractorProfId = parsed.id;
+      }
+    } catch {}
+
+    const isNotificationForMe = (notif: any): boolean => {
+      if (!notif || !user?.id) return false;
+      const myIds = new Set<string>([user.id]);
+      if (contractorProfId) myIds.add(contractorProfId);
+
+      if (myIds.has(notif.user_id)) return true;
+      if (notif.data?.target_user_id && myIds.has(notif.data.target_user_id)) return true;
+      if (notif.data?.contractorUserId && myIds.has(notif.data.contractorUserId)) return true;
+      if (notif.data?.contractorId && myIds.has(notif.data.contractorId)) return true;
+      if (Array.isArray(notif.data?.targets) && notif.data.targets.some((t: string) => myIds.has(t))) return true;
+      return false;
+    };
+
+    const handleIncomingNotification = (notif: any) => {
+      if (!notif) return;
+      if (!isNotificationForMe(notif)) return;
+
+      // Optimistically append new notification to state immediately
+      if (notif.id && !notif.action) {
+        setNotifications((prev) => {
+          if (prev.some((n) => n.id === notif.id)) return prev;
+          return [notif, ...prev];
+        });
+      }
+
+      refreshNotifications();
+
+      const title = stripEmojisAndSymbols(notif.title || "").replace(/New comment on your project/i, "New comment on your post");
+      const message = stripEmojisAndSymbols(notif.message || "");
+
+      if (notif.type === "post_comment") {
+        toast.info(title || "New Comment on Your Post", {
+          description: message,
+          duration: 6000,
+          action: notif.link
+            ? {
+                label: "View Post",
+                onClick: () => {
+                  window.location.href = notif.link;
+                },
+              }
+            : undefined,
+        });
+      } else if (notif.type === "post_like" || notif.type === "like") {
+        toast.info(title || "Post Liked", {
+          description: message || "Someone liked your post.",
+          duration: 5000,
+          action: notif.link
+            ? {
+                label: "View Post",
+                onClick: () => {
+                  window.location.href = notif.link;
+                },
+              }
+            : undefined,
+        });
+      } else if (notif.type === "proposal_accepted") {
+        toast.success(title || "Contract Awarded / Accepted", {
+          description: message,
+          duration: 7000,
+          action: notif.link
+            ? {
+                label: "Open Dashboard",
+                onClick: () => {
+                  window.location.href = notif.link;
+                },
+              }
+            : undefined,
+        });
+      } else if (notif.type === "project_status_update") {
+        const isDecline =
+          notif.title?.includes("Declined") ||
+          notif.title?.includes("Rejected") ||
+          notif.data?.status === "rejected" ||
+          notif.data?.status === "declined";
+
+        if (isDecline) {
+          toast.error(title || "Project Request Declined", {
+            description: message,
+            duration: 7000,
+            action: notif.link
+              ? {
+                  label: "View Status",
+                  onClick: () => {
+                    window.location.href = notif.link;
+                  },
+                }
+              : undefined,
+          });
+        } else {
+          toast.success(title || "Project Status Updated", {
+            description: message,
+            duration: 7000,
+            action: notif.link
+              ? {
+                  label: "View Project",
+                  onClick: () => {
+                    window.location.href = notif.link;
+                  },
+                }
+              : undefined,
+          });
+        }
+      } else if (notif.type === "new_inquiry" || notif.type === "new_request") {
+        toast.info(title || "New Message / Request Received", {
+          description: message,
+          duration: 7000,
+          action: notif.link
+            ? {
+                label: "View & Reply",
+                onClick: () => {
+                  window.location.href = notif.link;
+                },
+              }
+            : undefined,
+        });
+      } else if (notif.type === "job_interest") {
+        toast.info(title || "New Contractor Interest", {
+          description: message,
+          duration: 7000,
+          action: notif.link
+            ? {
+                label: "View Contractor",
+                onClick: () => {
+                  window.location.href = notif.link;
+                },
+              }
+            : undefined,
+        });
+      } else if (notif.type === "post_created") {
+        toast.success(title || "Post Published", {
+          description: message,
+          duration: 5000,
+          action: notif.link
+            ? {
+                label: "View Feed",
+                onClick: () => {
+                  window.location.href = notif.link;
+                },
+              }
+            : undefined,
+        });
+      }
+    };
+
+    // 1. Listen for local immediate custom events in current window
+    const handleLocalUpdate = (e: any) => {
+      handleIncomingNotification(e?.detail);
+    };
+    window.addEventListener("screww:notification_updated", handleLocalUpdate);
+
+    // 2. Listen on BroadcastChannel for instant cross-tab notification delivery
+    let notifBroadcastChannel: BroadcastChannel | null = null;
+    try {
+      if (typeof window !== "undefined" && typeof BroadcastChannel !== "undefined") {
+        notifBroadcastChannel = new BroadcastChannel("screww_notifications_channel");
+        notifBroadcastChannel.onmessage = (event) => {
+          handleIncomingNotification(event?.data);
+        };
+      }
+    } catch {}
+
+    // Also listen for localStorage updates from other windows/tabs
+    const handleStorageUpdate = (e: StorageEvent) => {
+      if (e.key === "screww_app_notifications") {
+        refreshNotifications();
+      }
+    };
+    window.addEventListener("storage", handleStorageUpdate);
+
+    // 3. Supabase Realtime Broadcast channel for instant global push notifications
+    let globalBroadcastChannel: any = null;
+    try {
+      globalBroadcastChannel = supabase.channel("screww_live_notifications_v1", {
+        config: { broadcast: { ack: false, self: false } },
+      });
+      globalBroadcastChannel.on("broadcast", { event: "notification" }, (msg: any) => {
+        handleIncomingNotification(msg?.payload);
+      });
+      globalBroadcastChannel.subscribe();
+    } catch (e) {
+      console.warn("Could not setup global broadcast notification subscription:", e);
+    }
+
+    // 4. Realtime subscription to Supabase notifications table (postgres changes)
+    let channel: any = null;
+    if (user?.id) {
+      try {
+        channel = supabase
+          .channel(`notifications_realtime_${user.id}`)
+          .on(
+            "postgres_changes",
+            {
+              event: "*",
+              schema: "public",
+              table: "notifications",
+              filter: `user_id=eq.${user.id}`,
+            },
+            () => {
+              refreshNotifications();
+            }
+          )
+          .subscribe();
+      } catch (e) {
+        console.warn("Could not setup realtime notifications subscription:", e);
+      }
+    }
+
+    // 5. Throttled fallback polling (30s) only when document is visible to prevent connection pool exhaustion
+    const handleVisibilityOrFocus = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        refreshNotifications();
+      }
+    };
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+
+    const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        refreshNotifications();
+      }
+    }, 30000);
+
+    return () => {
+      window.removeEventListener("screww:notification_updated", handleLocalUpdate);
+      window.removeEventListener("storage", handleStorageUpdate);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+      if (notifBroadcastChannel) {
+        try {
+          notifBroadcastChannel.close();
+        } catch {}
+      }
+      clearInterval(interval);
+      if (globalBroadcastChannel) {
+        try {
+          supabase.removeChannel(globalBroadcastChannel);
+        } catch {}
+      }
+      if (channel) {
+        supabase.removeChannel(channel);
+      }
+    };
+  }, [user?.id, refreshNotifications]);
 
   const markRead = async (id: string) => {
     setNotifications(prev =>
@@ -50,6 +305,17 @@ export function useNotifications() {
     await markAllNotificationsAsRead(user.id);
   };
 
+  const removeNotification = async (id: string) => {
+    setNotifications(prev => prev.filter(n => n.id !== id));
+    await deleteNotification(id);
+  };
+
+  const clearAll = async () => {
+    if (!user) return;
+    setNotifications([]);
+    await clearAllNotifications(user.id);
+  };
+
   const unreadCount = notifications.filter(n => !n.is_read).length;
 
   return {
@@ -58,6 +324,8 @@ export function useNotifications() {
     loading,
     refreshNotifications,
     markRead,
-    markAllRead
+    markAllRead,
+    removeNotification,
+    clearAll
   };
 }

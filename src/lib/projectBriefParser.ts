@@ -14,6 +14,7 @@ export interface BriefMeta {
   contactEmail?: string;
   budgetRange?: string;
   selectedServices?: string[];
+  images?: string[];
   [key: string]: any;
 }
 
@@ -27,8 +28,67 @@ export interface ParsedJobBrief {
   contactEmail?: string;
   budgetDisplay?: string;
   services: string[];
+  images: string[];
   rawMeta?: BriefMeta;
   hasStructuredSpecs: boolean;
+}
+
+/**
+ * Sanitizes image URLs to prevent leaking Supabase API keys, tokens, or private auth headers.
+ */
+export function sanitizeImageUrl(url: string): string {
+  if (!url) return "";
+  if (url.startsWith("data:")) return url;
+  try {
+    const parsed = new URL(url);
+    parsed.searchParams.delete("apikey");
+    parsed.searchParams.delete("token");
+    parsed.searchParams.delete("Authorization");
+    return parsed.toString();
+  } catch {
+    return url.replace(/([?&])(apikey|token|Authorization)=[^&#]*/gi, "").replace(/[?&]$/, "");
+  }
+}
+
+export function formatBedrooms(b?: string): string {
+  if (!b) return "";
+  const cleaned = String(b)
+    .replace(/\bbhk\b/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const digits = cleaned.match(/\d+(\+)?/);
+  if (digits) {
+    return `${digits[0]} BHK`;
+  }
+  return cleaned ? `${cleaned} BHK` : String(b).trim();
+}
+
+export function formatFloors(f?: string): string {
+  if (!f) return "";
+  const cleaned = String(f)
+    .replace(/\bfloors?\b/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const digits = cleaned.match(/\d+(\+)?/);
+  if (digits) {
+    const isSingle = digits[0] === "1";
+    return isSingle ? "1 Floor" : `${digits[0]} Floors`;
+  }
+  return cleaned ? `${cleaned} Floors` : String(f).trim();
+}
+
+export function formatBathrooms(b?: string): string {
+  if (!b) return "";
+  const cleaned = String(b)
+    .replace(/\bbaths?\b/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const digits = cleaned.match(/\d+(\+)?/);
+  if (digits) {
+    const isSingle = digits[0] === "1";
+    return isSingle ? "1 Bath" : `${digits[0]} Baths`;
+  }
+  return cleaned ? `${cleaned} Baths` : String(b).trim();
 }
 
 /**
@@ -52,22 +112,38 @@ export function parseJobBrief(
     return {
       cleanDescription: "",
       services: [],
+      images: [],
       hasStructuredSpecs: false,
     };
   }
 
   const rawDesc = job.description || "";
   let meta: BriefMeta | undefined;
-  let cleanDesc = rawDesc;
 
   // 1. Check for embedded JSON metadata comment
   const metaMatch = rawDesc.match(/<!--\s*BRIEF_META:\s*({[\s\S]*?})\s*-->/);
   if (metaMatch) {
     try {
       meta = JSON.parse(metaMatch[1]);
-      cleanDesc = rawDesc.replace(metaMatch[0], "").trim();
     } catch (e) {
       console.warn("Failed to parse embedded brief metadata:", e);
+    }
+  }
+
+  // Strip all HTML comments (e.g. <!-- BRIEF_META: ... -->) completely
+  let cleanDesc = rawDesc.replace(/<!--[\s\S]*?-->/g, "").trim();
+
+  // Extract images from metadata or embedded tags (sanitizing URLs to prevent key leakage)
+  let images: string[] = [];
+  if (meta?.images && Array.isArray(meta.images)) {
+    images = meta.images.filter(Boolean).map(sanitizeImageUrl);
+  }
+  const imgUrlRegex = /(?:!\[.*?\]\((https?:\/\/[^\s)]+|data:image\/[^\s)]+)\)|https?:\/\/[^\s)]+\.(?:jpg|jpeg|png|webp|gif|svg))/gi;
+  let m;
+  while ((m = imgUrlRegex.exec(cleanDesc)) !== null) {
+    const found = sanitizeImageUrl(m[1] || m[0]);
+    if (found && !images.includes(found)) {
+      images.push(found);
     }
   }
 
@@ -76,9 +152,9 @@ export function parseJobBrief(
   let areaDisplay = meta?.totalArea ? `${meta.totalArea} ${meta.areaUnit || "Sq Ft"}` : undefined;
   
   let layoutParts: string[] = [];
-  if (meta?.bedrooms) layoutParts.push(`${meta.bedrooms} BHK`);
-  if (meta?.bathrooms) layoutParts.push(`${meta.bathrooms} Baths`);
-  if (meta?.floors) layoutParts.push(`${meta.floors} Floors`);
+  if (meta?.bedrooms) layoutParts.push(formatBedrooms(meta.bedrooms));
+  if (meta?.bathrooms) layoutParts.push(formatBathrooms(meta.bathrooms));
+  if (meta?.floors) layoutParts.push(formatFloors(meta.floors));
   let layoutDisplay = layoutParts.length > 0 ? layoutParts.join(" • ") : undefined;
 
   let timelineParts: string[] = [];
@@ -110,6 +186,13 @@ export function parseJobBrief(
     if (layoutMatch) layoutDisplay = layoutMatch[1].trim();
   }
 
+  if (layoutDisplay) {
+    layoutDisplay = layoutDisplay
+      .replace(/\bBHK(\s+BHK)+\b/gi, "BHK")
+      .replace(/\bFloors?(\s+Floors?)+\b/gi, "Floors")
+      .replace(/\bBaths?(\s+Baths?)+\b/gi, "Baths");
+  }
+
   if (!timelineDisplay) {
     const timeMatch = cleanDesc.match(/(?:Timeline|- Timeline):\s*([^\n•]+)/i);
     if (timeMatch) {
@@ -124,9 +207,14 @@ export function parseJobBrief(
     if (locMatch) locationDisplay = locMatch[1].trim();
   }
 
+  if (contactEmail && contactEmail.toLowerCase().endsWith("@screww.in")) {
+    contactEmail = undefined;
+  }
   if (!contactEmail) {
     const emailMatch = cleanDesc.match(/(?:Contact Email|Email):\s*([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/i);
-    if (emailMatch) contactEmail = emailMatch[1].trim();
+    if (emailMatch && !emailMatch[1].trim().toLowerCase().endsWith("@screww.in")) {
+      contactEmail = emailMatch[1].trim();
+    }
   }
 
   if (!budgetDisplay) {
@@ -134,16 +222,46 @@ export function parseJobBrief(
     if (budMatch) budgetDisplay = budMatch[1].trim();
   }
 
-  // Extract clean description text excluding the spec bullet section if formatted
-  let formattedBody = cleanDesc
-    .replace(/(?:📋\s*)?DETAILED PROJECT SPECIFICATIONS:[\s\S]*$/i, "")
-    .replace(/PROJECT BRIEF(?: - [^\n]+)?:[\s\S]*$/i, "")
+  // Extract clean description text strictly excluding the spec bullet section and technical metadata
+  const specSplit = cleanDesc.split(/(?:📋\s*)?(?:DETAILED\s+)?PROJECT\s+SPECIFICATIONS:|(?:📋\s*)?PROJECT\s+BRIEF(?: - [^\n]+)?:/i);
+  let formattedBody = (specSplit[0] || "").trim();
+
+  // Strip "Accepted Contractor Proposal\nTrade: ...\nScope: ..." wrapper if present
+  if (/Accepted Contractor Proposal/i.test(formattedBody)) {
+    const scopeMatch = formattedBody.match(/Scope:\s*([\s\S]*)/i);
+    if (scopeMatch && scopeMatch[1].trim()) {
+      formattedBody = scopeMatch[1].trim();
+    } else {
+      formattedBody = formattedBody
+        .replace(/Accepted Contractor Proposal/gi, "")
+        .replace(/Trade:[^\n]*/gi, "")
+        .replace(/Budget:[^\n]*/gi, "")
+        .replace(/City:[^\n]*/gi, "")
+        .replace(/Scope:/gi, "")
+        .trim();
+    }
+  }
+
+  // Strip "Homeowner Project Note:" prefix or surrounding quotes if present
+  formattedBody = formattedBody
+    .replace(/^(?:📝\s*)?(?:Homeowner\s+)?(?:Project\s+)?(?:Note|Scope|Description):\s*/i, "")
+    .replace(/^["']|["']$/g, "")
     .trim();
 
-  // If formattedBody became empty, use cleanDesc directly
-  if (!formattedBody) {
-    formattedBody = cleanDesc;
-  }
+  // Strip any orphan bullet lines (e.g. • Property:, • Layout:, etc.) that might remain
+  formattedBody = formattedBody
+    .split("\n")
+    .filter((line) => {
+      const trimmed = line.trim();
+      if (trimmed.startsWith("• ") || trimmed.startsWith("- ")) {
+        return !/^(?:•|-)\s*(?:Project Type|Property|Built-up Area|Layout|Services Required|Timeline|Site Location|Estimated Budget|Attached Photos|Attached Drawings|Contact Email|Location)/i.test(trimmed);
+      }
+      return true;
+    })
+    .join("\n")
+    .replace(/!\[.*?\]\([^\s)]+\)/g, "") // markdown images
+    .replace(/https?:\/\/[^\s)]+\/storage\/v1\/object\/public\/[^\s)]+/gi, "") // storage URLs
+    .trim();
 
   // Parse services
   const rawServices = job.trade_needed || "";
@@ -153,7 +271,7 @@ export function parseJobBrief(
     .filter(Boolean);
 
   const hasStructuredSpecs = Boolean(
-    propertyType || areaDisplay || layoutDisplay || timelineDisplay || locationDisplay || meta
+    propertyType || areaDisplay || layoutDisplay || timelineDisplay || locationDisplay || meta || (images && images.length > 0)
   );
 
   return {
@@ -164,8 +282,9 @@ export function parseJobBrief(
     timelineDisplay,
     locationDisplay,
     contactEmail,
-    budgetDisplay: budgetDisplay || job.budget_range || "Open to Quotes",
+    budgetDisplay: budgetDisplay || job.budget_range || undefined,
     services: servicesList.length > 0 ? servicesList : ["General Contractor"],
+    images,
     rawMeta: meta,
     hasStructuredSpecs,
   };
@@ -193,6 +312,7 @@ export function formatProjectBriefDescription(params: {
   budgetRange?: string;
   contactEmail?: string;
   selectedServices?: string[];
+  images?: string[];
 }): string {
   const {
     description,
@@ -212,18 +332,26 @@ export function formatProjectBriefDescription(params: {
     budgetRange,
     contactEmail,
     selectedServices,
+    images,
   } = params;
+
+  const sanitizedImages = (images || []).map(sanitizeImageUrl).filter(Boolean);
 
   const specs: string[] = [];
 
-  if (projectType) specs.push(`• Project Type: ${projectType}`);
-  if (propertyType) specs.push(`• Property: ${propertyType}`);
+  const propertyLabel = propertyType
+    ? projectType && projectType.toLowerCase() !== propertyType.toLowerCase()
+      ? `${propertyType} (${projectType})`
+      : propertyType
+    : projectType;
+
+  if (propertyLabel) specs.push(`• Property: ${propertyLabel}`);
   if (totalArea) specs.push(`• Built-up Area: ${totalArea} ${areaUnit}`);
 
   const layoutParts: string[] = [];
-  if (bedrooms) layoutParts.push(`${bedrooms} BHK`);
-  if (bathrooms) layoutParts.push(`${bathrooms} Baths`);
-  if (floors) layoutParts.push(`${floors} Floors`);
+  if (bedrooms) layoutParts.push(formatBedrooms(bedrooms));
+  if (bathrooms) layoutParts.push(formatBathrooms(bathrooms));
+  if (floors) layoutParts.push(formatFloors(floors));
   if (layoutParts.length > 0) specs.push(`• Layout: ${layoutParts.join(", ")}`);
 
   if (selectedServices && selectedServices.length > 0) {
@@ -243,13 +371,28 @@ export function formatProjectBriefDescription(params: {
   if (locParts.length > 0) specs.push(`• Site Location: ${locParts.join(", ")}`);
 
   if (budgetRange) specs.push(`• Estimated Budget: ${budgetRange}`);
-  if (contactEmail) specs.push(`• Contact Email: ${contactEmail}`);
+  if (contactEmail && !contactEmail.toLowerCase().endsWith("@screww.in")) specs.push(`• Contact Email: ${contactEmail}`);
 
-  let result = description.trim();
+  // Hidden/Masked photo links so raw backend Supabase tokens / storage URLs are never leaked in text
+  if (sanitizedImages.length > 0) {
+    const photoLinks = sanitizedImages.map((imgUrl, i) => {
+      const viewerUrl = typeof window !== "undefined" && window.location?.origin
+        ? `${window.location.origin}/projects?viewPhoto=${encodeURIComponent(imgUrl)}`
+        : imgUrl;
+      return `[📷 View Photo ${i + 1}](${viewerUrl})`;
+    });
+    specs.push(`• Attached Drawings & Photos: ${photoLinks.join(" | ")}`);
+  }
+
+  const cleanUserDesc = description.trim();
+  let result = "";
+
+  if (cleanUserDesc) {
+    result = `📝 Homeowner Project Note:\n"${cleanUserDesc}"\n\n`;
+  }
 
   if (specs.length > 0) {
-    const specBlock = `\n\nDETAILED PROJECT SPECIFICATIONS:\n${specs.join("\n")}`;
-    result = result ? `${result}${specBlock}` : `DETAILED PROJECT SPECIFICATIONS:\n${specs.join("\n")}`;
+    result += `📋 PROJECT SPECIFICATIONS:\n${specs.join("\n")}`;
   }
 
   // Embed clean JSON metadata comment for lossless retrieval
@@ -269,6 +412,7 @@ export function formatProjectBriefDescription(params: {
     budgetRange,
     contactEmail,
     selectedServices,
+    images: sanitizedImages.length > 0 ? sanitizedImages : undefined,
   };
 
   const metaTag = `\n<!-- BRIEF_META: ${JSON.stringify(meta)} -->`;

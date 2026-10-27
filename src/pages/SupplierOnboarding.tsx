@@ -9,6 +9,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { indianCities } from "@/data/seedData";
+import { createNotification } from "@/services/notificationService";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   Briefcase, ShieldCheck, ArrowRight, ArrowLeft,
@@ -121,7 +122,21 @@ const SupplierOnboarding = () => {
       // Update phone in main profile
       await supabase.from("profiles").update({ phone, location }).eq("id", user.id);
 
-      toast.success("Profile completed successfully! Welcome to SCREWW Suppliers.");
+      // Create in-app notification thanking the user for setting up their account
+      try {
+        await createNotification({
+          userId: user.id,
+          type: "general",
+          title: "Welcome to SCREWW!",
+          message: "Thank you for setting up your account! Your supplier profile is now active.",
+          link: "/supplier-dashboard",
+          data: { type: "supplier_setup_complete" },
+        });
+      } catch (e) {
+        console.warn("Could not create welcome notification:", e);
+      }
+
+      toast.success("Thank you for setting up your account! Welcome to SCREWW Suppliers.");
       navigate("/supplier-dashboard");
     } catch (error: any) {
       toast.error(error.message || "Something went wrong saving your profile.");

@@ -560,7 +560,7 @@ export default function SupplierDashboard() {
               {isLoadingMaterials ? (
                 <div className="py-20 text-center">
                   <Loader2 className="h-8 w-8 animate-spin text-primary mx-auto mb-2" />
-                  <p className="text-sm text-muted-foreground">Loading your inventory...</p>
+                  <p className="text-sm text-muted-foreground">Loading...</p>
                 </div>
               ) : materials.length > 0 ? (
                 <div className="divide-y">
@@ -724,7 +724,7 @@ export default function SupplierDashboard() {
               {isLoadingRequests ? (
                 <div className="py-20 text-center">
                   <Loader2 className="h-8 w-8 animate-spin text-primary mx-auto mb-2" />
-                  <p className="text-sm text-muted-foreground">Loading inquiries...</p>
+                  <p className="text-sm text-muted-foreground">Loading...</p>
                 </div>
               ) : requests.length > 0 ? (
                 <div className="divide-y">
@@ -742,8 +742,13 @@ export default function SupplierDashboard() {
                             </Badge>
                           </div>
                           <p className="text-sm text-muted-foreground">
-                            {request.customer_email}
-                            {request.customer_phone && <span className="ml-2 font-medium text-primary">• {request.customer_phone}</span>}
+                            {request.customer_email && !request.customer_email.toLowerCase().endsWith("@screww.in") && request.customer_email}
+                            {request.customer_phone && (
+                              <span className="font-medium text-primary">
+                                {request.customer_email && !request.customer_email.toLowerCase().endsWith("@screww.in") ? " • " : ""}
+                                {request.customer_phone}
+                              </span>
+                            )}
                           </p>
                           <p className="text-xs text-muted-foreground mt-1 italic">
                             Sent {new Date(request.created_at).toLocaleDateString()} at {new Date(request.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}

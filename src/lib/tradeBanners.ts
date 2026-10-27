@@ -1,26 +1,28 @@
 export const TRADE_BANNERS: Record<string, string> = {
-  electrician: "/screww/11.png",
-  carpenter: "/screww/8.png",
-  plumber: "/screww/9.png",
-  mason: "/screww/10.png",
-  painter: "/screww/14.png",
-  tiler: "/screww/13.png",
-  builder: "/screww/12.png",
-  contractor: "/screww/12.png",
-  general: "/screww/12.png",
-  interior: "/screww/15.png",
-  interior_designer: "/screww/15.png",
-  planner: "/screww/16.png",
-  architect: "/screww/16.png",
-  project_planner: "/screww/16.png",
+  electrician: "/screww/11.webp",
+  carpenter: "/screww/8.webp",
+  plumber: "/screww/9.webp",
+  mason: "/screww/10.webp",
+  painter: "/screww/14.webp",
+  tiler: "/screww/13.webp",
+  builder: "/screww/12.webp",
+  contractor: "/screww/12.webp",
+  general: "/screww/12.webp",
+  interior: "/screww/15.webp",
+  interior_designer: "/screww/15.webp",
+  planner: "/screww/16.webp",
+  architect: "/screww/16.webp",
+  project_planner: "/screww/16.webp",
 };
+
+export const DEFAULT_SCREWW_BANNER = "/screww-default-banner.svg";
 
 /**
  * Returns the trade-specific default banner based on trade or category name.
  * Strictly adheres to SCREWW homepage trade visual assets.
  */
 export const getDefaultTradeBanner = (tradeOrCategory?: string | null): string => {
-  if (!tradeOrCategory) return "/contr_1.png";
+  if (!tradeOrCategory) return DEFAULT_SCREWW_BANNER;
   const t = tradeOrCategory.toLowerCase().trim().replace(/[\s_-]+/g, "");
 
   if (t.includes("electr")) return TRADE_BANNERS.electrician;
@@ -33,7 +35,7 @@ export const getDefaultTradeBanner = (tradeOrCategory?: string | null): string =
   if (t.includes("plan") || t.includes("architect")) return TRADE_BANNERS.planner;
   if (t.includes("build") || t.includes("contract") || t.includes("civil")) return TRADE_BANNERS.builder;
 
-  return "/contr_1.png";
+  return DEFAULT_SCREWW_BANNER;
 };
 
 /**
@@ -90,4 +92,30 @@ export const normalizeCategoryToEnum = (tradeOrCategory?: string | null): ValidC
   if (t.includes("weld")) return "welder";
   if (t.includes("roof")) return "roofer";
   return "general";
+};
+
+export const getDefaultPricingForCategory = (category?: string) => {
+  const cat = (category || "").toLowerCase();
+  if (cat.includes("interior")) {
+    return { title: "Turnkey Interior Design", min: 250, max: 650, unit: "sq.ft" };
+  }
+  if (cat.includes("architect") || cat.includes("planner")) {
+    return { title: "Architectural Planning & 3D", min: 35, max: 80, unit: "sq.ft" };
+  }
+  if (cat.includes("electrician")) {
+    return { title: "Electrical Point & Wiring", min: 150, max: 350, unit: "point" };
+  }
+  if (cat.includes("plumber")) {
+    return { title: "Plumbing Installation & Piping", min: 200, max: 450, unit: "point" };
+  }
+  if (cat.includes("carpenter")) {
+    return { title: "Custom Woodwork & Carpentry", min: 280, max: 550, unit: "sq.ft" };
+  }
+  if (cat.includes("painter")) {
+    return { title: "Wall Painting & Surface Prep", min: 18, max: 40, unit: "sq.ft" };
+  }
+  if (cat.includes("mason") || cat.includes("tiler")) {
+    return { title: "Masonry & Tile Flooring", min: 45, max: 85, unit: "sq.ft" };
+  }
+  return { title: "Turnkey Construction", min: 1800, max: 2400, unit: "sq.ft" };
 };

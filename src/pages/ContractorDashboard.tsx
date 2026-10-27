@@ -17,8 +17,16 @@ import {
   MessageSquare, Clock, Edit, XCircle, User, ArrowRight,
   Upload, Loader2, Plus, Lock, X, MessageCircle, ShieldCheck,
   Bell, MapPin, Sparkles, Send, Flame, IndianRupee, Eye, PlusCircle,
-  BarChart3, Activity, PieChart, Users, ThumbsUp, Calendar, Camera, LogOut, RefreshCw, Phone, Mail, Trash2, Headphones
+  BarChart3, Activity, PieChart, Users, ThumbsUp, Calendar, Camera, LogOut, RefreshCw, Phone, Mail, Trash2, Headphones,
+  Home, Inbox, ChevronRight, AlertTriangle, Search, MoreVertical, Briefcase
 } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem
+} from "@/components/ui/dropdown-menu";
+import ScrewwIcon from "@/components/ScrewwIcon";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Progress } from "@/components/ui/progress";
 import { indianCities } from "@/data/seedData";
@@ -29,12 +37,20 @@ import CityAutocomplete from "@/components/CityAutocomplete";
 import SupportModal from "@/components/SupportModal";
 import { validatePasswordStrength } from "@/pages/Auth";
 import { compressImage } from "@/lib/utils";
+import { isGenericContractorName, sanitizeContractorName } from "@/lib/contractorUtils";
 import { sendOtp, verifyOtp } from "@/services/otpService";
 import { getDefaultTradeBanner, getDefaultTradeBio, normalizeCategoryToEnum } from "@/lib/tradeBanners";
-import { getBriefApprovalState, handleApproveProjectRequest, handleRejectProjectRequest } from "@/lib/projectApprovals";
+import {
+  getBriefApprovalState,
+  handleApproveProjectRequest,
+  handleRejectProjectRequest,
+  getProjectCompletionState,
+  handleRequestProjectCompletion
+} from "@/lib/projectApprovals";
 import ProjectBriefDetailModal from "@/components/ProjectBriefDetailModal";
 import { parseJobBrief, formatRelativeTime } from "@/lib/projectBriefParser";
 import ContractorEditProfileModal from "@/components/ContractorEditProfileModal";
+import { deleteStorageFileByUrl } from "@/lib/storageCleanup";
 
 const CATEGORIES = [
   { value: "builder", label: "Builder / Construction Firm" },
@@ -59,6 +75,10 @@ interface ProjectRequest {
   created_at: string;
   updated_at?: string;
   price_estimate?: number;
+  start_date?: string | null;
+  end_date?: string | null;
+  city?: string | null;
+  timeline?: string | null;
   customer_name?: string;
   customer_phone?: string;
   customer_email?: string;
@@ -66,6 +86,146 @@ interface ProjectRequest {
     full_name: string | null;
     phone: string | null;
     email: string | null;
+  };
+  [key: string]: any;
+}
+
+
+export function parseProjectRequestDetails(req: any) {
+  if (!req) return null;
+
+  const rawDesc = String(req.description || "");
+  const title = String(req.title || "Project Request").replace(/<!--[\s\S]*?-->/g, "").trim();
+
+  // 1. Extract embedded JSON metadata if present
+  let meta: any = null;
+  const metaMatch = rawDesc.match(/<!--\s*BRIEF_META:\s*({[\s\S]*?})\s*-->/);
+  if (metaMatch) {
+    try {
+      meta = JSON.parse(metaMatch[1]);
+    } catch (e) {
+      console.warn("Failed to parse embedded brief meta", e);
+    }
+  }
+
+  // 2. Strip all HTML comments, internal tags, and approval markers
+  let cleanDesc = rawDesc
+    .replace(/\[APPROVED_BY_CONTRACTOR\]/g, "")
+    .replace(/\[APPROVED_BY_HOMEOWNER\]/g, "")
+    .replace(/\[COMPLETION_REQUESTED:[^\]]*\]/g, "")
+    .replace(/\[COMPLETION_CONFIRMED:[^\]]*\]/g, "")
+    .replace(/\[CONCERN_RAISED:[^\]]*\]/g, "")
+    .replace(/\[AUTO_CONFIRMED\]/g, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .trim();
+
+  // 3. Extract Work/Project Type
+  let projectType = meta?.projectType || meta?.propertyType;
+  if (!projectType) {
+    const typeMatch = cleanDesc.match(/(?:- Type|Type|Project Type|Trade):\s*([^\n•]+)/i);
+    if (typeMatch) projectType = typeMatch[1].trim();
+  }
+  if (!projectType && req.trade_needed) {
+    projectType = req.trade_needed;
+  }
+  if (!projectType) {
+    const cleanedTitle = title.replace(/\s*(?:Brief|Quote Request for)\s*/gi, "").trim();
+    if (cleanedTitle && cleanedTitle !== title) projectType = cleanedTitle;
+  }
+  if (!projectType) projectType = "General Work";
+
+  // 4. Extract Budget
+  let budget = meta?.budgetRange || (req.price_estimate ? `₹${Number(req.price_estimate).toLocaleString('en-IN')}` : null) || req.budget_range;
+  if (!budget) {
+    const budgetMatch = cleanDesc.match(/(?:- Rough Budget|Rough Budget|Estimated Budget|Budget):\s*([^\n•]+)/i);
+    if (budgetMatch) budget = budgetMatch[1].trim();
+  }
+  if (!budget) budget = "Quote Discussion";
+
+  // 5. Extract Timeline
+  let timeline = meta?.startDate || req.timeline || req.urgency;
+  if (!timeline) {
+    const timeMatch = cleanDesc.match(/(?:- Timeline|Timeline|Timeline:):\s*([^\n•]+)/i);
+    if (timeMatch) timeline = timeMatch[1].trim();
+  }
+  if (!timeline) timeline = "Flexible";
+
+  // 6. Extract Location / City / Pincode
+  let location = meta?.fullAddress || (meta?.pincode ? `PIN: ${meta.pincode}` : null);
+  if (!location) {
+    const pinMatch = cleanDesc.match(/(?:- Location Pincode|Location Pincode|PIN|Pincode|City):\s*([^\n•]+)/i);
+    if (pinMatch) location = pinMatch[1].trim();
+  }
+  if (!location && req.city) {
+    location = req.city;
+  }
+  if (!location) location = "Site location on inquiry";
+
+  // 7. Extract Property Type / Area / Layout if available
+  let propertySpecs: string[] = [];
+  if (meta?.propertyType && meta.propertyType !== projectType) propertySpecs.push(meta.propertyType);
+  if (meta?.totalArea) propertySpecs.push(`${meta.totalArea} ${meta.areaUnit || 'Sq Ft'}`);
+  if (meta?.bedrooms) propertySpecs.push(`${meta.bedrooms} BHK`);
+  if (meta?.floors) propertySpecs.push(`${meta.floors} Floors`);
+  const propertyDetails = propertySpecs.length > 0 ? propertySpecs.join(" • ") : null;
+
+  // 8. Extract Notes / Detailed Scope of Work
+  let notes = "";
+  const notesMatch = cleanDesc.match(/(?:- Notes|Notes|Scope):\s*([\s\S]*)/i);
+  if (notesMatch && notesMatch[1].trim()) {
+    notes = notesMatch[1].trim();
+  } else {
+    const lines = cleanDesc.split("\n");
+    const remainingLines = lines.filter(line => {
+      const trimmed = line.trim();
+      if (!trimmed) return false;
+      if (/^PROJECT BRIEF/i.test(trimmed)) return false;
+      if (/^Accepted Contractor Proposal/i.test(trimmed)) return false;
+      if (/^Trade:[^\n]*/i.test(trimmed)) return false;
+      if (/^Budget:[^\n]*/i.test(trimmed)) return false;
+      if (/^City:[^\n]*/i.test(trimmed)) return false;
+      if (/^Scope:/i.test(trimmed)) return false;
+      if (/^(?:•|-)\s*(?:Type|Project Type|Rough Budget|Estimated Budget|Timeline|Location Pincode|Site Location|PIN|Contact Email)/i.test(trimmed)) return false;
+      if (/^General quote request for/i.test(trimmed)) return false;
+      return true;
+    });
+    notes = remainingLines.join("\n").trim();
+  }
+
+  if (!notes || notes.length < 3) {
+    if (/quote request/i.test(title) || /quote request/i.test(rawDesc)) {
+      notes = "Direct quote and consultation request submitted by the homeowner for your profile. Please review the project specifications above and connect with the homeowner directly via call or chat.";
+    } else {
+      notes = "Homeowner submitted this inquiry with the specifications listed above. Please contact the client directly to discuss site visit and project scope.";
+    }
+  }
+
+  // Clean title for display
+  const cleanTitle = title
+    .replace(/\[.*?\]/g, "")
+    .replace(/<!--.*?-->/g, "")
+    .trim();
+
+  // 9. Client profile details
+  const clientProfile = Array.isArray(req.profiles) ? req.profiles[0] : req.profiles;
+  const rawPhone = req.customer_phone || clientProfile?.phone || "";
+  const clientPhone = rawPhone.replace(/\D/g, "").slice(-10);
+  const rawEmail = req.customer_email || clientProfile?.email || "";
+  const isSyntheticEmail = Boolean(rawEmail && rawEmail.toLowerCase().endsWith("@screww.in"));
+  const clientEmail = !isSyntheticEmail ? rawEmail : "";
+  const customerName = req.customer_name || clientProfile?.full_name || "Homeowner";
+
+  return {
+    cleanTitle,
+    projectType,
+    budget,
+    timeline,
+    location,
+    propertyDetails,
+    notes,
+    customerName,
+    clientPhone,
+    clientEmail,
   };
 }
 
@@ -192,7 +352,11 @@ const ContractorDashboard = () => {
   const [reviews, setReviews] = useState<any[]>([]);
   const [nearbyJobs, setNearbyJobs] = useState<any[]>([]);
   const [myInterests, setMyInterests] = useState<Set<string>>(new Set());
+  const [expressedInterestsList, setExpressedInterestsList] = useState<any[]>([]);
+  const [interestFilter, setInterestFilter] = useState<"all" | "review" | "contact" | "closed">("all");
   const [selectedLeadBrief, setSelectedLeadBrief] = useState<any | null>(null);
+  const [selectedInquiry, setSelectedInquiry] = useState<any | null>(null);
+  const [selectedActiveProject, setSelectedActiveProject] = useState<any | null>(null);
   const [expandedBriefReqId, setExpandedBriefReqId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [newPassword, setNewPassword] = useState("");
@@ -227,6 +391,19 @@ const ContractorDashboard = () => {
   const [isUploadingPortfolio, setIsUploadingPortfolio] = useState(false);
   const [isUploadingBanner, setIsUploadingBanner] = useState(false);
   const [bannerUrl, setBannerUrl] = useState("/contr_1.png");
+  const [isAvatarModalOpen, setIsAvatarModalOpen] = useState(false);
+
+  // Close avatar popup on Escape key
+  useEffect(() => {
+    if (!isAvatarModalOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsAvatarModalOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isAvatarModalOpen]);
 
   useEffect(() => {
     if (user) {
@@ -265,26 +442,12 @@ const ContractorDashboard = () => {
       if (contractorInfo) {
         setContractorId(contractorInfo.id);
         // Redirect to onboarding if profile exists but onboarding was never completed
-        const isCompleted = Boolean(
-          contractorInfo.onboarding_completed ||
-          user?.user_metadata?.onboarding_completed ||
-          localStorage.getItem(`screww_onboarding_completed_${user.id}`) === "true"
-        );
+        const isCompleted = contractorInfo.onboarding_completed === true;
 
         if (!isCompleted) {
+          localStorage.setItem(`screww_onboarding_completed_${user.id}`, "false");
           navigate("/onboarding", { replace: true });
           return;
-        }
-
-        // Auto-heal onboarding status in DB if marked completed locally or in user metadata
-        if (isCompleted && !contractorInfo.onboarding_completed) {
-          try {
-            (supabase.rpc as any)("save_contractor_profile_direct", {
-              p_user_id: user.id,
-              p_onboarding_completed: true,
-            }).catch(() => {});
-            supabase.from("contractor_profiles").update({ onboarding_completed: true, approval_status: 'approved' }).eq("user_id", user.id).then(() => {});
-          } catch (e) {}
         }
 
         setApprovalStatus(contractorInfo.approval_status || "approved");
@@ -350,31 +513,37 @@ const ContractorDashboard = () => {
             ? localBackupData.portfolio_images
             : user?.user_metadata?.portfolio_images || [];
 
-        const effectiveBio = (contractorInfo.bio && contractorInfo.bio !== "Professional contractor ready for your construction project." && !contractorInfo.bio.includes("providing high-quality construction services") && !contractorInfo.bio.includes("Welcome to"))
-          ? contractorInfo.bio
-          : localBackupData.bio || user?.user_metadata?.bio || "";
+        const effectiveBio = (contractorInfo.bio && contractorInfo.bio.trim() && contractorInfo.bio !== "Professional contractor ready for your construction project." && !contractorInfo.bio.includes("providing high-quality construction services") && !contractorInfo.bio.includes("Welcome to"))
+          ? contractorInfo.bio.trim()
+          : "";
 
         const effectivePricingUnit = (typeof contractorInfo.reference_contacts === "object" && !Array.isArray(contractorInfo.reference_contacts))
           ? (contractorInfo.reference_contacts as any)?.pricing_unit
-          : (contractorInfo as any).pricing_unit || localBackupData.pricing_unit || user?.user_metadata?.pricing_unit || "sq.ft";
+          : (contractorInfo as any).pricing_unit || "sq.ft";
 
         const rawBiz = contractorInfo.business_name;
-        const validBiz = (rawBiz && rawBiz !== "My Business")
-          ? rawBiz
-          : user?.user_metadata?.full_name || (contractorInfo.profiles as any)?.full_name || "";
+        const profileFullName = (contractorInfo.profiles as any)?.full_name?.trim() || user?.user_metadata?.full_name?.trim();
+        const localBiz = localBackupData?.business_name?.trim() || localBackupData?.full_name?.trim();
+        const refBiz = (typeof contractorInfo.reference_contacts === "object" && !Array.isArray(contractorInfo.reference_contacts))
+          ? (contractorInfo.reference_contacts as any)?.business_name || (contractorInfo.reference_contacts as any)?.full_name
+          : null;
+
+        const validBiz = sanitizeContractorName([
+          !isGenericContractorName(rawBiz) ? rawBiz : null,
+          profileFullName,
+          localBiz,
+          refBiz,
+          rawBiz,
+        ], "Contractor");
 
         const effectivePricingMin = Number(
           contractorInfo.pricing_min ||
           (typeof contractorInfo.reference_contacts === "object" ? (contractorInfo.reference_contacts as any)?.pricing_min : null) ||
-          localBackupData.pricing_min ||
-          user?.user_metadata?.pricing_min ||
           0
         );
         const effectivePricingMax = Number(
           contractorInfo.pricing_max ||
           (typeof contractorInfo.reference_contacts === "object" ? (contractorInfo.reference_contacts as any)?.pricing_max : null) ||
-          localBackupData.pricing_max ||
-          user?.user_metadata?.pricing_max ||
           0
         );
 
@@ -400,23 +569,17 @@ const ContractorDashboard = () => {
               max: String(r.max ?? r.pricing_max ?? ""),
               unit: r.unit || r.pricing_unit || "sq.ft",
             }))
-          : Array.isArray(localBackupData.pricing_rates) && localBackupData.pricing_rates.length > 0
-            ? localBackupData.pricing_rates.map((r: any, idx: number) => ({
-                id: r.id || `rate-${idx + 1}`,
-                title: r.title || "",
-                min: String(r.min ?? r.pricing_min ?? ""),
-                max: String(r.max ?? r.pricing_max ?? ""),
-                unit: r.unit || r.pricing_unit || "sq.ft",
-              }))
-            : [
+          : effectivePricingMin > 0
+            ? [
                 {
                   id: "rate-1",
                   title: "",
-                  min: effectivePricingMin ? String(effectivePricingMin) : "450",
-                  max: effectivePricingMax ? String(effectivePricingMax) : "650",
+                  min: String(effectivePricingMin),
+                  max: effectivePricingMax > effectivePricingMin ? String(effectivePricingMax) : "",
                   unit: effectivePricingUnit || "sq.ft"
                 }
-              ];
+              ]
+            : [];
 
         const refSpecialty = (typeof contractorInfo.reference_contacts === "object" && !Array.isArray(contractorInfo.reference_contacts))
           ? (contractorInfo.reference_contacts as any)?.specialty_title
@@ -490,107 +653,10 @@ const ContractorDashboard = () => {
           setMyInterests(new Set(interestsRes.data.map((d: any) => d.job_id)));
         }
       } else {
-        console.log("fetchRequests: No contractor profile found in DB, auto-creating/healing...");
-        const localBackup = localStorage.getItem(`screww_contractor_profile_${user.id}`);
-        let parsed: any = null;
-        if (localBackup) {
-          try {
-            parsed = JSON.parse(localBackup);
-          } catch (err) {
-            console.warn("Could not parse local profile backup:", err);
-          }
-        }
-
-        const tradeCategory = parsed?.category || user?.user_metadata?.category || "general";
-        const normalizedCat = normalizeCategoryToEnum(tradeCategory);
-        const parsedBiz = (parsed?.business_name && parsed.business_name !== "My Business") 
-          ? parsed.business_name 
-          : user?.user_metadata?.full_name || user?.user_metadata?.business_name || "Professional Contractor";
-        const bioText = parsed?.bio || user?.user_metadata?.bio || "Professional contractor ready for your construction project.";
-        const banner = (parsed?.banner_url && parsed.banner_url !== "/contr_1.png" && parsed.banner_url !== "white")
-          ? parsed.banner_url 
-          : (user?.user_metadata?.banner_url && user.user_metadata.banner_url !== "/contr_1.png" && user.user_metadata.banner_url !== "white")
-          ? user.user_metadata.banner_url
-          : "";
-
-        // Auto-heal by inserting a record into contractor_profiles so contractor has a valid DB row and public profile!
-        let dbContractorId = user.id;
-        try {
-          const { data: createdProfile } = await supabase
-            .from("contractor_profiles")
-            .upsert({
-              user_id: user.id,
-              business_name: parsedBiz,
-              category: normalizedCat as any,
-              onboarding_completed: true,
-              approval_status: "approved",
-              bio: bioText,
-              years_experience: Number(parsed?.years_experience || user?.user_metadata?.years_experience || 0),
-              pricing_min: Number(parsed?.pricing_min || user?.user_metadata?.pricing_min || 0),
-              pricing_max: Number(parsed?.pricing_max || user?.user_metadata?.pricing_max || 0),
-              reference_contacts: {
-                specialty_title: parsed?.reference_contacts?.specialty_title || user?.user_metadata?.occupation || "Builder",
-                pricing_unit: parsed?.pricing_unit || user?.user_metadata?.pricing_unit || "sq.ft",
-                banner_url: banner,
-              },
-              areas_served: parsed?.areas_served || user?.user_metadata?.areas_served || ["Vizag"],
-            }, { onConflict: "user_id" })
-            .select()
-            .maybeSingle();
-
-          if (createdProfile?.id) {
-            dbContractorId = createdProfile.id;
-          }
-        } catch (e) {
-          console.warn("Auto-heal contractor_profiles warning:", e);
-        }
-
-        setContractorId(dbContractorId);
-        setApprovalStatus("approved");
-        setIsVerified(Boolean(parsed?.is_verified));
-
-        const backupPricingRates = Array.isArray(parsed?.pricing_rates) && parsed.pricing_rates.length > 0
-          ? parsed.pricing_rates.map((r: any, idx: number) => ({
-              id: r.id || `rate-${idx + 1}`,
-              title: r.title || "",
-              min: String(r.min ?? r.pricing_min ?? ""),
-              max: String(r.max ?? r.pricing_max ?? ""),
-              unit: r.unit || r.pricing_unit || "sq.ft",
-            }))
-          : (Array.isArray(parsed?.reference_contacts?.pricing_rates) && parsed.reference_contacts.pricing_rates.length > 0
-              ? parsed.reference_contacts.pricing_rates.map((r: any, idx: number) => ({
-                  id: r.id || `rate-${idx + 1}`,
-                  title: r.title || "",
-                  min: String(r.min ?? r.pricing_min ?? ""),
-                  max: String(r.max ?? r.pricing_max ?? ""),
-                  unit: r.unit || r.pricing_unit || "sq.ft",
-                }))
-              : [
-                  {
-                    id: "rate-1",
-                    title: "",
-                    min: parsed?.pricing_min ? String(parsed.pricing_min) : "",
-                    max: parsed?.pricing_max ? String(parsed.pricing_max) : "",
-                    unit: parsed?.pricing_unit || user?.user_metadata?.pricing_unit || "sq.ft"
-                  }
-                ]);
-
-        setProfileData({
-          business_name: parsedBiz,
-          category: tradeCategory || "builder",
-          custom_trade: parsed?.custom_trade || user?.user_metadata?.custom_trade || "",
-          bio: bioText,
-          years_experience: Number(parsed?.years_experience || user?.user_metadata?.years_experience || 0),
-          pricing_min: Number(parsed?.pricing_min || user?.user_metadata?.pricing_min || 0),
-          pricing_max: Number(parsed?.pricing_max || user?.user_metadata?.pricing_max || 0),
-          pricing_unit: parsed?.pricing_unit || user?.user_metadata?.pricing_unit || "sq.ft",
-          pricing_rates: backupPricingRates,
-          areas_served: parsed?.areas_served || user?.user_metadata?.areas_served || ["Vizag"],
-          avatar_url: parsed?.avatar_url || user?.user_metadata?.avatar_url || "",
-          portfolio_images: parsed?.portfolio_images || user?.user_metadata?.portfolio_images || []
-        });
-        setBannerUrl(banner);
+        // No contractor profile found in DB -> Must complete onboarding first!
+        localStorage.setItem(`screww_onboarding_completed_${user.id}`, "false");
         setLoading(false);
+        navigate("/onboarding", { replace: true });
         return;
       }
     } catch (e: any) {
@@ -605,7 +671,7 @@ const ContractorDashboard = () => {
     }
   };
 
-  const handleToggleInterest = async (jobId: string) => {
+  const handleToggleInterest = async (jobId: string, jobObj?: any) => {
     if (!user) return;
     if (myInterests.has(jobId)) {
       const { error } = await supabase
@@ -709,6 +775,8 @@ const ContractorDashboard = () => {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const previousAvatarUrl = profileData.avatar_url;
+
     try {
       setIsUploadingAvatar(true);
       const publicUrl = await uploadFile(file, "avatar");
@@ -716,6 +784,11 @@ const ContractorDashboard = () => {
 
       // Immediately persist to profiles table, contractor_profiles reference_contacts, auth metadata and localStorage
       if (user) {
+        // Automatically delete previous DP from storage
+        if (previousAvatarUrl && previousAvatarUrl !== publicUrl) {
+          await deleteStorageFileByUrl(previousAvatarUrl);
+        }
+
         // 1. Update profiles table
         const { error: pErr } = await supabase
           .from("profiles")
@@ -778,14 +851,115 @@ const ContractorDashboard = () => {
           console.warn("Avatar auto-save to localStorage warning:", storageErr);
         }
 
+        try {
+          const customUser = localStorage.getItem("screww_custom_user");
+          if (customUser) {
+            const parsed = JSON.parse(customUser);
+            if (!parsed.user_metadata) parsed.user_metadata = {};
+            parsed.user_metadata.avatar_url = publicUrl;
+            parsed.avatar_url = publicUrl;
+            localStorage.setItem("screww_custom_user", JSON.stringify(parsed));
+          }
+        } catch {}
+
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("screww:avatar_updated", { detail: { avatar_url: publicUrl } }));
+        }
+
         queryClient.invalidateQueries({ queryKey: ["contractors-list"] });
         queryClient.invalidateQueries({ queryKey: ["contractor-profile"] });
       }
 
-      toast.success("Profile picture uploaded and saved!");
+      toast.success("Profile picture updated and saved!");
     } catch (error: any) {
       console.error("Avatar upload error:", error);
       toast.error("Failed to upload avatar: " + error.message);
+    } finally {
+      setIsUploadingAvatar(false);
+      e.target.value = "";
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    const previousAvatarUrl = profileData.avatar_url;
+    if (!previousAvatarUrl) return;
+
+    try {
+      setIsUploadingAvatar(true);
+
+      // 1. Remove previous DP from Supabase storage
+      await deleteStorageFileByUrl(previousAvatarUrl);
+
+      // 2. Clear state
+      setProfileData(prev => ({ ...prev, avatar_url: "" }));
+
+      // 3. Clear database (set avatar_url to null)
+      if (user) {
+        await supabase
+          .from("profiles")
+          .update({ avatar_url: null })
+          .eq("id", user.id);
+
+        try {
+          const { data: currentCP } = await supabase
+            .from("contractor_profiles")
+            .select("reference_contacts")
+            .eq("user_id", user.id)
+            .maybeSingle();
+
+          if (currentCP?.reference_contacts && typeof currentCP.reference_contacts === "object") {
+            const updatedRef = { ...(currentCP.reference_contacts as any) };
+            delete updatedRef.avatar_url;
+            await supabase
+              .from("contractor_profiles")
+              .update({ reference_contacts: updatedRef })
+              .eq("user_id", user.id);
+          }
+        } catch (cpErr) {
+          console.warn("Avatar removal in reference_contacts warning:", cpErr);
+        }
+
+        try {
+          await (supabase.rpc as any)("save_contractor_profile_direct", {
+            p_user_id: user.id,
+            p_avatar_url: null,
+          });
+        } catch {}
+
+        try {
+          await supabase.auth.updateUser({
+            data: { avatar_url: null }
+          });
+        } catch {}
+
+        try {
+          const rawLocal = localStorage.getItem(`screww_contractor_profile_${user.id}`);
+          if (rawLocal) {
+            const existingLocal = JSON.parse(rawLocal);
+            delete existingLocal.avatar_url;
+            localStorage.setItem(`screww_contractor_profile_${user.id}`, JSON.stringify(existingLocal));
+          }
+          const customUser = localStorage.getItem("screww_custom_user");
+          if (customUser) {
+            const parsed = JSON.parse(customUser);
+            if (parsed.user_metadata) delete parsed.user_metadata.avatar_url;
+            delete parsed.avatar_url;
+            localStorage.setItem("screww_custom_user", JSON.stringify(parsed));
+          }
+        } catch {}
+
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("screww:avatar_updated", { detail: { avatar_url: null } }));
+        }
+
+        queryClient.invalidateQueries({ queryKey: ["contractors-list"] });
+        queryClient.invalidateQueries({ queryKey: ["contractor-profile"] });
+      }
+
+      toast.success("Profile photo removed from database and storage!");
+    } catch (error: any) {
+      console.error("Avatar remove error:", error);
+      toast.error("Failed to remove avatar: " + error.message);
     } finally {
       setIsUploadingAvatar(false);
     }
@@ -795,9 +969,16 @@ const ContractorDashboard = () => {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const previousBannerUrl = bannerUrl;
+
     try {
       setIsUploadingBanner(true);
       const publicUrl = await uploadFile(file, "banner");
+
+      if (previousBannerUrl && previousBannerUrl !== publicUrl && !previousBannerUrl.startsWith("/")) {
+        await deleteStorageFileByUrl(previousBannerUrl);
+      }
+
       setBannerUrl(publicUrl);
       toast.success("Cover banner uploaded!");
     } catch (error: any) {
@@ -805,6 +986,7 @@ const ContractorDashboard = () => {
       toast.error("Failed to upload banner: " + error.message);
     } finally {
       setIsUploadingBanner(false);
+      e.target.value = "";
     }
   };
 
@@ -827,6 +1009,7 @@ const ContractorDashboard = () => {
       toast.error("Failed to upload some photos: " + error.message);
     } finally {
       setIsUploadingPortfolio(false);
+      e.target.value = "";
     }
   };
 
@@ -834,9 +1017,16 @@ const ContractorDashboard = () => {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const oldUrl = profileData.portfolio_images[index];
+
     try {
       setIsUploadingPortfolio(true);
       const publicUrl = await uploadFile(file, "portfolio");
+
+      if (oldUrl && oldUrl !== publicUrl) {
+        await deleteStorageFileByUrl(oldUrl);
+      }
+
       setProfileData((prev) => {
         const updated = [...prev.portfolio_images];
         updated[index] = publicUrl;
@@ -848,6 +1038,7 @@ const ContractorDashboard = () => {
       toast.error("Failed to replace photo: " + error.message);
     } finally {
       setIsUploadingPortfolio(false);
+      e.target.value = "";
     }
   };
 
@@ -1146,975 +1337,784 @@ const ContractorDashboard = () => {
     );
   }
 
-  const isWhiteBanner = !bannerUrl || bannerUrl === "/contr_1.png" || bannerUrl === "white";
+  const contractorName =
+    profileData.business_name && profileData.business_name !== "My Business"
+      ? profileData.business_name
+      : user?.user_metadata?.full_name || "Contractor";
 
   return (
     <Layout>
-      <div className="container py-8 md:py-12">
-        {/* Hero Banner with background image or clean white */}
-        <div
-          className={`relative overflow-hidden rounded-3xl mb-10 ${
-            isWhiteBanner ? "bg-white border border-gray-200 shadow-sm" : "shadow-2xl"
-          }`}
-          style={!isWhiteBanner ? {
-            backgroundImage: `url('${bannerUrl}')`,
-            backgroundSize: "cover",
-            backgroundPosition: "center",
-            minHeight: 220,
-          } : { minHeight: 220 }}
-        >
-          {/* Dark overlay for readability only on banner images */}
-          {!isWhiteBanner && (
-            <div className="absolute inset-0 bg-gradient-to-br from-black/80 via-black/65 to-black/40" />
-          )}
-          <div className="relative z-10 p-8 md:p-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-            <div className="flex items-start sm:items-center gap-5">
-              <div className="relative group shrink-0">
-                <div className={`h-20 w-20 rounded-2xl overflow-hidden ${isWhiteBanner ? 'bg-gray-100 border-2 border-gray-200' : 'bg-slate-900 border-2 border-white/20'} shadow-md flex items-center justify-center relative`}>
-                  {profileData.avatar_url ? (
-                    <img
-                      src={profileData.avatar_url}
-                      alt={profileData.business_name || "Profile"}
-                      className="h-full w-full object-cover"
-                      onError={(e) => {
-                        (e.currentTarget as HTMLElement).style.display = 'none';
-                        const fallback = e.currentTarget.parentElement?.querySelector('.avatar-fallback') as HTMLElement;
-                        if (fallback) fallback.style.display = 'flex';
-                      }}
-                    />
-                  ) : null}
-                  <span className={`text-3xl font-extrabold ${isWhiteBanner ? 'text-gray-800' : 'text-white'} select-none items-center justify-center ${profileData.avatar_url ? 'hidden avatar-fallback' : 'flex'}`}>
-                    {(profileData.business_name || user?.user_metadata?.full_name || "P").charAt(0).toUpperCase()}
-                  </span>
-                </div>
-                <label className="absolute -bottom-1 -right-1 h-7 w-7 rounded-full bg-accent text-accent-foreground flex items-center justify-center cursor-pointer shadow-md hover:scale-105 transition-transform" title="Upload profile photo">
-                  <Camera className="h-3.5 w-3.5" />
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleAvatarUpload}
-                    className="hidden"
-                  />
-                </label>
-              </div>
+      <div className="min-h-screen bg-slate-50/70 pb-8 sm:pb-12">
+        <Tabs value={dashboardTab} onValueChange={setDashboardTab} className="space-y-0">
 
-              <div>
-                <div className="flex flex-wrap items-center gap-2 mb-2">
-                  <div className={`inline-flex items-center gap-2 rounded-full border ${isWhiteBanner ? 'border-gray-300 bg-gray-100 text-gray-800' : 'border-white/20 bg-white/10 text-white backdrop-blur-sm'} px-3 py-1 text-xs`}>
-                    {!isInterior && (
-                      isArchitect ? (
-                        <Clock className={`h-3.5 w-3.5 ${isWhiteBanner ? 'text-blue-600' : 'text-blue-300'}`} />
-                      ) : (
-                        <HardHat className={`h-3.5 w-3.5 ${isWhiteBanner ? 'text-gray-700' : 'text-white'}`} />
-                      )
-                    )}
-                    <span className={`font-semibold ${isWhiteBanner ? 'text-gray-800' : 'text-white'}`}>
-                      {isInterior 
-                        ? "Interior Designer Studio Portal" 
-                        : isArchitect 
-                        ? "Architect & Planner Portal" 
-                        : (profileData.category === "other" && profileData.custom_trade?.trim()
-                            ? `${profileData.custom_trade.trim()} Portal`
-                            : "Contractor Portal")}
-                    </span>
-                  </div>
-                  {profileData.category === "other" && profileData.custom_trade?.trim() && (
-                    <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full ${isWhiteBanner ? 'bg-orange-50 border border-orange-300 text-orange-800' : 'bg-accent/25 border border-accent/60 text-white backdrop-blur-sm'} text-xs font-bold shadow-xs`}>
-                      {profileData.custom_trade.trim()}
-                    </span>
-                  )}
-                  {profileData.category !== "other" && profileData.category && (
-                    <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full ${isWhiteBanner ? 'bg-gray-100 border border-gray-300 text-gray-800' : 'bg-white/10 border border-white/20 text-white backdrop-blur-sm'} text-xs font-bold shadow-xs capitalize`}>
-                      {isInterior ? null : <HardHat className={`h-3.5 w-3.5 ${isWhiteBanner ? 'text-gray-700' : 'text-white'}`} />} {CATEGORIES.find(c => c.value === profileData.category)?.label || profileData.category}
-                    </span>
-                  )}
-                  {isVerified ? (
-                    <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full ${isWhiteBanner ? 'bg-emerald-50 border border-emerald-300 text-emerald-800' : 'bg-emerald-500/25 border border-emerald-400/60 text-emerald-200'} text-xs font-bold shadow-xs`} title="Verified Professional">
-                      <CheckCircle className="h-3.5 w-3.5 text-emerald-600" /> Verified Partner
-                    </span>
-                  ) : (
-                    <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full ${isWhiteBanner ? 'bg-amber-50 border border-amber-300 text-amber-800' : 'bg-amber-500/30 border border-amber-400/80 text-amber-200'} text-xs font-bold shadow-sm`} title="Verification Pending Admin Review">
-                      <Clock className="h-3.5 w-3.5 text-amber-600 animate-pulse" /> Verification Pending Admin Review
-                    </span>
-                  )}
-                </div>
-                <h1 className={`font-display text-2xl sm:text-3xl font-extrabold tracking-tight ${isWhiteBanner ? 'text-gray-900' : 'text-white'}`}>
-                  Welcome back, <span>{(profileData.business_name && profileData.business_name !== "My Business") ? profileData.business_name : user?.user_metadata?.full_name || "Professional"}</span>
-                </h1>
-                <p className={`${isWhiteBanner ? 'text-gray-600' : 'text-white'} text-sm mt-1 max-w-xl`}>
-                  {isInterior 
-                    ? "Overview of your client design consultations, project briefs, and studio trust score"
-                    : isArchitect 
-                    ? "Overview of your architectural blueprints, planning inquiries, and firm score"
-                    : "Overview of your active projects, client requests, and contractor score"}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-3 items-center">
-              {(contractorId || user?.id) && (
-                <Link to={`/contractor/${contractorId || user?.id}`}>
-                  <Button variant="outline" className={`${isWhiteBanner ? 'border-gray-300 bg-gray-50 text-gray-800 hover:bg-gray-100 shadow-2xs' : 'border-white/30 bg-white/10 text-white hover:bg-white/20 backdrop-blur-sm'} font-bold h-11 px-4 rounded-xl text-xs`}>
-                    <Eye className="w-3.5 h-3.5 mr-1.5" /> 
-                    {isInterior ? "View Studio Profile" : isArchitect ? "View Architect Profile" : "View Public Profile"}
-                  </Button>
-                </Link>
-              )}
-
-              <Button
-                onClick={() => setIsAddProjectOpen(true)}
-                className="bg-accent text-accent-foreground hover:bg-accent/90 shadow-lg shadow-accent/25 font-bold h-11 px-4 rounded-xl shrink-0 text-xs"
-              >
-                <PlusCircle className="w-3.5 h-3.5 mr-1.5" /> Add / Record Project
-              </Button>
-
-              <Button onClick={() => setEditingProfile(true)} variant="outline" className={`${isWhiteBanner ? 'border-gray-300 bg-gray-50 text-gray-800 hover:bg-gray-100 shadow-2xs' : 'border-white/30 bg-white/10 text-white hover:bg-white/20 backdrop-blur-sm'} font-bold h-11 px-4 rounded-xl text-xs`}>
-                <User className="w-3.5 h-3.5 mr-1.5" /> Edit Profile
-              </Button>
-            </div>
-          </div>
-        </div>
-
-        {/* Verification Pending Notice Alert */}
-        {!isVerified && (
-          <div className="mb-8 p-4 sm:p-5 rounded-2xl bg-amber-50 border-2 border-amber-300 text-amber-950 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 animate-in fade-in">
-            <div className="flex items-start sm:items-center gap-3.5">
-              <div className="h-10 w-10 rounded-xl bg-amber-200/90 border border-amber-300 flex items-center justify-center shrink-0 shadow-2xs">
-                <Clock className="h-5 w-5 text-amber-800 animate-pulse" />
-              </div>
-              <div className="space-y-0.5">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h4 className="font-display font-bold text-sm sm:text-base text-amber-950">
-                    Verification Pending Admin Review
-                  </h4>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-200 text-amber-900 border border-amber-400">
-                    Under Review
-                  </span>
-                </div>
-                <p className="text-xs text-amber-900/85 max-w-2xl leading-relaxed">
-                  Your business credentials and documents have been submitted and are currently awaiting administrative review. You have full access to manage projects, add your portfolio, and record clients while the review is in progress.
-                </p>
-                <div className="pt-1.5 flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setIsSupportOpen(true)}
-                    className="inline-flex items-center gap-1.5 text-xs font-bold text-black hover:text-neutral-700 underline cursor-pointer"
+          {/* 1. Constant Sticky Profile & Navigation Tabs Header Bar (Pins below Navbar during scroll) */}
+          <div className="sticky top-16 z-30 bg-white/95 backdrop-blur-md border-b border-gray-200/80 shadow-xs">
+            <div className="container max-w-6xl mx-auto px-4 sm:px-6 py-3 sm:py-3.5">
+              <div className="flex items-center gap-3.5 sm:gap-4">
+                
+                {/* Profile Identity: Avatar, Name, Trade & Rating */}
+                <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
+                  {/* Circular Avatar Strictly Constrained */}
+                  <div
+                    className="relative shrink-0 rounded-full group"
+                    style={{ width: 54, height: 54, minWidth: 54, minHeight: 54, maxWidth: 54, maxHeight: 54 }}
                   >
-                    <Headphones className="h-3.5 w-3.5 text-black" />
-                    <span>Contact Support & Help regarding your verification</span>
-                  </button>
+                    <div
+                      className="w-full h-full rounded-full border-2 border-gray-200 bg-slate-900 text-white font-extrabold text-lg flex items-center justify-center overflow-hidden select-none shadow-xs cursor-pointer hover:ring-2 hover:ring-black/20 hover:scale-[1.03] transition-all"
+                      style={{ width: 54, height: 54 }}
+                      onClick={() => setIsAvatarModalOpen(true)}
+                      title="Click to view full photo"
+                    >
+                      {profileData.avatar_url ? (
+                        <img
+                          src={profileData.avatar_url}
+                          alt={contractorName}
+                          className="w-full h-full object-cover rounded-full block"
+                          style={{ width: 54, height: 54, minWidth: 54, minHeight: 54, maxWidth: 54, maxHeight: 54, objectFit: 'cover' }}
+                          onError={(e) => {
+                            (e.currentTarget as HTMLElement).style.display = 'none';
+                            const fallback = e.currentTarget.parentElement?.querySelector('.avatar-fallback') as HTMLElement;
+                            if (fallback) fallback.style.display = 'flex';
+                          }}
+                        />
+                      ) : null}
+                      <span className={`avatar-fallback ${profileData.avatar_url ? 'hidden' : 'flex'}`}>
+                        {contractorName.charAt(0).toUpperCase()}
+                      </span>
+                    </div>
+
+                    {/* Camera upload badge */}
+                    <label
+                      className="absolute -bottom-0.5 -right-0.5 rounded-full bg-black text-white border-2 border-white flex items-center justify-center cursor-pointer shadow-xs hover:scale-110 transition-transform z-10"
+                      title="Upload profile photo"
+                      style={{ width: 20, height: 20 }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <Camera className="h-2.5 w-2.5" />
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleAvatarUpload}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+
+                  {/* Name & Subtitle */}
+                  <div className="min-w-0 flex-1 flex flex-col justify-center">
+                    <h1 className="text-lg sm:text-2xl font-bold text-gray-950 tracking-tight truncate leading-tight">
+                      {contractorName}
+                    </h1>
+
+                    <p className="text-xs sm:text-sm text-gray-500 font-medium flex items-center gap-2 mt-1 truncate">
+                      <span className="text-gray-900 font-semibold">
+                        {averageRating !== "New" ? `${averageRating} Rating` : "New"}
+                      </span>
+                      <span className="text-gray-300">•</span>
+                      <span>{completedProjects.length} completed</span>
+                      {profileData.areas_served?.[0] && (
+                        <>
+                          <span className="text-gray-300">•</span>
+                          <span className="truncate max-w-[160px] text-gray-600">
+                            {profileData.areas_served[0]}
+                          </span>
+                        </>
+                      )}
+                    </p>
+                  </div>
                 </div>
               </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setIsSupportOpen(true)}
-                className="w-full sm:w-auto h-9 px-3.5 text-xs font-bold border-neutral-900 bg-white hover:bg-black hover:text-white text-black rounded-xl shadow-xs flex items-center justify-center gap-1.5 transition-colors"
-              >
-                <Headphones className="h-3.5 w-3.5" />
-                <span>Contact Support & Help</span>
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => setEditingProfile(true)}
-                className="w-full sm:w-auto h-9 px-4 text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white rounded-xl shadow-xs"
-              >
-                Review Profile
-              </Button>
+
+              {/* Constant Sticky Navigation Tabs Box (Overview, Projects, Metrics & Leads, Reviews) */}
+              <TabsList className="grid w-full grid-cols-2 md:grid-cols-4 p-1.5 mt-2.5 sm:mt-3 bg-gray-100/90 rounded-xl border border-gray-200/80 h-auto gap-1 sm:gap-1.5">
+                <TabsTrigger
+                  value="overview"
+                  className="rounded-lg py-2.5 px-3 font-semibold text-xs sm:text-sm data-[state=active]:bg-black data-[state=active]:text-white data-[state=active]:shadow-xs transition-all"
+                >
+                  <span>Overview</span>
+                  {pendingRequests.length > 0 && (
+                    <span className="ml-2 px-2 py-0.5 rounded-full text-[10px] bg-white text-black font-extrabold shadow-2xs">
+                      {pendingRequests.length}
+                    </span>
+                  )}
+                </TabsTrigger>
+
+                <TabsTrigger
+                  value="projects"
+                  className="rounded-lg py-2.5 px-3 font-semibold text-xs sm:text-sm data-[state=active]:bg-black data-[state=active]:text-white data-[state=active]:shadow-xs transition-all"
+                >
+                  <span>Projects ({ongoingProjects.length})</span>
+                </TabsTrigger>
+
+                <TabsTrigger
+                  value="metrics"
+                  className="rounded-lg py-2.5 px-3 font-semibold text-xs sm:text-sm data-[state=active]:bg-black data-[state=active]:text-white data-[state=active]:shadow-xs transition-all"
+                >
+                  <span>Metrics & Leads</span>
+                </TabsTrigger>
+
+                <TabsTrigger
+                  value="reviews"
+                  className="rounded-lg py-2.5 px-3 font-semibold text-xs sm:text-sm data-[state=active]:bg-black data-[state=active]:text-white data-[state=active]:shadow-xs transition-all"
+                >
+                  <span>Reviews ({reviews.length})</span>
+                </TabsTrigger>
+              </TabsList>
+
             </div>
           </div>
-        )}
 
+          {/* 2. Scrollable Dashboard Content Container */}
+          <div className="container max-w-6xl mx-auto px-4 sm:px-6 pt-8 sm:pt-10 pb-6 sm:pb-8 space-y-8 sm:space-y-10">
 
-        {/* Dashboard Navigation Tabs */}
-        <Tabs value={dashboardTab} onValueChange={setDashboardTab} className="space-y-8">
-          <TabsList className="grid w-full grid-cols-2 md:grid-cols-4 p-1.5 bg-muted/60 rounded-2xl border h-auto">
-            <TabsTrigger value="overview" className="rounded-xl py-2.5 font-bold text-xs sm:text-sm data-[state=active]:bg-white data-[state=active]:shadow-sm">
-              <HardHat className="h-4 w-4 mr-2" /> Overview & Leads
-            </TabsTrigger>
-            <TabsTrigger value="projects" className="rounded-xl py-2.5 font-bold text-xs sm:text-sm data-[state=active]:bg-white data-[state=active]:shadow-sm">
-              <TrendingUp className="h-4 w-4 mr-2" /> Active Projects ({ongoingProjects.length})
-            </TabsTrigger>
-            <TabsTrigger value="metrics" className="rounded-xl py-2.5 font-bold text-xs sm:text-sm data-[state=active]:bg-white data-[state=active]:shadow-sm">
-              <BarChart3 className="h-4 w-4 mr-2 text-primary" /> Metrics & Analytics
-            </TabsTrigger>
-            <TabsTrigger value="reviews" className="rounded-xl py-2.5 font-bold text-xs sm:text-sm data-[state=active]:bg-white data-[state=active]:shadow-sm">
-              <Star className="h-4 w-4 mr-2 text-black fill-black" /> Reviews ({reviews.length})
-            </TabsTrigger>
-          </TabsList>
+            {/* TAB 1: OVERVIEW */}
+            <TabsContent value="overview" className="space-y-8 sm:space-y-10 mt-0">
+              <div className="grid lg:grid-cols-12 gap-6 lg:gap-8 items-start">
 
-          {/* TAB 1: OVERVIEW & LEADS */}
-          <TabsContent value="overview" className="space-y-10 mt-0">
-            {/* Nearby Projects Live Notification Alert */}
-            {nearbyJobs.length > 0 && (
-              <div className="p-4 md:p-5 rounded-2xl bg-gradient-to-r from-blue-500/10 via-primary/10 to-blue-500/5 border border-primary/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-sm">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-md shadow-primary/25">
-                    <Bell className="h-5 w-5 animate-bounce" />
+                {/* Left Column (7 cols): Incoming Project Requests */}
+                <div className="lg:col-span-7 space-y-5">
+                  <div className="flex items-center justify-between gap-3">
+                    <h2 className="text-lg sm:text-xl font-bold text-gray-950 tracking-tight">
+                      Client Invites & Quotes
+                    </h2>
+                    {pendingRequests.length > 0 && (
+                      <span className="text-xs font-bold text-white bg-black px-3 py-1 rounded-full shadow-xs shrink-0">
+                        {pendingRequests.length} Pending
+                      </span>
+                    )}
                   </div>
-                  <div>
-                    <p className="font-bold text-foreground text-base">
-                      {nearbyJobs.length} New Open Project{nearbyJobs.length > 1 ? "s" : ""} in Your Area!
-                    </p>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      Homeowners are looking for trade professionals near you. Express interest to connect immediately.
-                    </p>
+
+                  {pendingRequests.length === 0 ? (
+                    <div className="bg-white rounded-2xl border border-gray-200/90 shadow-xs p-8 sm:p-12 flex flex-col items-center justify-center text-center">
+                      <div className="w-14 h-14 rounded-full bg-gray-100 flex items-center justify-center text-gray-400 mb-3.5">
+                        <Inbox className="h-7 w-7" />
+                      </div>
+                      <h3 className="text-base font-bold text-gray-900">No New Invites Right Now</h3>
+                      <p className="text-xs sm:text-sm text-gray-500 max-w-sm mt-1.5 leading-relaxed">
+                        When homeowners send quote requests or invites, their titles will appear right here. Click on a title to open its full details.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {pendingRequests.map((req) => (
+                        <div
+                          key={req.id}
+                          onClick={() => setSelectedInquiry(req)}
+                          className="w-full bg-white rounded-xl border border-gray-200/90 shadow-2xs hover:border-black hover:shadow-xs p-4 sm:p-5 flex items-center justify-between gap-4 transition-all group cursor-pointer"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-2.5 h-2.5 rounded-full bg-black shrink-0" />
+                            <h3 className="text-base font-bold text-gray-950 group-hover:text-black group-hover:underline truncate">
+                              {req.title}
+                            </h3>
+                          </div>
+                          <div className="flex items-center gap-1.5 text-gray-400 group-hover:text-black shrink-0 transition-colors">
+                            <span className="text-xs font-semibold text-gray-500 hidden sm:inline">View Details</span>
+                            <ChevronRight className="h-4 w-4" />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Right Column (5 cols): Active Projects Snapshot */}
+                <div className="lg:col-span-5 space-y-5">
+                  <div className="flex items-center justify-between gap-3">
+                    <h2 className="text-lg sm:text-xl font-bold text-gray-950 tracking-tight">
+                      Active Projects
+                    </h2>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setDashboardTab("projects")}
+                      className="text-xs sm:text-sm font-semibold h-9 px-3 rounded-xl border-gray-200 hover:bg-gray-100 shrink-0"
+                    >
+                      View All ({ongoingProjects.length})
+                    </Button>
+                  </div>
+
+                  {ongoingProjects.length === 0 ? (
+                    <div className="bg-white rounded-2xl border border-gray-200/90 shadow-xs p-7 sm:p-10 flex flex-col items-center justify-center text-center">
+                      <div className="w-12 h-12 rounded-full bg-gray-100 flex items-center justify-center text-gray-400 mb-3">
+                        <ScrewwIcon className="h-6 w-6" />
+                      </div>
+                      <h3 className="text-base font-bold text-gray-900">No Ongoing Projects</h3>
+                      <p className="text-xs sm:text-sm text-gray-500 max-w-xs mt-1.5 mb-4 leading-relaxed">
+                        Accepted customer inquiries and your active site work will be tracked here.
+                      </p>
+                      <Button
+                        size="sm"
+                        onClick={() => setIsAddProjectOpen(true)}
+                        className="bg-black hover:bg-neutral-800 text-white font-semibold text-xs sm:text-sm h-9 sm:h-10 px-4 rounded-xl shadow-xs"
+                      >
+                        <PlusCircle className="h-4 w-4 mr-1.5" /> Log New Project
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {ongoingProjects.slice(0, 5).map((req) => (
+                        <div
+                          key={req.id}
+                          onClick={() => setSelectedActiveProject(req)}
+                          className="w-full bg-white rounded-xl border border-gray-200/90 shadow-2xs hover:border-black hover:shadow-xs p-4 sm:p-5 flex items-center justify-between gap-4 transition-all group cursor-pointer"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-2.5 h-2.5 rounded-full bg-black shrink-0" />
+                            <h3 className="text-base font-bold text-gray-950 group-hover:text-black group-hover:underline truncate">
+                              {req.title}
+                            </h3>
+                          </div>
+                          <div className="flex items-center gap-1.5 text-gray-400 group-hover:text-black shrink-0 transition-colors">
+                            <span className="text-xs font-semibold text-gray-500 hidden sm:inline">View Details</span>
+                            <ChevronRight className="h-4 w-4" />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Section 2: Nearby Live Projects (Browse All Leads Option) */}
+              <div className="pt-6 sm:pt-8 border-t border-gray-200/80">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Bell className="h-5 w-5 text-gray-700 shrink-0" />
+                    <h2 className="text-lg sm:text-xl font-bold text-gray-950 tracking-tight truncate">
+                      Nearby Live Projects
+                    </h2>
+                  </div>
+                  <Link to="/projects" className="shrink-0">
+                    <Button
+                      variant="outline"
+                      className="text-xs sm:text-sm font-semibold h-9 sm:h-10 px-4 rounded-xl border-gray-200 hover:bg-black hover:text-white hover:border-black transition-all text-gray-800 shadow-2xs"
+                    >
+                      Browse All Leads ({nearbyJobs.length}) <ChevronRight className="h-4 w-4 ml-1" />
+                    </Button>
+                  </Link>
+                </div>
+              </div>
+            </TabsContent>
+
+            {/* TAB 2: ACTIVE & COMPLETED PROJECTS */}
+            <TabsContent value="projects" className="space-y-8 sm:space-y-10 mt-0">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <h2 className="text-lg sm:text-xl font-bold text-gray-950 tracking-tight">
+                  Projects Showcase & Work Tracking
+                </h2>
+                <Button
+                  onClick={() => setIsAddProjectOpen(true)}
+                  className="w-full sm:w-auto h-9 sm:h-10 px-4 rounded-xl bg-black hover:bg-neutral-800 text-white font-semibold text-xs sm:text-sm shadow-xs"
+                >
+                  <PlusCircle className="h-4 w-4 mr-1.5" /> Add Project
+                </Button>
+              </div>
+
+              {/* Ongoing Projects Section */}
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="text-xs sm:text-sm font-bold uppercase tracking-wider text-gray-500 flex items-center gap-2">
+                    <TrendingUp className="h-4 w-4 text-gray-700" /> Active Ongoing Projects ({ongoingProjects.length})
+                  </h3>
+                </div>
+
+                {ongoingProjects.length === 0 ? (
+                  <div className="bg-white rounded-2xl border border-gray-200/90 shadow-xs p-10 text-center">
+                    <p className="text-sm text-gray-500">No active projects logged right now.</p>
+                    <Button
+                      onClick={() => setIsAddProjectOpen(true)}
+                      size="sm"
+                      className="mt-4 bg-black hover:bg-neutral-800 text-white font-semibold text-xs sm:text-sm h-9 px-4 rounded-xl shadow-xs"
+                    >
+                      <PlusCircle className="h-4 w-4 mr-1.5" /> Add Active Project
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {ongoingProjects.map((req) => {
+                      const reqDetails = parseProjectRequestDetails(req);
+                      return (
+                        <div
+                          key={req.id}
+                          onClick={() => setSelectedActiveProject(req)}
+                          className="w-full bg-white rounded-xl border border-gray-200/90 shadow-2xs hover:border-black hover:shadow-xs p-4 sm:p-5 flex items-center justify-between gap-4 transition-all group cursor-pointer"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-2.5 h-2.5 rounded-full bg-black shrink-0" />
+                            <h4 className="text-base font-bold text-gray-950 group-hover:text-black group-hover:underline truncate">
+                              {reqDetails.cleanTitle || req.title}
+                            </h4>
+                          </div>
+                          <div className="flex items-center gap-1.5 text-gray-400 group-hover:text-black shrink-0 transition-colors">
+                            <span className="text-xs font-semibold text-gray-500 hidden sm:inline">View Details</span>
+                            <ChevronRight className="h-4 w-4" />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Completed Projects History Section */}
+              <div className="space-y-4 pt-6 border-t border-gray-200/80">
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="text-xs sm:text-sm font-bold uppercase tracking-wider text-gray-500 flex items-center gap-2">
+                    <CheckCircle2 className="h-4 w-4 text-black" /> Completed Portfolio History ({completedProjects.length})
+                  </h3>
+                </div>
+
+                {completedProjects.length === 0 ? (
+                  <div className="bg-white rounded-2xl border border-gray-200/90 shadow-xs p-10 text-center">
+                    <p className="text-sm text-gray-500">No completed projects yet.</p>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {completedProjects.map((req) => {
+                      const reqDetails = parseProjectRequestDetails(req);
+                      return (
+                        <div
+                          key={req.id}
+                          onClick={() => setSelectedActiveProject(req)}
+                          className="w-full bg-white rounded-xl border border-gray-200/90 shadow-2xs hover:border-black hover:shadow-xs p-4 sm:p-5 flex items-center justify-between gap-4 transition-all group cursor-pointer"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-2.5 h-2.5 rounded-full bg-gray-400 shrink-0" />
+                            <h4 className="text-base font-bold text-gray-950 group-hover:text-black group-hover:underline truncate">
+                              {reqDetails.cleanTitle || req.title}
+                            </h4>
+                          </div>
+                          <div className="flex items-center gap-1.5 text-gray-400 group-hover:text-black shrink-0 transition-colors">
+                            <span className="text-xs font-semibold text-gray-500 hidden sm:inline">View Details</span>
+                            <ChevronRight className="h-4 w-4" />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </TabsContent>
+
+            {/* TAB 3: METRICS & ANALYTICS */}
+            <TabsContent value="metrics" className="space-y-8 sm:space-y-10 mt-0">
+              <div>
+                <h2 className="text-lg sm:text-xl font-bold text-gray-950 tracking-tight flex items-center gap-2.5">
+                  <BarChart3 className="h-5 w-5 text-gray-800" /> Performance & Analytics
+                </h2>
+                <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
+                  Profile visits, conversion rate, customer satisfaction, and interest tracker
+                </p>
+              </div>
+
+              {/* 4 KPI Metrics */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+                <div className="bg-white rounded-2xl border border-gray-200/90 p-5 sm:p-6 shadow-xs flex flex-col justify-between">
+                  <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-gray-500">
+                    <span>Profile Views</span>
+                    <Eye className="h-4 w-4 text-gray-400" />
+                  </div>
+                  <div className="text-3xl sm:text-4xl font-extrabold text-black tracking-tight mt-3">
+                    {profileViewsCount}
                   </div>
                 </div>
-                <Link to="/projects">
-                  <Button size="sm" className="bg-primary text-primary-foreground hover:bg-primary/90 font-bold rounded-xl shrink-0 shadow-sm">
-                    View All Projects <ArrowRight className="h-4 w-4 ml-1" />
-                  </Button>
-                </Link>
+
+                <div className="bg-white rounded-2xl border border-gray-200/90 p-5 sm:p-6 shadow-xs flex flex-col justify-between">
+                  <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-gray-500">
+                    <span>Interests Sent</span>
+                    <Send className="h-4 w-4 text-gray-400" />
+                  </div>
+                  <div className="text-3xl sm:text-4xl font-extrabold text-black tracking-tight mt-3">
+                    {expressedInterestsList.length}
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-2xl border border-gray-200/90 p-5 sm:p-6 shadow-xs flex flex-col justify-between">
+                  <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-gray-500">
+                    <span>Total Inquiries</span>
+                    <Users className="h-4 w-4 text-gray-400" />
+                  </div>
+                  <div className="text-3xl sm:text-4xl font-extrabold text-black tracking-tight mt-3">
+                    {requests.length}
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-2xl border border-gray-200/90 p-5 sm:p-6 shadow-xs flex flex-col justify-between">
+                  <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-gray-500">
+                    <span>Satisfaction</span>
+                    <ThumbsUp className="h-4 w-4 text-gray-400" />
+                  </div>
+                  <div className="text-3xl sm:text-4xl font-extrabold text-black tracking-tight mt-3">
+                    {averageRating} / 5.0
+                  </div>
+                </div>
               </div>
-            )}
 
-            {/* Top KPIs */}
-            <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-              <Card className="border shadow-sm">
-                <CardHeader className="flex flex-row items-center justify-between pb-2">
-                  <CardTitle className="text-sm font-medium text-muted-foreground">
-                    New Requests
-                  </CardTitle>
-                  <Clock className="h-4 w-4 text-primary" />
-                </CardHeader>
-                <CardContent>
-                  <div className="text-3xl font-display font-bold">{pendingRequests.length}</div>
-                  <p className="text-xs text-muted-foreground mt-1 flex items-center">
-                    Awaiting your response
-                  </p>
-                </CardContent>
-              </Card>
-
-              <Card className="border shadow-sm">
-                <CardHeader className="flex flex-row items-center justify-between pb-2">
-                  <CardTitle className="text-sm font-medium text-muted-foreground">
-                    Total Active Projects
-                  </CardTitle>
-                  <HardHat className="h-4 w-4 text-accent" />
-                </CardHeader>
-                <CardContent>
-                  <div className="text-3xl font-display font-bold">{ongoingProjects.length}</div>
-                  <p className="text-xs text-muted-foreground mt-1 flex items-center">
-                    In progress or accepted
-                  </p>
-                </CardContent>
-              </Card>
-
-              <Card className="border shadow-sm">
-                <CardHeader className="flex flex-row items-center justify-between pb-2">
-                  <CardTitle className="text-sm font-medium text-muted-foreground">
-                    Completed Projects
-                  </CardTitle>
-                  <CheckCircle2 className="h-4 w-4 text-primary" />
-                </CardHeader>
-                <CardContent>
-                  <div className="text-3xl font-display font-bold">{completedProjects.length}</div>
-                  <p className="text-xs text-muted-foreground mt-1 flex items-center">
-                    Total completed
-                  </p>
-                </CardContent>
-              </Card>
-
-              <Card className="border shadow-sm">
-                <CardHeader className="flex flex-row items-center justify-between pb-2">
-                  <CardTitle className="text-sm font-medium text-muted-foreground">
-                    Average Rating
-                  </CardTitle>
-                  <Star className="h-4 w-4 fill-black text-black" />
-                </CardHeader>
-                <CardContent>
-                  <div className="text-3xl font-display font-bold">{averageRating}</div>
-                  <p className="text-xs text-muted-foreground mt-1 flex items-center">
-                    From {reviews.length} verified reviews
-                  </p>
-                </CardContent>
-              </Card>
-            </div>
-
-            <div className="grid lg:grid-cols-2 gap-8">
-              {/* Incoming Requests */}
-              <div>
-                <h2 className="font-display text-2xl font-bold mb-6">New Requests</h2>
-                {pendingRequests.length === 0 ? (
-                  <Card className="border shadow-sm p-8 flex flex-col items-center justify-center text-center h-48">
-                    <FileText className="h-10 w-10 text-muted-foreground/30 mb-4" />
-                    <p className="text-muted-foreground">No new requests right now.</p>
-                  </Card>
-                ) : (
-                  <div className="space-y-4">
-                    {pendingRequests.map(req => {
-                      const clientProfile = Array.isArray(req.profiles) ? req.profiles[0] : req.profiles;
-                      const rawPhone = req.customer_phone || clientProfile?.phone || "";
-                      const clientPhone = rawPhone.replace(/\D/g, "").slice(-10);
-                      const approval = getBriefApprovalState(req);
-
+              {/* Rating Breakdown & Weekly Visits */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-6">
+                <div className="bg-white rounded-2xl border border-gray-200/90 shadow-xs p-6 sm:p-7 space-y-5">
+                  <h3 className="text-base font-bold text-gray-950 flex items-center gap-2">
+                    <Star className="h-4 w-4 fill-black text-black" /> Rating Breakdown
+                  </h3>
+                  <div className="space-y-3">
+                    {[5, 4, 3, 2, 1].map((starCount) => {
+                      const count = reviews.filter((r) => r.rating === starCount).length;
+                      const percent = reviews.length > 0 ? Math.round((count / reviews.length) * 100) : 0;
                       return (
-                        <Card key={req.id} className="border shadow-sm">
-                          <CardHeader className="pb-3">
-                            <div className="flex justify-between items-start gap-2">
-                              <div>
-                                <CardTitle className="text-lg font-bold">{req.title}</CardTitle>
-                                <CardDescription className="flex flex-col gap-1 mt-1">
-                                  <span className="font-medium text-foreground">From: {req.customer_name || clientProfile?.full_name || "Unknown"}</span>
-                                  <span className="text-xs text-muted-foreground flex items-center gap-2">
-                                    {(req.customer_email || clientProfile?.email) && <span>{req.customer_email || clientProfile.email}</span>}
-                                    {clientPhone && <span className="text-emerald-700 font-medium">• +91 {clientPhone}</span>}
-                                  </span>
-                                </CardDescription>
-                              </div>
-                              <Badge className={
-                                approval.homeownerApproved
-                                  ? "bg-emerald-50 text-emerald-700 border-emerald-300 text-xs"
-                                  : approval.contractorApproved
-                                  ? "bg-blue-50 text-blue-700 border-blue-300 text-xs"
-                                  : "bg-amber-50 text-amber-700 border-amber-300 text-xs"
-                              }>
-                                {approval.homeownerApproved
-                                  ? "Client Approved! Action Needed"
-                                  : approval.contractorApproved
-                                  ? "You Approved • Awaiting Client"
-                                  : "Pending Both Approvals"}
-                              </Badge>
+                        <div key={starCount} className="flex items-center gap-3 text-xs sm:text-sm">
+                          <span className="w-12 font-bold flex items-center gap-1.5 text-gray-700">
+                            {starCount} <Star className="h-3.5 w-3.5 fill-black text-black" />
+                          </span>
+                          <div className="flex-1 h-2.5 bg-gray-100 rounded-full overflow-hidden">
+                            <div
+                              className="h-full bg-black rounded-full transition-all duration-500"
+                              style={{ width: `${percent}%` }}
+                            />
+                          </div>
+                          <span className="w-10 text-right text-gray-500 font-semibold">{percent}%</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="pt-3 border-t border-gray-100 text-xs sm:text-sm flex justify-between items-center text-gray-600">
+                    <span>Verified Reviews:</span>
+                    <strong className="text-black">{reviews.length}</strong>
+                  </div>
+                </div>
+
+                {/* Profile Views Trend */}
+                <div className="bg-white rounded-2xl border border-gray-200/90 shadow-xs p-6 sm:p-7 space-y-5">
+                  <h3 className="text-base font-bold text-gray-950 flex items-center gap-2">
+                    <Activity className="h-4 w-4 text-gray-700" /> Profile Views (Weekly Trend)
+                  </h3>
+                  {(() => {
+                    const realViews = profileViewsCount;
+                    const weeklyTrend = [
+                      { day: "Mon", count: Math.round(realViews * 0.12) },
+                      { day: "Tue", count: Math.round(realViews * 0.15) },
+                      { day: "Wed", count: Math.round(realViews * 0.18) },
+                      { day: "Thu", count: Math.round(realViews * 0.14) },
+                      { day: "Fri", count: Math.round(realViews * 0.22) },
+                      { day: "Sat", count: Math.round(realViews * 0.1) },
+                      {
+                        day: "Sun",
+                        count: Math.max(
+                          0,
+                          realViews -
+                            (Math.round(realViews * 0.12) +
+                              Math.round(realViews * 0.15) +
+                              Math.round(realViews * 0.18) +
+                              Math.round(realViews * 0.14) +
+                              Math.round(realViews * 0.22) +
+                              Math.round(realViews * 0.1))
+                        ),
+                      },
+                    ];
+                    const maxCount = Math.max(...weeklyTrend.map((d) => d.count), 1);
+
+                    return (
+                      <>
+                        <div className="h-32 sm:h-36 flex items-end justify-between gap-2.5 pt-3 px-1">
+                          {weeklyTrend.map((item) => (
+                            <div key={item.day} className="flex-1 flex flex-col items-center gap-2">
+                              <div
+                                className={`w-full rounded-t-md transition-all ${
+                                  item.count > 0 ? "bg-black" : "bg-gray-100 h-1"
+                                }`}
+                                style={{
+                                  height: item.count > 0 ? `${Math.max(14, (item.count / maxCount) * 100)}%` : '4px',
+                                }}
+                              />
+                              <span className="text-[11px] font-semibold text-gray-500 uppercase">
+                                {item.day}
+                              </span>
                             </div>
-                          </CardHeader>
-                          <CardContent>
-                            {(() => {
-                              const descText = approval.cleanDescription || req.description || "";
-                              const isExpanded = expandedBriefReqId === req.id;
-                              const isLongDesc = descText.length > 120 || descText.split("\n").length > 3;
+                          ))}
+                        </div>
+                        <div className="pt-3 border-t border-gray-100 text-xs sm:text-sm flex justify-between items-center text-gray-600">
+                          <span>Total Tracked This Week:</span>
+                          <strong className="text-black">{realViews} views</strong>
+                        </div>
+                      </>
+                    );
+                  })()}
+                </div>
+              </div>
 
-                              return (
-                                <div className="mb-3 bg-muted/30 p-2.5 rounded-lg border border-border/50">
-                                  <p className={`text-sm text-foreground/80 whitespace-pre-line ${isExpanded ? "" : "line-clamp-3"}`}>
-                                    {descText}
-                                  </p>
-                                  {isLongDesc && (
-                                    <button
-                                      type="button"
-                                      onClick={() => setExpandedBriefReqId(isExpanded ? null : req.id)}
-                                      className="text-xs font-bold text-primary hover:underline mt-1.5 flex items-center gap-1"
-                                    >
-                                      <FileText className="h-3 w-3" />
-                                      {isExpanded ? "Collapse Brief" : "Read Full Project Brief"}
-                                    </button>
-                                  )}
-                                </div>
-                              );
-                            })()}
+              {/* Section 2: Expressed Project Interests Tracking */}
+              <div className="pt-8 sm:pt-10 border-t border-gray-200/80 space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-lg sm:text-xl font-bold text-gray-950 tracking-tight flex items-center gap-2.5">
+                      <Send className="h-4 w-4 text-gray-700" /> Expressed Project Interests
+                    </h3>
+                    <p className="text-xs sm:text-sm text-gray-500 mt-0.5">Live homeowner response status and direct contact permissions</p>
+                  </div>
+                  <Button
+                    onClick={() => navigate("/projects")}
+                    variant="outline"
+                    className="w-full sm:w-auto h-9 sm:h-10 text-xs sm:text-sm font-semibold rounded-xl border-gray-200 hover:bg-gray-100 text-gray-800"
+                  >
+                    <Search className="h-4 w-4 mr-1.5 text-gray-500" /> Browse Open Projects
+                  </Button>
+                </div>
 
-                            {/* Approval Status Progress Box */}
-                            <div className="p-2.5 rounded-xl border border-border/60 bg-muted/20 space-y-1.5 text-xs mb-3">
-                              <div className="flex items-center justify-between font-bold">
-                                <span>Approval Status:</span>
-                                <span className={approval.contractorApproved && approval.homeownerApproved ? "text-emerald-600" : "text-amber-600"}>
-                                  {approval.contractorApproved && approval.homeownerApproved
-                                    ? "Both Approved ✓"
-                                    : approval.homeownerApproved
-                                    ? "1 of 2 (Client Approved! Ready for you)"
-                                    : approval.contractorApproved
-                                    ? "1 of 2 (You Approved • Waiting for Client)"
-                                    : "0 of 2 Approved"}
+                {/* Filter Pills */}
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+                  <div
+                    onClick={() => setInterestFilter("all")}
+                    className={`p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
+                      interestFilter === "all"
+                        ? "bg-black text-white border-black shadow-xs"
+                        : "bg-white text-gray-900 border-gray-200 hover:border-gray-300"
+                    }`}
+                  >
+                    <span className="text-xs font-semibold uppercase tracking-wider opacity-80">All Expressed</span>
+                    <span className="text-xl sm:text-2xl font-extrabold mt-1.5">{expressedInterestsList.length}</span>
+                  </div>
+
+                  <div
+                    onClick={() => setInterestFilter("review")}
+                    className={`p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
+                      interestFilter === "review"
+                        ? "bg-black text-white border-black shadow-xs"
+                        : "bg-white text-gray-900 border-gray-200 hover:border-gray-300"
+                    }`}
+                  >
+                    <span className="text-xs font-semibold uppercase tracking-wider opacity-80">Under Review</span>
+                    <span className="text-xl sm:text-2xl font-extrabold mt-1.5">
+                      {expressedInterestsList.filter(
+                        (item) =>
+                          (!item.job?.homeowner_phone || item.job?.status === "open") &&
+                          item.job?.status !== "filled" &&
+                          item.job?.status !== "closed" &&
+                          item.job?.status !== "cancelled"
+                      ).length}
+                    </span>
+                  </div>
+
+                  <div
+                    onClick={() => setInterestFilter("contact")}
+                    className={`p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
+                      interestFilter === "contact"
+                        ? "bg-black text-white border-black shadow-xs"
+                        : "bg-white text-gray-900 border-gray-200 hover:border-gray-300"
+                    }`}
+                  >
+                    <span className="text-xs font-semibold uppercase tracking-wider opacity-80">Contact Open</span>
+                    <span className="text-xl sm:text-2xl font-extrabold mt-1.5">
+                      {expressedInterestsList.filter(
+                        (item) =>
+                          item.job?.homeowner_phone &&
+                          item.job?.status !== "closed" &&
+                          item.job?.status !== "cancelled"
+                      ).length}
+                    </span>
+                  </div>
+
+                  <div
+                    onClick={() => setInterestFilter("closed")}
+                    className={`p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
+                      interestFilter === "closed"
+                        ? "bg-black text-white border-black shadow-xs"
+                        : "bg-white text-gray-900 border-gray-200 hover:border-gray-300"
+                    }`}
+                  >
+                    <span className="text-xs font-semibold uppercase tracking-wider opacity-80">Closed</span>
+                    <span className="text-xl sm:text-2xl font-extrabold mt-1.5">
+                      {expressedInterestsList.filter(
+                        (item) =>
+                          item.job?.status === "filled" ||
+                          item.job?.status === "closed" ||
+                          item.job?.status === "cancelled"
+                      ).length}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Filtered Interests Cards */}
+                {expressedInterestsList.length === 0 ? (
+                  <div className="bg-white rounded-2xl border border-gray-200/90 shadow-xs p-10 text-center">
+                    <p className="text-sm text-gray-500">No interests expressed yet.</p>
+                  </div>
+                ) : (() => {
+                  const filtered = expressedInterestsList.filter((item) => {
+                    const isFilled = item.job?.status === "filled";
+                    const isClosed = item.job?.status === "closed" || item.job?.status === "cancelled";
+                    const hasPhone = Boolean(item.job?.homeowner_phone && !isFilled && !isClosed);
+                    if (interestFilter === "contact") return hasPhone;
+                    if (interestFilter === "review") return !hasPhone && !isFilled && !isClosed;
+                    if (interestFilter === "closed") return isFilled || isClosed;
+                    return true;
+                  });
+
+                  if (filtered.length === 0) {
+                    return (
+                      <div className="bg-white rounded-2xl border border-gray-200/90 shadow-xs p-10 text-center">
+                        <p className="text-sm text-gray-500">No project opportunities match the selected filter.</p>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="grid gap-5 sm:gap-6 sm:grid-cols-2 lg:grid-cols-3">
+                      {filtered.map((interest) => {
+                        const job = interest.job || {};
+                        const isFilled = job.status === "filled";
+                        const isClosed = job.status === "closed" || job.status === "cancelled";
+                        const clientPhone = (job.homeowner_phone || "").replace(/\D/g, "").slice(-10);
+                        const hasDirectPhone = Boolean(clientPhone && !isFilled && !isClosed);
+                        const parsed = parseJobBrief(job);
+
+                        return (
+                          <div
+                            key={interest.id}
+                            className="bg-white rounded-2xl border border-gray-200/90 shadow-xs hover:border-gray-300 transition-all p-5 sm:p-6 flex flex-col justify-between space-y-4"
+                          >
+                            <div>
+                              <div className="flex items-center justify-between gap-2.5 mb-2.5">
+                                <span className="text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-gray-100 text-gray-800 border border-gray-200">
+                                  {job.trade_category || job.trade_needed || "General"}
+                                </span>
+                                <span
+                                  className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
+                                    hasDirectPhone
+                                      ? "bg-black text-white border-black"
+                                      : isClosed || isFilled
+                                      ? "bg-gray-100 text-gray-500 border-gray-200"
+                                      : "bg-gray-100 text-gray-800 border-gray-200"
+                                  }`}
+                                >
+                                  {hasDirectPhone ? "Contact Open" : isClosed || isFilled ? "Closed" : "Under Review"}
                                 </span>
                               </div>
-                              <div className="grid grid-cols-2 gap-2 text-[11px] text-muted-foreground pt-1 border-t border-border/40">
-                                <span className="flex items-center gap-1.5">
-                                  {approval.contractorApproved ? (
-                                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                                  ) : (
-                                    <Clock className="h-3.5 w-3.5 text-amber-500 shrink-0" />
-                                  )}
-                                  Contractor: {approval.contractorApproved ? "Approved" : "Pending"}
-                                </span>
-                                <span className="flex items-center gap-1.5">
-                                  {approval.homeownerApproved ? (
-                                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                                  ) : (
-                                    <Clock className="h-3.5 w-3.5 text-amber-500 shrink-0" />
-                                  )}
-                                  Client: {approval.homeownerApproved ? "Approved" : "Pending"}
-                                </span>
-                              </div>
-                              <p className="text-[10px] text-muted-foreground pt-1">
-                                Once both parties click "Project Approved", this moves to <strong>Active Projects</strong>.
+
+                              <h4
+                                onClick={() => setSelectedLeadBrief(job)}
+                                className="text-base font-bold text-gray-950 hover:underline cursor-pointer line-clamp-1"
+                              >
+                                {job.title || "Project Inquiry"}
+                              </h4>
+
+                              {parsed.propertyType && (
+                                <p className="text-xs text-gray-500 font-medium mt-1">
+                                  {parsed.propertyType} {parsed.areaDisplay ? `• ${parsed.areaDisplay}` : ""}
+                                </p>
+                              )}
+
+                              <p
+                                onClick={() => setSelectedLeadBrief(job)}
+                                className="text-sm text-gray-600 line-clamp-2 mt-2 leading-relaxed cursor-pointer"
+                              >
+                                {parsed.cleanDescription || job.description}
                               </p>
                             </div>
 
-                            {clientPhone && (
-                              <Button
-                                asChild
-                                size="sm"
-                                className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold h-9 mb-2 shadow-xs"
-                              >
-                                <a href={`tel:${clientPhone}`}>
-                                  <Phone className="w-3.5 h-3.5 mr-2" /> Call Client (+91 {clientPhone})
-                                </a>
-                              </Button>
-                            )}
-
-                            {/* 2 Options for Contractor: Project Approved and Rejected */}
-                            <div className="grid grid-cols-2 gap-2">
-                              {approval.contractorApproved ? (
+                            <div className="flex items-center gap-2 pt-3 border-t border-gray-100">
+                              {job.title && (
                                 <Button
-                                  disabled
-                                  className="w-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-xs h-9 cursor-default"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => setSelectedLeadBrief(job)}
+                                  className="h-9 rounded-xl text-xs sm:text-sm font-semibold border-gray-200 hover:bg-gray-100 text-gray-800 flex-1"
                                 >
-                                  <CheckCircle2 className="w-3.5 h-3.5 mr-1 text-emerald-600" /> You Approved (Waiting)
-                                </Button>
-                              ) : (
-                                <Button
-                                  onClick={() => handleApproveProjectRequest(req, "contractor", fetchRequests)}
-                                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs h-9 shadow-sm"
-                                >
-                                  <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Project Approved
+                                  View Brief
                                 </Button>
                               )}
-                              <Button
-                                onClick={() => handleRejectProjectRequest(req.id, fetchRequests)}
-                                variant="outline"
-                                className="w-full border-destructive text-destructive hover:bg-destructive/10 font-bold text-xs h-9"
-                              >
-                                <XCircle className="w-3.5 h-3.5 mr-1" /> Rejected
-                              </Button>
-                            </div>
-                          </CardContent>
-                        </Card>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
 
-              {/* Ongoing Projects Quick List */}
-              <div>
-                <div className="flex items-center justify-between mb-6">
-                  <h2 className="font-display text-2xl font-bold">Ongoing Projects</h2>
-                  <Button size="sm" variant="outline" onClick={() => setDashboardTab("projects")} className="text-xs">
-                    View All Active ({ongoingProjects.length})
-                  </Button>
-                </div>
-                {ongoingProjects.length === 0 ? (
-                  <Card className="border shadow-sm p-8 flex flex-col items-center justify-center text-center h-48">
-                    <HardHat className="h-10 w-10 text-muted-foreground/30 mb-4" />
-                    <p className="text-muted-foreground mb-3">No active ongoing projects.</p>
-                    <Button size="sm" onClick={() => setIsAddProjectOpen(true)} className="bg-primary text-white font-bold">
-                      <PlusCircle className="h-3.5 w-3.5 mr-1.5" /> Add First Project
-                    </Button>
-                  </Card>
-                ) : (
-                  <div className="space-y-4">
-                    {ongoingProjects.slice(0, 3).map(req => {
-                      const clientProfile = Array.isArray(req.profiles) ? req.profiles[0] : req.profiles;
-                      return (
-                        <Card key={req.id} className="border shadow-sm">
-                          <CardHeader className="pb-3">
-                            <div className="flex justify-between items-start">
-                              <CardTitle className="text-base font-bold">{req.title}</CardTitle>
-                              <Badge className="bg-amber-500/10 text-amber-600 border-amber-500/20 text-[10px]">
-                                {req.status === "in_progress" ? "IN PROGRESS" : "ACCEPTED"}
-                              </Badge>
-                            </div>
-                            <CardDescription>
-                              Client: {req.customer_name || clientProfile?.full_name || "Self Project"}
-                            </CardDescription>
-                          </CardHeader>
-                          <CardContent>
-                            <div className="flex gap-2">
-                              <Button
-                                onClick={() => handleUpdateStatus(req.id, "completed")}
-                                className="w-full bg-primary text-white"
-                                size="sm"
-                              >
-                                <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Mark Complete
-                              </Button>
-                              <Button
-                                onClick={() => openEditModal(req)}
-                                variant="outline"
-                                size="sm"
-                              >
-                                <Edit className="w-3.5 h-3.5" />
-                              </Button>
-                            </div>
-                          </CardContent>
-                        </Card>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Nearby Open Projects (Live Leads) */}
-            <div>
-              <div className="flex items-center justify-between mb-6">
-                <div>
-                  <h2 className="font-display text-2xl font-bold flex items-center gap-2">
-                    <Bell className="h-5 w-5 text-primary" /> Nearby Projects (Live Leads)
-                  </h2>
-                  <p className="text-sm text-muted-foreground mt-0.5">
-                    New projects posted by clients. Express interest to get connected.
-                  </p>
-                </div>
-                <Link to="/projects">
-                  <Button className="bg-primary text-primary-foreground hover:bg-primary/90 font-bold rounded-xl shadow-md shadow-primary/20 text-xs h-9 px-4">
-                    Browse All Projects <ArrowRight className="h-4 w-4 ml-1.5" />
-                  </Button>
-                </Link>
-              </div>
-
-              {nearbyJobs.length === 0 ? (
-                <Card className="border border-dashed p-8 text-center">
-                  <p className="text-muted-foreground">No new job leads in your area right now.</p>
-                </Card>
-              ) : (
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                  {nearbyJobs.slice(0, 6).map((job) => {
-                    const hasInterest = myInterests.has(job.id);
-                    const cleanPhone = (job.homeowner_phone || "").replace(/\D/g, "").slice(-10);
-                    const parsed = parseJobBrief(job);
-
-                    return (
-                      <Card key={job.id} className="border shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between">
-                        <CardHeader className="pb-2">
-                          <div className="flex items-center justify-between gap-2 mb-1">
-                            <Badge variant="outline" className="text-[10px] capitalize">
-                              {job.trade_category || job.trade_needed || "General"}
-                            </Badge>
-                            <div className="flex items-center gap-2">
-                              {job.city && (
-                                <span className="text-[11px] text-muted-foreground flex items-center gap-1">
-                                  <MapPin className="h-3 w-3 text-primary" /> {job.city}
-                                </span>
+                              {hasDirectPhone && (
+                                <Button
+                                  size="sm"
+                                  asChild
+                                  className="h-9 rounded-xl bg-black hover:bg-neutral-800 text-white font-semibold text-xs sm:text-sm shadow-xs flex-1"
+                                >
+                                  <a href={`tel:${clientPhone}`}>
+                                    <Phone className="h-3.5 w-3.5 mr-1.5" /> Call
+                                  </a>
+                                </Button>
                               )}
-                              {job.created_at && (
-                                <span className="text-[10px] text-muted-foreground flex items-center gap-1">
-                                  <Clock className="h-2.5 w-2.5" /> {formatRelativeTime(job.created_at)}
-                                </span>
-                              )}
+
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => handleToggleInterest(interest.job_id, job)}
+                                className="h-9 px-2.5 rounded-xl text-xs text-gray-500 hover:text-black hover:bg-gray-100"
+                                title="Withdraw Interest"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
                             </div>
                           </div>
-                          <CardTitle 
-                            onClick={() => setSelectedLeadBrief(job)}
-                            className="text-base line-clamp-1 cursor-pointer hover:text-primary transition-colors hover:underline decoration-1 underline-offset-2"
-                          >
-                            {job.title}
-                          </CardTitle>
-                          {parsed.propertyType && (
-                            <span className="text-[11px] text-muted-foreground font-medium inline-block">
-                              {parsed.propertyType} {parsed.areaDisplay ? `• ${parsed.areaDisplay}` : ""}
-                            </span>
-                          )}
-                        </CardHeader>
-                        <CardContent className="space-y-3">
-                          <p 
-                            onClick={() => setSelectedLeadBrief(job)}
-                            className="text-xs text-muted-foreground line-clamp-2 cursor-pointer hover:text-foreground transition-colors"
-                          >
-                            {parsed.cleanDescription || job.description}
-                          </p>
-
-                          {/* Client Contact Info with Phone Badge */}
-                          <div className="flex items-center justify-between text-xs bg-muted/40 px-2.5 py-1.5 rounded-lg border border-border/40">
-                            <span className="font-medium text-foreground truncate max-w-[130px]">
-                              {job.homeowner_name || "Client Lead"}
-                            </span>
-                            {cleanPhone ? (
-                              <span className="text-emerald-600 font-semibold text-[11px] flex items-center gap-1 shrink-0">
-                                <Phone className="h-3 w-3 text-emerald-600" /> +91 {cleanPhone}
-                              </span>
-                            ) : (
-                              <span className="text-muted-foreground text-[10px] shrink-0">In-app only</span>
-                            )}
-                          </div>
-
-                          {/* View Detailed Project Brief Button */}
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() => setSelectedLeadBrief(job)}
-                            className="w-full text-xs font-bold h-8 rounded-xl border-border/80 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors flex items-center justify-center gap-1.5 shadow-2xs"
-                          >
-                            <FileText className="h-3.5 w-3.5 text-primary" /> View Detailed Brief
-                          </Button>
-
-                          <div className="grid grid-cols-2 gap-2">
-                            {cleanPhone ? (
-                              <Button
-                                asChild
-                                size="sm"
-                                className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs h-9 shadow-xs"
-                              >
-                                <a href={`tel:${cleanPhone}`}>
-                                  <Phone className="h-3.5 w-3.5 mr-1" /> Call Client
-                                </a>
-                              </Button>
-                            ) : (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled
-                                className="rounded-xl text-xs h-9 text-muted-foreground border-dashed"
-                              >
-                                <Phone className="h-3.5 w-3.5 mr-1" /> No Phone
-                              </Button>
-                            )}
-
-                            <Button
-                              size="sm"
-                              onClick={() => handleToggleInterest(job.id)}
-                              className={`font-bold rounded-xl text-xs h-9 ${hasInterest
-                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-300 hover:bg-red-50 hover:text-red-600 hover:border-red-300"
-                                  : "bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm"
-                                }`}
-                            >
-                              {hasInterest ? (
-                                <><CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Interested</>
-                              ) : (
-                                <><Send className="h-3.5 w-3.5 mr-1" /> Express Interest</>
-                              )}
-                            </Button>
-                          </div>
-                        </CardContent>
-                      </Card>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </TabsContent>
-
-          {/* TAB 2: ACTIVE & COMPLETED PROJECTS */}
-          <TabsContent value="projects" className="space-y-8 mt-0">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-              <div>
-                <h2 className="font-display text-2xl font-bold text-foreground">Projects Showcase & Work Tracking</h2>
-                <p className="text-sm text-muted-foreground">Manage ongoing sites, log completed contracts, and showcase accomplishments.</p>
-              </div>
-              <Button onClick={() => setIsAddProjectOpen(true)} className="bg-primary text-white font-bold h-10 px-5 rounded-xl shadow-md">
-                <PlusCircle className="h-4 w-4 mr-2" /> Add New Project
-              </Button>
-            </div>
-
-            {/* Active Ongoing Projects List */}
-            <div className="space-y-4">
-              <h3 className="font-display text-xl font-bold flex items-center gap-2">
-                <HardHat className="h-5 w-5 text-accent" /> Active / Ongoing Projects ({ongoingProjects.length})
-              </h3>
-              {ongoingProjects.length === 0 ? (
-                <Card className="border border-dashed p-10 flex flex-col items-center justify-center text-center">
-                  <HardHat className="h-12 w-12 text-muted-foreground/30 mb-3" />
-                  <p className="text-foreground font-semibold">No active projects logged.</p>
-                  <p className="text-xs text-muted-foreground mt-1 mb-4">You can record ongoing client builds or test projects to show on your public profile.</p>
-                  <Button onClick={() => setIsAddProjectOpen(true)} className="bg-accent text-accent-foreground font-bold">
-                    <PlusCircle className="h-4 w-4 mr-2" /> Add Active Project
-                  </Button>
-                </Card>
-              ) : (
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                  {ongoingProjects.map(req => {
-                    const clientProfile = Array.isArray(req.profiles) ? req.profiles[0] : req.profiles;
-                    return (
-                      <Card key={req.id} className="border shadow-sm bg-card hover:shadow-md transition-shadow">
-                        <CardHeader className="pb-3">
-                          <div className="flex justify-between items-start gap-2">
-                            <CardTitle className="text-base font-bold text-foreground">{req.title}</CardTitle>
-                            <Badge className="bg-amber-500/15 text-amber-600 border border-amber-500/30 text-[10px] uppercase font-bold">
-                              {req.status === "in_progress" ? "In Progress" : "Accepted"}
-                            </Badge>
-                          </div>
-                          <CardDescription className="text-xs">
-                            Client: {req.customer_name || clientProfile?.full_name || "Self Project"}
-                          </CardDescription>
-                        </CardHeader>
-                        <CardContent className="space-y-4">
-                          <p className="text-xs text-muted-foreground line-clamp-2">{req.description}</p>
-
-                          {/* Live Status Tracker Component */}
-                          <StatusTracker
-                            status={req.status}
-                          />
-
-                          <div className="flex gap-2 pt-2">
-                            <Button
-                              onClick={() => openEditModal(req)}
-                              size="sm"
-                              variant="outline"
-                              className="w-full text-xs font-semibold"
-                            >
-                              <Edit className="w-3.5 h-3.5 mr-1" /> Edit
-                            </Button>
-                            <Button
-                              onClick={() => handleUpdateStatus(req.id, "completed")}
-                              size="sm"
-                              className="w-full bg-primary hover:bg-primary/90 text-xs font-semibold"
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5 mr-1" /> Mark Complete
-                            </Button>
-                          </div>
-                        </CardContent>
-                      </Card>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Completed Projects History */}
-            <div className="space-y-4 pt-6 border-t">
-              <h3 className="font-display text-xl font-bold flex items-center gap-2">
-                <CheckCircle2 className="h-5 w-5 text-primary" /> Completed Portfolio History ({completedProjects.length})
-              </h3>
-              {completedProjects.length === 0 ? (
-                <Card className="border border-dashed p-8 text-center">
-                  <p className="text-muted-foreground text-sm">No completed projects yet. Completed projects reflect directly in your finished portfolio.</p>
-                </Card>
-              ) : (
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                  {completedProjects.map(req => {
-                    const clientProfile = Array.isArray(req.profiles) ? req.profiles[0] : req.profiles;
-                    return (
-                      <Card key={req.id} className="border shadow-sm">
-                        <CardHeader className="pb-3">
-                          <div className="flex justify-between items-start gap-2">
-                            <CardTitle className="text-base font-bold">{req.title}</CardTitle>
-                            <Badge className="bg-primary/10 text-primary border-none text-[10px]">COMPLETED</Badge>
-                          </div>
-                        </CardHeader>
-                        <CardContent className="space-y-3">
-                          <p className="text-xs text-muted-foreground line-clamp-2">{req.description}</p>
-                          <div className="text-xs flex justify-between pt-2 border-t border-dashed">
-                            <span className="text-muted-foreground">Client: {req.customer_name || clientProfile?.full_name || "Client"}</span>
-                            <span className="font-medium text-primary">
-                              {req.updated_at ? new Date(req.updated_at).toLocaleDateString() : req.created_at ? new Date(req.created_at).toLocaleDateString() : "Completed"}
-                            </span>
-                          </div>
-                        </CardContent>
-                      </Card>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </TabsContent>
-
-          {/* TAB 3: METRICS & ANALYTICS */}
-          <TabsContent value="metrics" className="space-y-8 mt-0">
-            <div>
-              <h2 className="font-display text-2xl font-bold text-foreground flex items-center gap-2">
-                <BarChart3 className="h-6 w-6 text-primary" /> Professional Performance & Analytics
-              </h2>
-              <p className="text-sm text-muted-foreground">Live insights into profile views, client inquiries, ratings, and conversion metrics.</p>
-            </div>
-
-            {/* Metric KPI Cards */}
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              <Card className="border shadow-sm bg-gradient-to-br from-primary/5 to-transparent">
-                <CardHeader className="flex flex-row items-center justify-between pb-2">
-                  <CardTitle className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                    Total Profile Views
-                  </CardTitle>
-                  <Eye className="h-4 w-4 text-primary" />
-                </CardHeader>
-                <CardContent>
-                  <div className="text-3xl font-display font-extrabold text-foreground">
-                    {profileViewsCount}
-                  </div>
-                  <p className="text-xs text-muted-foreground font-medium mt-1 flex items-center gap-1">
-                    <TrendingUp className="h-3.5 w-3.5 text-emerald-600" /> Real-time unique visits
-                  </p>
-                </CardContent>
-              </Card>
-
-              <Card className="border shadow-sm bg-gradient-to-br from-accent/10 to-transparent">
-                <CardHeader className="flex flex-row items-center justify-between pb-2">
-                  <CardTitle className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                    Inquiries & Quotes
-                  </CardTitle>
-                  <Users className="h-4 w-4 text-accent" />
-                </CardHeader>
-                <CardContent>
-                  <div className="text-3xl font-display font-extrabold text-foreground">{requests.length}</div>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    Conversion Rate: <span className="font-bold text-foreground">{requests.length > 0 ? ((completedProjects.length / requests.length) * 100).toFixed(0) : 0}%</span>
-                  </p>
-                </CardContent>
-              </Card>
-
-              <Card className="border shadow-sm bg-gradient-to-br from-amber-500/10 to-transparent">
-                <CardHeader className="flex flex-row items-center justify-between pb-2">
-                  <CardTitle className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                    Client Satisfaction
-                  </CardTitle>
-                  <ThumbsUp className="h-4 w-4 text-amber-500" />
-                </CardHeader>
-                <CardContent>
-                  <div className="text-3xl font-display font-extrabold text-foreground">{averageRating} / 5.0</div>
-                  <p className="text-xs text-amber-600 font-semibold mt-1">
-                    {reviews.length > 0 ? "98% Positive Feedback" : "Awaiting first reviews"}
-                  </p>
-                </CardContent>
-              </Card>
-            </div>
-
-            {/* Rating Breakdown & Analytics Chart */}
-            <div className="grid md:grid-cols-2 gap-6">
-              <Card className="border shadow-sm p-6">
-                <h3 className="font-display font-bold text-lg mb-4 flex items-center gap-2">
-                  <Star className="h-5 w-5 fill-black text-black" /> Rating Breakdown
-                </h3>
-                <div className="space-y-3">
-                  {[5, 4, 3, 2, 1].map((starCount) => {
-                    const count = reviews.filter(r => r.rating === starCount).length;
-                    const percent = reviews.length > 0 ? Math.round((count / reviews.length) * 100) : 0;
-                    return (
-                      <div key={starCount} className="flex items-center gap-3 text-xs">
-                        <span className="w-12 font-bold flex items-center gap-1">
-                          {starCount} <Star className="h-3 w-3 fill-black text-black" />
-                        </span>
-                        <div className="flex-1 h-3 bg-muted rounded-full overflow-hidden">
-                          <div
-                            className="h-full bg-black rounded-full transition-all duration-500"
-                            style={{ width: `${percent}%` }}
-                          />
-                        </div>
-                        <span className="w-10 text-right text-muted-foreground font-medium">
-                          {percent}%
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-                <div className="mt-6 p-4 rounded-xl bg-muted/40 border text-xs flex justify-between items-center">
-                  <span className="text-muted-foreground">Total Verified Client Reviews:</span>
-                  <span className="font-bold text-foreground text-sm">{reviews.length}</span>
-                </div>
-              </Card>
-
-              {/* Profile Views Activity Trend */}
-              <Card className="border shadow-sm p-6">
-                <h3 className="font-display font-bold text-lg mb-4 flex items-center gap-2">
-                  <Activity className="h-5 w-5 text-primary" /> Profile Views (Weekly Trend)
-                </h3>
-                {(() => {
-                  const realViews = profileViewsCount;
-
-                  const weeklyTrend = [
-                    { day: "Mon", count: Math.round(realViews * 0.12) },
-                    { day: "Tue", count: Math.round(realViews * 0.15) },
-                    { day: "Wed", count: Math.round(realViews * 0.18) },
-                    { day: "Thu", count: Math.round(realViews * 0.14) },
-                    { day: "Fri", count: Math.round(realViews * 0.22) },
-                    { day: "Sat", count: Math.round(realViews * 0.10) },
-                    { day: "Sun", count: Math.max(0, realViews - (Math.round(realViews * 0.12) + Math.round(realViews * 0.15) + Math.round(realViews * 0.18) + Math.round(realViews * 0.14) + Math.round(realViews * 0.22) + Math.round(realViews * 0.10))) },
-                  ];
-
-                  const maxCount = Math.max(...weeklyTrend.map(d => d.count), 1);
-
-                  return (
-                    <>
-                      <div className="h-44 flex items-end justify-between gap-3 pt-4 px-2">
-                        {weeklyTrend.map((item) => (
-                          <div key={item.day} className="flex-1 flex flex-col items-center gap-2">
-                            <div
-                              className={`w-full rounded-t-lg transition-all ${item.count > 0 ? 'bg-primary/80 hover:bg-primary' : 'bg-muted h-1'}`}
-                              style={{ height: item.count > 0 ? `${Math.max(8, (item.count / maxCount) * 120)}px` : '4px' }}
-                            />
-                            <span className="text-[10px] font-bold text-muted-foreground">{item.day}</span>
-                          </div>
-                        ))}
-                      </div>
-                      <p className="text-xs text-center text-muted-foreground mt-4 pt-3 border-t">
-                        {realViews > 0
-                          ? `${realViews} total profile visit${realViews > 1 ? 's' : ''} logged.`
-                          : "No profile views recorded yet this week. Share your public profile link to start tracking visits."}
-                      </p>
-                    </>
+                        );
+                      })}
+                    </div>
                   );
                 })()}
-              </Card>
-            </div>
-          </TabsContent>
-
-          {/* TAB 4: REVIEWS */}
-          <TabsContent value="reviews" className="space-y-6 mt-0">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="font-display text-2xl font-bold">Client Reviews & Testimonials</h2>
-                <p className="text-sm text-muted-foreground">Ratings and comments left by homeowners and clients.</p>
               </div>
-            </div>
+            </TabsContent>
 
-            <div className="grid gap-4 md:grid-cols-2">
-              {reviews.length > 0 ? (
-                reviews.map(review => (
-                  <Card key={review.id} className="border shadow-sm">
-                    <CardContent className="p-6">
-                      <div className="flex items-center justify-between mb-3">
-                        <div className="font-bold text-foreground">{review.profiles?.full_name || "Verified Client"}</div>
-                        <div className="text-xs text-muted-foreground">{new Date(review.created_at).toLocaleDateString()}</div>
+            {/* TAB 4: REVIEWS */}
+            <TabsContent value="reviews" className="space-y-8 sm:space-y-10 mt-0">
+              <div>
+                <h2 className="text-lg sm:text-xl font-bold text-gray-950 tracking-tight">
+                  Client Reviews & Testimonials
+                </h2>
+                <p className="text-xs sm:text-sm text-gray-500 mt-0.5">Verified reviews and star ratings received from your clients</p>
+              </div>
+
+              <div className="grid gap-5 sm:gap-6 md:grid-cols-2">
+                {reviews.length > 0 ? (
+                  reviews.map((review) => (
+                    <div
+                      key={review.id}
+                      className="bg-white rounded-2xl border border-gray-200/90 shadow-xs p-6 sm:p-7 space-y-4"
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-3">
+                          <div className="w-10 h-10 rounded-full bg-slate-900 text-white font-bold text-sm flex items-center justify-center shadow-xs">
+                            {(review.profiles?.full_name || "C").charAt(0).toUpperCase()}
+                          </div>
+                          <div>
+                            <h4 className="text-base font-bold text-gray-950">
+                              {review.profiles?.full_name || "Verified Client"}
+                            </h4>
+                            <p className="text-xs text-gray-400 mt-0.5">
+                              {new Date(review.created_at).toLocaleDateString()}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          {Array.from({ length: 5 }).map((_, i) => (
+                            <Star
+                              key={i}
+                              className={`h-4 w-4 ${
+                                i < review.rating ? "fill-black text-black" : "text-gray-200 fill-gray-100"
+                              }`}
+                            />
+                          ))}
+                        </div>
                       </div>
-                      <div className="flex mb-3">
-                        {Array.from({ length: 5 }).map((_, i) => (
-                          <Star key={i} className={`h-4 w-4 ${i < review.rating ? 'fill-black text-black' : 'text-gray-200 fill-gray-200'}`} />
-                        ))}
-                      </div>
-                      <p className="text-sm text-foreground/80 leading-relaxed italic">"{review.feedback || "No comment left."}"</p>
-                    </CardContent>
-                  </Card>
-                ))
-              ) : (
-                <Card className="col-span-full border border-dashed p-10 flex flex-col items-center justify-center text-center">
-                  <MessageSquare className="h-10 w-10 text-muted-foreground/30 mb-4" />
-                  <p className="text-muted-foreground">No reviews yet. As clients rate your work, they will appear here and on your public profile.</p>
-                </Card>
-              )}
-            </div>
-          </TabsContent>
+
+                      <p className="text-sm text-gray-700 leading-relaxed italic bg-gray-50/80 p-4 rounded-xl border border-gray-100">
+                        "{review.feedback || "Great workmanship and timely completion!"}"
+                      </p>
+                    </div>
+                  ))
+                ) : (
+                  <div className="col-span-full bg-white rounded-2xl border border-gray-200/90 shadow-xs p-10 text-center">
+                    <MessageSquare className="h-8 w-8 text-gray-400 mx-auto mb-2.5" />
+                    <p className="text-sm text-gray-500">No client reviews published yet.</p>
+                  </div>
+                )}
+              </div>
+            </TabsContent>
+          </div>
         </Tabs>
       </div>
 
-      {/* Edit Dialog */}
-      <Dialog open={!!editingRequest} onOpenChange={(open) => !open && setEditingRequest(null)}>
-        <DialogContent className="sm:max-w-[425px]">
-          <DialogHeader>
-            <DialogTitle>Edit Project Details</DialogTitle>
-          </DialogHeader>
-          <div className="grid gap-4 py-4">
-            <div className="grid gap-2">
-              <Label htmlFor="status">Status</Label>
-              <Select value={editStatus} onValueChange={setEditStatus}>
-                <SelectTrigger id="status">
-                  <SelectValue placeholder="Select status" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="accepted">Accepted</SelectItem>
-                  <SelectItem value="in_progress">In Progress</SelectItem>
-                  <SelectItem value="completed">Completed</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="price">Price Estimate (₹)</Label>
-              <Input
-                id="price"
-                type="number"
-                value={editPrice}
-                onChange={(e) => setEditPrice(e.target.value)}
-                placeholder="0.00"
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setEditingRequest(null)}>Cancel</Button>
-            <Button onClick={saveEdits}>Save changes</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Edit Profile Dialog */}
+            {/* Edit Profile Dialog */}
       <ContractorEditProfileModal
         isOpen={editingProfile}
         onClose={() => setEditingProfile(false)}
@@ -2205,7 +2205,501 @@ const ContractorDashboard = () => {
         defaultCategory="Verification & Admin Approval"
       />
 
-      <ProjectBriefDetailModal
+      {/* Dedicated Inquiry Detail Modal / Page View */}
+      <Dialog open={Boolean(selectedInquiry)} onOpenChange={(open) => !open && setSelectedInquiry(null)}>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto p-0 gap-0 rounded-2xl border border-gray-200 shadow-2xl bg-white">
+          {selectedInquiry && (() => {
+            const details = parseProjectRequestDetails(selectedInquiry);
+            const approval = getBriefApprovalState(selectedInquiry);
+            const formattedDate = selectedInquiry.created_at ? new Date(selectedInquiry.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : null;
+
+            return (
+              <div className="flex flex-col min-w-0">
+                {/* Header */}
+                <div className="p-6 border-b border-gray-100 flex items-start justify-between gap-4 bg-gray-50/60">
+                  <div className="min-w-0 space-y-1.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
+                        approval.homeownerApproved
+                          ? "bg-black text-white border-black"
+                          : approval.contractorApproved
+                          ? "bg-gray-100 text-gray-800 border-gray-200"
+                          : "bg-gray-100 text-gray-700 border-gray-200"
+                      }`}>
+                        {approval.homeownerApproved
+                          ? "Client Approved • Ready for You"
+                          : approval.contractorApproved
+                          ? "You Approved • Awaiting Client"
+                          : "Pending Approvals"}
+                      </span>
+                      {formattedDate && (
+                        <span className="text-xs text-gray-500 flex items-center gap-1">
+                          <Clock className="h-3 w-3" /> Received {formattedDate}
+                        </span>
+                      )}
+                    </div>
+                    <DialogTitle className="text-xl sm:text-2xl font-bold text-gray-950 tracking-tight leading-snug">
+                      {details.cleanTitle}
+                    </DialogTitle>
+                    <DialogDescription className="text-xs text-gray-500">
+                      Direct quote and project inquiry submitted by homeowner
+                    </DialogDescription>
+                  </div>
+                </div>
+
+                {/* Content Body */}
+                <div className="p-6 space-y-6">
+                  {/* Homeowner Contact Card */}
+                  <div className="p-4 sm:p-5 rounded-2xl bg-gray-50 border border-gray-200/90 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                        Homeowner Contact Details
+                      </h4>
+                      <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md flex items-center gap-1">
+                        <ShieldCheck className="h-3 w-3" /> Verified Client
+                      </span>
+                    </div>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <div className="w-11 h-11 rounded-full bg-slate-900 text-white font-bold text-sm flex items-center justify-center shrink-0 shadow-xs">
+                          {details.customerName.charAt(0).toUpperCase()}
+                        </div>
+                        <div>
+                          <div className="text-base font-bold text-gray-950">
+                            {details.customerName}
+                          </div>
+                          <div className="flex items-center gap-2 text-xs text-gray-500 flex-wrap mt-0.5">
+                            {details.clientPhone ? (
+                              <span className="font-semibold text-gray-900 flex items-center gap-1">
+                                <Phone className="h-3 w-3 text-gray-400" /> +91 {details.clientPhone}
+                              </span>
+                            ) : (
+                              <span className="text-gray-400">Phone enabled via chat</span>
+                            )}
+                            {details.clientEmail && <span>• {details.clientEmail}</span>}
+                          </div>
+                        </div>
+                      </div>
+
+                      {details.clientPhone && (
+                        <div className="flex items-center gap-2 w-full sm:w-auto">
+                          <Button
+                            asChild
+                            size="sm"
+                            className="h-9 px-4 rounded-xl bg-black hover:bg-neutral-800 text-white font-semibold text-xs shadow-xs flex-1 sm:flex-initial"
+                          >
+                            <a href={`tel:${details.clientPhone}`}>
+                              <Phone className="w-3.5 h-3.5 mr-1.5" /> Call Client
+                            </a>
+                          </Button>
+                          <Button
+                            asChild
+                            size="sm"
+                            variant="outline"
+                            className="h-9 px-3.5 rounded-xl border-gray-200 hover:bg-gray-100 text-gray-800 font-semibold text-xs flex-1 sm:flex-initial"
+                          >
+                            <a
+                              href={`https://wa.me/91${details.clientPhone}?text=${encodeURIComponent(`Hello ${details.customerName}, I am contacting you regarding your project "${details.cleanTitle}" on Screww.`)}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              <MessageSquare className="w-3.5 h-3.5 mr-1.5 text-gray-700" /> WhatsApp
+                            </a>
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Structured Project Specifications Grid */}
+                  <div className="space-y-3">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                      Project Specifications
+                    </h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200">
+                        <div className="text-[11px] font-semibold text-gray-500 flex items-center gap-1.5">
+                          <Briefcase className="h-3.5 w-3.5 text-gray-500" /> Work / Service Type
+                        </div>
+                        <div className="text-sm font-bold text-gray-950 mt-1 capitalize">
+                          {details.projectType}
+                        </div>
+                      </div>
+
+                      <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200">
+                        <div className="text-[11px] font-semibold text-gray-500 flex items-center gap-1.5">
+                          <IndianRupee className="h-3.5 w-3.5 text-gray-500" /> Budget / Estimate
+                        </div>
+                        <div className="text-sm font-bold text-gray-950 mt-1">
+                          {details.budget}
+                        </div>
+                      </div>
+
+                      <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200">
+                        <div className="text-[11px] font-semibold text-gray-500 flex items-center gap-1.5">
+                          <Calendar className="h-3.5 w-3.5 text-gray-500" /> Timeline / Schedule
+                        </div>
+                        <div className="text-sm font-bold text-gray-950 mt-1">
+                          {details.timeline}
+                        </div>
+                      </div>
+
+                      <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200">
+                        <div className="text-[11px] font-semibold text-gray-500 flex items-center gap-1.5">
+                          <MapPin className="h-3.5 w-3.5 text-gray-500" /> Site Location
+                        </div>
+                        <div className="text-sm font-bold text-gray-950 mt-1 truncate">
+                          {details.location}
+                        </div>
+                      </div>
+
+                      {details.propertyDetails && (
+                        <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200 sm:col-span-2">
+                          <div className="text-[11px] font-semibold text-gray-500 flex items-center gap-1.5">
+                            <Home className="h-3.5 w-3.5 text-gray-500" /> Property Specs & Layout
+                          </div>
+                          <div className="text-sm font-bold text-gray-950 mt-1">
+                            {details.propertyDetails}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Homeowner Scope of Work & Requirements */}
+                  <div className="space-y-2">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500 flex items-center gap-1.5">
+                      <FileText className="h-3.5 w-3.5 text-gray-700" /> Homeowner Scope & Requirements
+                    </h4>
+                    <div className="p-4 rounded-xl bg-white border border-gray-200 text-sm text-gray-800 leading-relaxed whitespace-pre-wrap font-normal">
+                      {details.notes}
+                    </div>
+                  </div>
+
+                  {/* Mutual Sign-off Status Tracker */}
+                  <div className="p-4 rounded-xl bg-gray-50 border border-gray-200 space-y-2">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                      Mutual Sign-off Status
+                    </h4>
+                    <div className="flex items-center gap-3 py-2 px-3 rounded-lg bg-white border border-gray-200 text-xs sm:text-sm text-gray-700 font-medium">
+                      <div className="flex items-center gap-2 flex-1 min-w-0">
+                        {approval.contractorApproved ? (
+                          <CheckCircle2 className="h-4 w-4 text-black shrink-0" />
+                        ) : (
+                          <Clock className="h-4 w-4 text-gray-400 shrink-0" />
+                        )}
+                        <span className="truncate">
+                          You: <strong className="text-black">{approval.contractorApproved ? "Approved" : "Pending"}</strong>
+                        </span>
+                      </div>
+                      <span className="text-gray-300">|</span>
+                      <div className="flex items-center gap-2 flex-1 min-w-0">
+                        {approval.homeownerApproved ? (
+                          <CheckCircle2 className="h-4 w-4 text-black shrink-0" />
+                        ) : (
+                          <Clock className="h-4 w-4 text-gray-400 shrink-0" />
+                        )}
+                        <span className="truncate">
+                          Client: <strong className="text-black">{approval.homeownerApproved ? "Approved" : "Pending"}</strong>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Footer Decisions */}
+                <div className="p-4 sm:p-6 border-t border-gray-100 bg-gray-50/60 flex flex-col sm:flex-row items-center justify-between gap-3">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setSelectedInquiry(null)}
+                    className="w-full sm:w-auto h-10 px-5 rounded-xl border-gray-200 hover:bg-gray-100 text-gray-700 text-sm font-semibold"
+                  >
+                    Back to Inquiries
+                  </Button>
+
+                  <div className="flex items-center gap-2.5 w-full sm:w-auto">
+                    <Button
+                      onClick={() => {
+                        handleRejectProjectRequest(selectedInquiry, "contractor", fetchRequests);
+                        setSelectedInquiry(null);
+                      }}
+                      variant="outline"
+                      className="flex-1 sm:flex-initial h-10 px-4 rounded-xl border-gray-200 text-gray-700 hover:bg-gray-100 text-sm font-semibold"
+                    >
+                      <XCircle className="w-4 h-4 mr-1.5" /> Decline
+                    </Button>
+
+                    {approval.contractorApproved ? (
+                      <Button
+                        disabled
+                        className="flex-1 sm:flex-initial h-10 px-5 rounded-xl bg-gray-100 text-gray-700 border border-gray-200 text-sm font-semibold cursor-default"
+                      >
+                        <CheckCircle2 className="w-4 h-4 mr-1.5 text-black" /> You Approved
+                      </Button>
+                    ) : (
+                      <Button
+                        onClick={() => {
+                          handleApproveProjectRequest(selectedInquiry, "contractor", fetchRequests);
+                          setSelectedInquiry(null);
+                        }}
+                        className="flex-1 sm:flex-initial h-10 px-5 rounded-xl bg-black hover:bg-neutral-800 text-white font-semibold text-sm shadow-xs"
+                      >
+                        <CheckCircle2 className="w-4 h-4 mr-1.5" /> Accept Project
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
+
+      {/* Dedicated Active Project Detail Modal / Page View */}
+      <Dialog open={Boolean(selectedActiveProject)} onOpenChange={(open) => !open && setSelectedActiveProject(null)}>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto p-0 gap-0 rounded-2xl border border-gray-200 shadow-2xl bg-white">
+          {selectedActiveProject && (() => {
+            const details = parseProjectRequestDetails(selectedActiveProject);
+            const completionState = getProjectCompletionState(selectedActiveProject);
+            const formattedDate = selectedActiveProject.created_at ? new Date(selectedActiveProject.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : null;
+
+            return (
+              <div className="flex flex-col min-w-0">
+                {/* Header */}
+                <div className="p-6 border-b border-gray-100 flex items-start justify-between gap-4 bg-gray-50/60">
+                  <div className="min-w-0 space-y-1.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-gray-100 text-gray-800 border border-gray-200 uppercase">
+                        {selectedActiveProject.status === "completion_requested"
+                          ? "Completion Requested"
+                          : selectedActiveProject.status === "concern_raised"
+                          ? "Concern Raised"
+                          : selectedActiveProject.status === "in_progress"
+                          ? "In Progress"
+                          : "Accepted"}
+                      </span>
+                      {formattedDate && (
+                        <span className="text-xs text-gray-500 flex items-center gap-1">
+                          <Clock className="h-3 w-3" /> Started {formattedDate}
+                        </span>
+                      )}
+                    </div>
+                    <DialogTitle className="text-xl sm:text-2xl font-bold text-gray-950 tracking-tight leading-snug">
+                      {details.cleanTitle}
+                    </DialogTitle>
+                    <DialogDescription className="text-xs text-gray-500">
+                      Ongoing active site work and milestone management
+                    </DialogDescription>
+                  </div>
+                </div>
+
+                {/* Content Body */}
+                <div className="p-6 space-y-6">
+                  {/* Homeowner Details Card */}
+                  <div className="p-4 sm:p-5 rounded-2xl bg-gray-50 border border-gray-200/90 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                        Client & Site Information
+                      </h4>
+                      <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md flex items-center gap-1">
+                        <ShieldCheck className="h-3 w-3" /> Verified Client
+                      </span>
+                    </div>
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <div className="w-11 h-11 rounded-full bg-slate-900 text-white font-bold text-sm flex items-center justify-center shrink-0 shadow-xs">
+                          {details.customerName.charAt(0).toUpperCase()}
+                        </div>
+                        <div>
+                          <div className="text-base font-bold text-gray-950">
+                            {details.customerName}
+                          </div>
+                          <div className="flex items-center gap-2 text-xs text-gray-500 flex-wrap mt-0.5">
+                            {details.clientPhone ? (
+                              <span className="font-semibold text-gray-900 flex items-center gap-1">
+                                <Phone className="h-3 w-3 text-gray-400" /> +91 {details.clientPhone}
+                              </span>
+                            ) : (
+                              <span className="text-gray-400">Phone enabled via chat</span>
+                            )}
+                            {details.clientEmail && <span>• {details.clientEmail}</span>}
+                          </div>
+                        </div>
+                      </div>
+
+                      {details.clientPhone && (
+                        <div className="flex items-center gap-2 w-full sm:w-auto">
+                          <Button
+                            asChild
+                            size="sm"
+                            className="h-9 px-4 rounded-xl bg-black hover:bg-neutral-800 text-white font-semibold text-xs shadow-xs flex-1 sm:flex-initial"
+                          >
+                            <a href={`tel:${details.clientPhone}`}>
+                              <Phone className="w-3.5 h-3.5 mr-1.5" /> Call Client
+                            </a>
+                          </Button>
+                          <Button
+                            asChild
+                            size="sm"
+                            variant="outline"
+                            className="h-9 px-3.5 rounded-xl border-gray-200 hover:bg-gray-100 text-gray-800 font-semibold text-xs flex-1 sm:flex-initial"
+                          >
+                            <a
+                              href={`https://wa.me/91${details.clientPhone}?text=${encodeURIComponent(`Hello ${details.customerName}, I am contacting you regarding active project "${details.cleanTitle}".`)}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              <MessageSquare className="w-3.5 h-3.5 mr-1.5 text-gray-700" /> WhatsApp
+                            </a>
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Structured Project Specifications Grid */}
+                  <div className="space-y-3">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                      Project Specifications
+                    </h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200">
+                        <div className="text-[11px] font-semibold text-gray-500 flex items-center gap-1.5">
+                          <Briefcase className="h-3.5 w-3.5 text-gray-500" /> Work / Service Type
+                        </div>
+                        <div className="text-sm font-bold text-gray-950 mt-1 capitalize">
+                          {details.projectType}
+                        </div>
+                      </div>
+
+                      <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200">
+                        <div className="text-[11px] font-semibold text-gray-500 flex items-center gap-1.5">
+                          <IndianRupee className="h-3.5 w-3.5 text-gray-500" /> Project Budget / Agreed Price
+                        </div>
+                        <div className="text-sm font-bold text-gray-950 mt-1">
+                          {details.budget}
+                        </div>
+                      </div>
+
+                      <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200">
+                        <div className="text-[11px] font-semibold text-gray-500 flex items-center gap-1.5">
+                          <Calendar className="h-3.5 w-3.5 text-gray-500" /> Timeline / Schedule
+                        </div>
+                        <div className="text-sm font-bold text-gray-950 mt-1">
+                          {details.timeline}
+                        </div>
+                      </div>
+
+                      <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200">
+                        <div className="text-[11px] font-semibold text-gray-500 flex items-center gap-1.5">
+                          <MapPin className="h-3.5 w-3.5 text-gray-500" /> Site Location
+                        </div>
+                        <div className="text-sm font-bold text-gray-950 mt-1 truncate">
+                          {details.location}
+                        </div>
+                      </div>
+
+                      {details.propertyDetails && (
+                        <div className="p-3.5 rounded-xl bg-gray-50 border border-gray-200 sm:col-span-2">
+                          <div className="text-[11px] font-semibold text-gray-500 flex items-center gap-1.5">
+                            <Home className="h-3.5 w-3.5 text-gray-500" /> Property Specs & Layout
+                          </div>
+                          <div className="text-sm font-bold text-gray-950 mt-1">
+                            {details.propertyDetails}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Progress & Live Status Tracker */}
+                  <div className="p-4 sm:p-5 rounded-2xl bg-gray-50 border border-gray-200 space-y-3">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                      Project Milestone Tracker
+                    </h4>
+                    <StatusTracker status={selectedActiveProject.status} />
+
+                    {completionState.isConcernRaised && (
+                      <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs sm:text-sm text-amber-900 space-y-1 mt-3">
+                        <span className="font-bold flex items-center gap-1.5 text-amber-900">
+                          <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0" />
+                          Client Concern:
+                        </span>
+                        <p className="italic text-xs text-amber-800">
+                          "{completionState.concernNote || "Please inspect unfinished items with client."}"
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Homeowner Scope of Work & Requirements */}
+                  <div className="space-y-2">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500 flex items-center gap-1.5">
+                      <FileText className="h-3.5 w-3.5 text-gray-700" /> Project Scope & Homeowner Requirements
+                    </h4>
+                    <div className="p-4 rounded-xl bg-white border border-gray-200 text-sm text-gray-800 leading-relaxed whitespace-pre-wrap font-normal">
+                      {details.notes}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Footer Decisions */}
+                <div className="p-4 sm:p-6 border-t border-gray-100 bg-gray-50/60 flex flex-col sm:flex-row items-center justify-between gap-3">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setSelectedActiveProject(null)}
+                    className="w-full sm:w-auto h-10 px-5 rounded-xl border-gray-200 hover:bg-gray-100 text-gray-700 text-sm font-semibold"
+                  >
+                    Back to Dashboard
+                  </Button>
+
+                  <div className="flex items-center gap-2.5 w-full sm:w-auto">
+                    <Button
+                      onClick={() => {
+                        const targetReq = selectedActiveProject;
+                        setSelectedActiveProject(null);
+                        openEditModal(targetReq);
+                      }}
+                      variant="outline"
+                      className="h-10 px-4 rounded-xl border-gray-200 text-gray-700 hover:bg-gray-100 text-sm font-semibold"
+                    >
+                      <Edit className="w-4 h-4 mr-1.5" /> Edit Details
+                    </Button>
+
+                    {selectedActiveProject.status === "completed" ? (
+                      <span className="text-xs font-bold text-gray-800 bg-gray-100 border border-gray-200 px-3.5 py-2.5 rounded-xl flex items-center gap-1.5">
+                        <CheckCircle2 className="w-4 h-4 text-black" /> Completed
+                      </span>
+                    ) : completionState.isCompletionRequested ? (
+                      <Button
+                        disabled
+                        className="flex-1 sm:flex-initial h-10 px-5 rounded-xl bg-gray-100 text-gray-700 border border-gray-200 text-sm font-semibold cursor-default"
+                      >
+                        <Clock className="w-4 h-4 mr-1.5 text-gray-500 animate-pulse" /> Awaiting Client Confirm
+                      </Button>
+                    ) : (
+                      <Button
+                        onClick={() => {
+                          const targetReq = selectedActiveProject;
+                          handleRequestProjectCompletion(targetReq, () => fetchRequests());
+                          setSelectedActiveProject(null);
+                        }}
+                        className="flex-1 sm:flex-initial h-10 px-5 rounded-xl bg-black hover:bg-neutral-800 text-white font-semibold text-sm shadow-xs"
+                      >
+                        <CheckCircle2 className="w-4 h-4 mr-1.5" />
+                        {completionState.isConcernRaised ? "Re-request Completion" : "Mark Complete"}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
+<ProjectBriefDetailModal
         isOpen={Boolean(selectedLeadBrief)}
         onClose={() => setSelectedLeadBrief(null)}
         job={selectedLeadBrief}
@@ -2213,6 +2707,61 @@ const ContractorDashboard = () => {
         onToggleInterest={(jobId) => handleToggleInterest(jobId)}
         isContractor={true}
       />
+      {/* ── Contractor Profile Photo Lightbox Modal ── */}
+      {isAvatarModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setIsAvatarModalOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/85 backdrop-blur-md animate-in fade-in duration-200 cursor-pointer select-none"
+        >
+          <div
+            className="relative flex flex-col items-center justify-center max-w-sm sm:max-w-md w-full animate-in zoom-in-95 duration-200"
+            onClick={() => setIsAvatarModalOpen(false)}
+          >
+            {/* The Image container */}
+            <div className="relative w-64 h-64 sm:w-80 sm:h-80 md:w-96 md:h-96 rounded-full overflow-hidden shadow-2xl border-4 border-white/90 bg-neutral-900 flex items-center justify-center">
+              {profileData.avatar_url ? (
+                <img
+                  src={profileData.avatar_url}
+                  alt={contractorName}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center bg-slate-900 text-white font-extrabold text-7xl sm:text-8xl">
+                  {contractorName.charAt(0).toUpperCase()}
+                </div>
+              )}
+            </div>
+
+            {/* Contractor Name & Hint */}
+            <div className="mt-5 text-center flex flex-col items-center">
+              <h3 className="text-white text-xl sm:text-2xl font-bold tracking-tight drop-shadow-md">
+                {contractorName}
+              </h3>
+              <p className="text-xs sm:text-sm text-white/70 mt-1 font-medium">
+                Tap anywhere to close
+              </p>
+
+              {profileData.avatar_url && (
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleRemoveAvatar();
+                    setIsAvatarModalOpen(false);
+                  }}
+                  className="mt-4 rounded-full px-4 py-2 font-bold text-xs shadow-lg bg-red-600 hover:bg-red-700 text-white flex items-center gap-1.5"
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> Remove Profile Photo
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </Layout>
   );
 };

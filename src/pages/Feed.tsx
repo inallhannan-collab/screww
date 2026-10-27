@@ -1,27 +1,63 @@
-import React, { useState, useEffect } from "react";
-import { Link } from "react-router-dom";
+import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { Link, useParams, useSearchParams, useNavigate } from "react-router-dom";
 import Layout from "@/components/Layout";
+import FeedPostComposer from "@/components/FeedPostComposer";
 import {
-  Heart,
+  ThumbsUp,
   MessageSquare,
   Share2,
   CheckCircle,
   MapPin,
   ArrowRight,
+  ArrowLeft,
   X,
   ChevronLeft,
   ChevronRight,
   Send,
   ShieldCheck,
-  HardHat,
   Loader2,
-  Sparkles,
+  ArrowUpRight,
+  BarChart3,
+  Bookmark,
+  Play,
 } from "lucide-react";
+import ScrewwIcon from "@/components/ScrewwIcon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
+import { createNotification } from "@/services/notificationService";
+import {
+  broadcastFeedInteraction,
+  subscribeToLiveFeedInteractions,
+} from "@/services/feedRealtimeService";
+import {
+  rankFeedPosts,
+  fetchHomeownerRankingSignals,
+  recordFeedImpression,
+  RankFeedOptions,
+} from "@/services/feedRankingService";
+import {
+  isContractorSaved,
+  toggleSaveContractor,
+  removeSavedContractor,
+  SAVED_CONTRACTORS_UPDATED_EVENT,
+} from "@/services/savedContractorsService";
+import {
+  isPostSaved,
+  toggleSavePost,
+  getSavedPosts,
+  SAVED_POSTS_UPDATED_EVENT,
+} from "@/services/savedPostsService";
+import { isGenericContractorName, sanitizeContractorName } from "@/lib/contractorUtils";
+import { RealtimeTimeAgo, formatRealtimeTimeAgo, getNowIST } from "@/lib/timeUtils";
 
 export interface FeedMediaItem {
   type: "image" | "video";
@@ -33,12 +69,14 @@ export interface FeedComment {
   id: string;
   authorName: string;
   text: string;
-  timeAgo: string;
+  timeAgo?: string;
+  createdAt?: string;
 }
 
 export interface FeedPost {
   id: string;
   contractorId: string;
+  contractorUserId?: string;
   contractorName: string;
   contractorAvatar: string;
   isVerified: boolean;
@@ -54,27 +92,35 @@ export interface FeedPost {
   commentsCount: number;
   sharesCount: number;
   comments: FeedComment[];
+  contractorCity?: string;
+  contractorAreasServed?: string[];
+  rankingScore?: number;
 }
 
 const formatTimeAgo = (dateStr?: string): string => {
-  if (!dateStr) return "Recently";
-  try {
-    const diffMs = Date.now() - new Date(dateStr).getTime();
-    if (isNaN(diffMs) || diffMs < 0) return "Recently";
-    const diffMins = Math.floor(diffMs / 60000);
-    if (diffMins < 1) return "Just now";
-    if (diffMins < 60) return `${diffMins}m ago`;
-    const diffHours = Math.floor(diffMins / 60);
-    if (diffHours < 24) return `${diffHours}h ago`;
-    const diffDays = Math.floor(diffHours / 24);
-    if (diffDays < 7) return `${diffDays}d ago`;
-    return `${Math.floor(diffDays / 7)}w ago`;
-  } catch {
-    return "Recently";
-  }
+  return formatRealtimeTimeAgo(dateStr);
 };
 
-// Full-screen / Modal Lightbox for viewing photos
+export const isVideoUrl = (url?: string): boolean => {
+  if (!url) return false;
+  const clean = url.split("?")[0].toLowerCase();
+  return (
+    clean.endsWith(".mp4") ||
+    clean.endsWith(".webm") ||
+    clean.endsWith(".mov") ||
+    clean.endsWith(".ogg") ||
+    clean.endsWith(".m4v") ||
+    clean.startsWith("data:video/") ||
+    clean.startsWith("blob:")
+  );
+};
+
+export const isVideoItem = (item?: FeedMediaItem): boolean => {
+  if (!item) return false;
+  return item.type === "video" || isVideoUrl(item.url);
+};
+
+// Full-screen / Modal Lightbox for viewing photos and videos
 const Lightbox: React.FC<{
   images: FeedMediaItem[];
   currentIndex: number;
@@ -96,7 +142,7 @@ const Lightbox: React.FC<{
       <button
         onClick={onClose}
         className="absolute top-5 right-5 text-white/80 hover:text-white p-2 rounded-full bg-white/10 hover:bg-white/20 transition-all z-10"
-        aria-label="Close image viewer"
+        aria-label="Close media viewer"
       >
         <X className="h-6 w-6" />
       </button>
@@ -109,7 +155,7 @@ const Lightbox: React.FC<{
               onPrev();
             }}
             className="absolute left-4 top-1/2 -translate-y-1/2 text-white/80 hover:text-white p-2.5 rounded-full bg-white/10 hover:bg-white/20 transition-all z-10"
-            aria-label="Previous image"
+            aria-label="Previous media"
           >
             <ChevronLeft className="h-6 w-6" />
           </button>
@@ -119,7 +165,7 @@ const Lightbox: React.FC<{
               onNext();
             }}
             className="absolute right-4 top-1/2 -translate-y-1/2 text-white/80 hover:text-white p-2.5 rounded-full bg-white/10 hover:bg-white/20 transition-all z-10"
-            aria-label="Next image"
+            aria-label="Next media"
           >
             <ChevronRight className="h-6 w-6" />
           </button>
@@ -127,14 +173,25 @@ const Lightbox: React.FC<{
       )}
 
       <div
-        className="max-w-4xl max-h-[85vh] flex flex-col items-center justify-center"
+        className="max-w-4xl max-h-[85vh] w-full flex flex-col items-center justify-center"
         onClick={(e) => e.stopPropagation()}
       >
-        <img
-          src={current.url}
-          alt="Project photo"
-          className="max-w-full max-h-[80vh] object-contain rounded-lg shadow-2xl"
-        />
+        {isVideoItem(current) ? (
+          <video
+            key={current.url}
+            src={current.url}
+            controls
+            autoPlay
+            playsInline
+            className="max-w-full max-h-[80vh] object-contain rounded-lg shadow-2xl bg-black"
+          />
+        ) : (
+          <img
+            src={current.url}
+            alt="Project photo"
+            className="max-w-full max-h-[80vh] object-contain rounded-lg shadow-2xl"
+          />
+        )}
         {images.length > 1 && (
           <div className="mt-3 text-xs text-white/70 font-semibold tracking-wider">
             {currentIndex + 1} / {images.length}
@@ -145,50 +202,409 @@ const Lightbox: React.FC<{
   );
 };
 
+// Helper to sync likes and comments to localStorage contractor posts
+// Helper to sync likes and comments to localStorage contractor posts without UI thread blocking
+const syncPostInteractionToStorage = (
+  postId: string,
+  contractorId: string,
+  update: { likesCount?: number; comments?: FeedComment[] }
+) => {
+  try {
+    const candidateKeys = [
+      contractorId ? `screww_contractor_posts_${contractorId}` : null,
+      "screww_feed_contractor_posts",
+      "screww_feed_posts_cache",
+    ].filter(Boolean) as string[];
+
+    for (const key of candidateKeys) {
+      const raw = localStorage.getItem(key);
+      if (raw) {
+        let parsed: any[] = [];
+        try {
+          parsed = JSON.parse(raw);
+        } catch {
+          continue;
+        }
+        if (Array.isArray(parsed)) {
+          let modified = false;
+          const updated = parsed.map((p) => {
+            if (p.id === postId) {
+              modified = true;
+              return {
+                ...p,
+                ...(update.likesCount !== undefined ? { likesCount: update.likesCount } : {}),
+                ...(update.comments !== undefined ? { comments: update.comments, commentsCount: update.comments.length } : {}),
+              };
+            }
+            return p;
+          });
+          if (modified) {
+            localStorage.setItem(key, JSON.stringify(updated));
+          }
+        }
+      }
+    }
+  } catch (e) {
+    console.warn("Could not sync post interaction to localStorage:", e);
+  }
+};
+
+// Helper to sync likes and comments to Supabase cloud with atomic comment merging and race-condition protection
+const syncPostInteractionToCloud = async (
+  postId: string,
+  contractorId: string,
+  contractorUserId?: string,
+  update?: { likesCount?: number; comments?: FeedComment[] }
+) => {
+  try {
+    let targetProfileId = contractorId;
+    let targetDoc: any = null;
+
+    // 1. Check contractor_profiles by id
+    if (contractorId) {
+      const { data: byId } = await supabase
+        .from("contractor_profiles")
+        .select("id, user_id, reference_contacts")
+        .eq("id", contractorId)
+        .maybeSingle();
+
+      if (byId) {
+        targetDoc = byId;
+        targetProfileId = byId.id;
+      }
+    }
+
+    // 2. Check by contractorUserId or contractorId as user_id
+    if (!targetDoc && (contractorUserId || contractorId)) {
+      const uid = contractorUserId || contractorId;
+      const { data: byUser } = await supabase
+        .from("contractor_profiles")
+        .select("id, user_id, reference_contacts")
+        .eq("user_id", uid)
+        .maybeSingle();
+
+      if (byUser) {
+        targetDoc = byUser;
+        targetProfileId = byUser.id;
+      }
+    }
+
+    // 3. Fallback: locate contractor profile whose social_posts array has this postId
+    if (!targetDoc) {
+      const { data: allProfiles } = await supabase
+        .from("contractor_profiles")
+        .select("id, user_id, reference_contacts")
+        .limit(60);
+
+      if (Array.isArray(allProfiles)) {
+        targetDoc = allProfiles.find((p: any) => {
+          const refs = p?.reference_contacts as any;
+          const posts = Array.isArray(refs?.social_posts) ? refs.social_posts : [];
+          return posts.some((sp: any) => sp.id === postId);
+        });
+        if (targetDoc) {
+          targetProfileId = targetDoc.id;
+        }
+      }
+    }
+
+    if (!targetDoc) return;
+
+    // Fetch the freshest copy of reference_contacts to avoid "Last Write Wins" race conditions
+    const { data: freshProfile } = await supabase
+      .from("contractor_profiles")
+      .select("reference_contacts")
+      .eq("id", targetProfileId)
+      .maybeSingle();
+
+    const refs = (freshProfile?.reference_contacts && typeof freshProfile.reference_contacts === "object")
+      ? freshProfile.reference_contacts
+      : (targetDoc.reference_contacts && typeof targetDoc.reference_contacts === "object")
+        ? targetDoc.reference_contacts
+        : {};
+
+    const posts = Array.isArray((refs as any).social_posts) ? (refs as any).social_posts : [];
+    let found = false;
+
+    const updatedPosts = posts.map((p: any) => {
+      if (p.id === postId) {
+        found = true;
+        // Merge comments atomically rather than clobbering concurrent interactions
+        let mergedComments = Array.isArray(p.comments) ? [...p.comments] : [];
+        if (update?.comments !== undefined) {
+          const existingCommentKeys = new Set(
+            mergedComments.map((c: any) => c.id || `${c.authorName || ""}_${c.createdAt || ""}`)
+          );
+          const newIncoming = update.comments.filter(
+            (c: any) => !existingCommentKeys.has(c.id || `${c.authorName || ""}_${c.createdAt || ""}`)
+          );
+          mergedComments = [...mergedComments, ...newIncoming];
+        }
+
+        return {
+          ...p,
+          ...(update?.likesCount !== undefined ? { likesCount: Math.max(p.likesCount || 0, update.likesCount) } : {}),
+          comments: mergedComments,
+          commentsCount: mergedComments.length,
+        };
+      }
+      return p;
+    });
+
+    if (!found) {
+      // Find the post from targeted candidate keys without scanning all localStorage keys
+      const candidatePostKeys = [
+        `screww_contractor_posts_${targetProfileId}`,
+        contractorUserId ? `screww_contractor_posts_${contractorUserId}` : null,
+        "screww_feed_contractor_posts",
+      ].filter(Boolean) as string[];
+
+      for (const k of candidatePostKeys) {
+        try {
+          const arr = JSON.parse(localStorage.getItem(k) || "[]");
+          if (Array.isArray(arr)) {
+            const match = arr.find((item: any) => item.id === postId);
+            if (match) {
+              found = true;
+              updatedPosts.unshift({
+                ...match,
+                ...(update?.likesCount !== undefined ? { likesCount: update.likesCount } : {}),
+                ...(update?.comments !== undefined ? { comments: update.comments, commentsCount: update.comments.length } : {}),
+              });
+              break;
+            }
+          }
+        } catch {}
+      }
+    }
+
+    if (!found) return;
+
+    const newRefContacts = {
+      ...(refs as any),
+      social_posts: updatedPosts,
+    };
+
+    // Only allow direct cloud write if current user is the owner of this contractor profile.
+    // Cross-user interactions are broadcast in real-time via broadcastFeedInteraction and cached locally.
+    const { data: authData } = await supabase.auth.getUser();
+    const currentUserId = authData?.user?.id;
+    const isOwner = Boolean(currentUserId && (currentUserId === targetDoc.user_id || currentUserId === targetProfileId));
+
+    if (isOwner) {
+      await supabase
+        .from("contractor_profiles")
+        .update({ reference_contacts: newRefContacts })
+        .eq("id", targetProfileId);
+    }
+  } catch (err) {
+    console.warn("Cloud interaction sync warning:", err);
+  }
+};
+
+
 // Single Contractor Feed Card Component
 const FeedPostCard: React.FC<{
   post: FeedPost;
   onOpenLightbox: (images: FeedMediaItem[], index: number) => void;
-}> = ({ post, onOpenLightbox }) => {
+  onUpdatePost?: (postId: string, update: Partial<FeedPost>) => void;
+  isSaved?: boolean;
+  onToggleSave?: (post: FeedPost) => void;
+}> = ({ post, onOpenLightbox, onUpdatePost, isSaved, onToggleSave }) => {
   const { user } = useAuth();
+  const cardRef = useRef<HTMLElement>(null);
+  const [isInViewport, setIsInViewport] = useState(false);
+
+  useEffect(() => {
+    const el = cardRef.current;
+    if (!el) return;
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        setIsInViewport(entry.isIntersecting);
+      },
+      { rootMargin: "600px 0px" } // +/- 1.5 screens buffer
+    );
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   const [liked, setLiked] = useState(() => {
     return localStorage.getItem(`screww_feed_like_${post.id}`) === "true";
   });
   const [likesCount, setLikesCount] = useState(post.likesCount);
   const [showComments, setShowComments] = useState(false);
-  const [comments, setComments] = useState<FeedComment[]>(() => {
-    const saved = localStorage.getItem(`screww_feed_comments_${post.id}`);
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        return post.comments;
-      }
-    }
-    return post.comments || [];
-  });
+  const [comments, setComments] = useState<FeedComment[]>(() => post.comments || []);
   const [newCommentText, setNewCommentText] = useState("");
 
-  const handleToggleLike = () => {
-    if (liked) {
-      setLiked(false);
-      setLikesCount((prev) => Math.max(0, prev - 1));
-      localStorage.removeItem(`screww_feed_like_${post.id}`);
+  const [currentMediaIdx, setCurrentMediaIdx] = useState(0);
+  const [showFullCaption, setShowFullCaption] = useState(false);
+  const [likeAnimation, setLikeAnimation] = useState(false);
+
+  const handleMediaDoubleClick = (e: React.MouseEvent) => {
+    e.preventDefault();
+    if (!liked) {
+      handleToggleLike(e);
+    }
+    setLikeAnimation(true);
+    setTimeout(() => setLikeAnimation(false), 800);
+  };
+
+  const isSelf = Boolean(
+    user?.id && (user.id === post.contractorId || user.id === post.contractorUserId)
+  );
+
+  const targetContractorId =
+    (post.contractorId && post.contractorId !== "contractor" && post.contractorId !== "undefined"
+      ? post.contractorId
+      : null) ||
+    (post.contractorUserId && post.contractorUserId !== "contractor" && post.contractorUserId !== "undefined"
+      ? post.contractorUserId
+      : null) ||
+    post.contractorId ||
+    "contractor";
+
+  // Use parent isSaved prop if provided to eliminate duplicate global listeners
+  const [localSavedFallback, setLocalSavedFallback] = useState<boolean>(() => isPostSaved(post.id, user?.id));
+  const isPostSavedState = isSaved !== undefined ? isSaved : localSavedFallback;
+
+  const handleToggleSavePost = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (onToggleSave) {
+      onToggleSave(post);
     } else {
-      setLiked(true);
-      setLikesCount((prev) => prev + 1);
-      localStorage.setItem(`screww_feed_like_${post.id}`, "true");
+      const nextSaved = toggleSavePost(post, user?.id);
+      setLocalSavedFallback(nextSaved);
+      if (nextSaved) {
+        toast.success("Post saved to your profile!");
+      } else {
+        toast.info("Post removed from saved");
+      }
     }
   };
 
-  const handleShare = () => {
-    const postUrl = `${window.location.origin}/contractor/${post.contractorId}`;
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(postUrl);
-      toast.success("Contractor profile link copied to clipboard!");
+
+  // Keep local state in sync when parent post updates
+  useEffect(() => {
+    setLikesCount(post.likesCount);
+  }, [post.likesCount]);
+
+  useEffect(() => {
+    setLiked(localStorage.getItem(`screww_feed_like_${post.id}`) === "true");
+  }, [post.id]);
+
+  useEffect(() => {
+    setComments(post.comments || []);
+  }, [post.comments]);
+
+  const handleToggleLike = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    const nextLiked = !liked;
+    setLiked(nextLiked);
+    const nextLikesCount = nextLiked ? likesCount + 1 : Math.max(0, likesCount - 1);
+    setLikesCount(nextLikesCount);
+
+    if (nextLiked) {
+      localStorage.setItem(`screww_feed_like_${post.id}`, "true");
     } else {
-      toast.success("Profile link ready to share!");
+      localStorage.removeItem(`screww_feed_like_${post.id}`);
     }
+    localStorage.setItem(`screww_feed_likes_count_${post.id}`, String(nextLikesCount));
+
+    // Update parent state immediately so UI updates without reload
+    onUpdatePost?.(post.id, { likesCount: nextLikesCount });
+
+    // Broadcast instant real-time live update to all tabs and connected devices
+    broadcastFeedInteraction({
+      postId: post.id,
+      likesCount: nextLikesCount,
+      senderId: user?.id,
+    });
+
+    // Sync to localStorage contractor posts
+    syncPostInteractionToStorage(post.id, post.contractorId, { likesCount: nextLikesCount });
+
+    // Sync to Supabase in background
+    syncPostInteractionToCloud(post.id, post.contractorId, post.contractorUserId, { likesCount: nextLikesCount });
+
+    if (nextLiked) {
+      // Notify post author only if it's someone else (never notify self)
+      const targetUserId = post.contractorUserId || post.contractorId;
+      const isSelf = Boolean(
+        user?.id && (user.id === targetUserId || user.id === post.contractorId || user.id === post.contractorUserId)
+      );
+
+      if (targetUserId && !isSelf) {
+        const notifDedupeKey = `screww_like_notif_${user?.id || "anon"}_${post.id}`;
+        if (!sessionStorage.getItem(notifDedupeKey)) {
+          sessionStorage.setItem(notifDedupeKey, "true");
+          createNotification({
+            userId: targetUserId,
+            type: "post_like",
+            title: "Someone liked your post",
+            message: `Someone liked your post "${(post.content || "project update").slice(0, 45)}..."`,
+            link: "/feed",
+            data: {
+              postId: post.id,
+              likerId: user?.id,
+              contractorId: post.contractorId,
+              contractorUserId: post.contractorUserId,
+            },
+          }).catch(() => {});
+        }
+      }
+    }
+  };
+
+  const handleShare = async () => {
+    const shareUrl = `${window.location.origin}/feed?post=${encodeURIComponent(post.id)}`;
+    const shareTitle = `${post.contractorName || "Contractor"} on SCREWW Feed`;
+    const shareText = post.content
+      ? `Check out this project by ${post.contractorName}: "${post.content.slice(0, 90)}..."`
+      : `Check out this project update by ${post.contractorName} on SCREWW`;
+
+    let shared = false;
+    if (typeof navigator !== "undefined" && navigator.share) {
+      try {
+        await navigator.share({
+          title: shareTitle,
+          text: shareText,
+          url: shareUrl,
+        });
+        shared = true;
+        toast.success("Post shared successfully!");
+      } catch (err: any) {
+        if (err?.name === "AbortError") {
+          return;
+        }
+      }
+    }
+
+    if (!shared) {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(shareUrl);
+        } else {
+          const input = document.createElement("input");
+          input.value = shareUrl;
+          document.body.appendChild(input);
+          input.select();
+          document.execCommand("copy");
+          document.body.removeChild(input);
+        }
+        toast.success("Post link copied to clipboard!");
+      } catch {
+        toast.error("Could not copy link to clipboard");
+      }
+    }
+
+    const nextSharesCount = (post.sharesCount || 0) + 1;
+    onUpdatePost?.(post.id, { sharesCount: nextSharesCount });
   };
 
   const handleAddComment = (e: React.FormEvent) => {
@@ -199,43 +615,110 @@ const FeedPostCard: React.FC<{
       user?.user_metadata?.full_name ||
       (user?.email ? user.email.split("@")[0] : "Verified Client");
 
+    const nowIso = getNowIST();
     const newComment: FeedComment = {
-      id: "c-" + Date.now(),
+      id: "c-" + Date.now() + "-" + Math.random().toString(36).substring(7),
       authorName: author,
       text: newCommentText.trim(),
-      timeAgo: "Just now",
+      createdAt: nowIso,
+      timeAgo: "1s",
     };
 
     const updated = [newComment, ...comments];
     setComments(updated);
-    localStorage.setItem(`screww_feed_comments_${post.id}`, JSON.stringify(updated));
     setNewCommentText("");
+
+    localStorage.setItem(`screww_feed_comments_${post.id}`, JSON.stringify(updated));
+    localStorage.setItem(`screww_feed_comments_count_${post.id}`, String(updated.length));
+
+    // Update parent state immediately
+    onUpdatePost?.(post.id, { comments: updated, commentsCount: updated.length });
+
+    // Broadcast instant real-time live update to all tabs and connected devices
+    broadcastFeedInteraction({
+      postId: post.id,
+      comments: updated,
+      newComment,
+      commentsCount: updated.length,
+      senderId: user?.id,
+    });
+
+    // Sync to localStorage contractor posts
+    syncPostInteractionToStorage(post.id, post.contractorId, { comments: updated });
+
+    // Sync to Supabase
+    syncPostInteractionToCloud(post.id, post.contractorId, post.contractorUserId, { comments: updated });
+
     toast.success("Comment added!");
+
+    // Notify author only if it's someone else (never notify self)
+    const targetUserId = post.contractorUserId || post.contractorId;
+    const isSelf = Boolean(
+      user?.id && (user.id === targetUserId || user.id === post.contractorId || user.id === post.contractorUserId)
+    );
+    if (targetUserId && !isSelf) {
+      createNotification({
+        userId: targetUserId,
+        type: "post_comment",
+        title: "New comment on your post",
+        message: `${author} commented: "${newComment.text.slice(0, 45)}..."`,
+        link: "/feed",
+        data: {
+          postId: post.id,
+          commenterName: author,
+          commenterId: user?.id,
+          contractorId: post.contractorId,
+          contractorUserId: post.contractorUserId,
+        },
+      }).catch(() => {});
+    }
   };
 
   const media = post.media || [];
+  const hasMultipleMedia = media.length > 1;
+  const currentMedia = media[currentMediaIdx] || media[0];
 
   return (
-    <article className="bg-white rounded-2xl border border-gray-200/90 shadow-xs hover:shadow-md transition-shadow duration-200 overflow-hidden">
+    <article ref={cardRef} className="w-full bg-white rounded-2xl border border-gray-200/90 shadow-md hover:shadow-lg transition-shadow flex flex-col overflow-hidden select-none">
       {/* Header */}
-      <div className="p-4 sm:p-5 pb-3 flex items-start justify-between gap-3">
-        <Link
-          to={`/contractor/${post.contractorId}`}
-          className="flex items-center gap-3 group min-w-0"
-        >
-          <img
-            src={post.contractorAvatar || "/placeholder.svg"}
-            alt={post.contractorName}
-            className="h-12 w-12 rounded-full object-cover border border-gray-200 group-hover:ring-2 group-hover:ring-primary/40 transition-all shrink-0"
-            onError={(e) => {
-              (e.target as HTMLImageElement).src = "/placeholder.svg";
-            }}
-          />
-          <div className="min-w-0">
+      <div className="p-3 sm:px-4 sm:py-3 pb-2.5 flex items-center justify-between gap-2.5 border-b border-gray-100 shrink-0 bg-white">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <Link
+            to={`/contractor/${targetContractorId}`}
+            className="group shrink-0 relative"
+            title={`View ${post.contractorName}'s profile`}
+          >
+            {post.contractorAvatar ? (
+              <img
+                src={post.contractorAvatar}
+                alt={post.contractorName}
+                className="h-10 w-10 rounded-full object-cover border border-gray-200 group-hover:ring-2 group-hover:ring-black/20 transition-all shrink-0"
+                onError={(e) => {
+                  const img = e.currentTarget;
+                  img.style.display = "none";
+                  const fallback = img.nextElementSibling as HTMLElement;
+                  if (fallback) fallback.style.display = "flex";
+                }}
+              />
+            ) : null}
+            <div
+              className={`h-10 w-10 rounded-full bg-[#242424] text-white items-center justify-center font-display font-black text-sm shrink-0 border border-white shadow-2xs group-hover:ring-2 group-hover:ring-black/20 transition-all ${
+                post.contractorAvatar ? "hidden" : "flex"
+              }`}
+            >
+              {(post.contractorName || "C").charAt(0).toUpperCase()}
+            </div>
+          </Link>
+
+          <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <h2 className="font-display font-bold text-base text-gray-950 group-hover:text-primary transition-colors truncate">
+              <Link
+                to={`/contractor/${targetContractorId}`}
+                className="font-display font-bold text-sm text-gray-950 hover:text-neutral-700 transition-colors truncate"
+              >
                 {post.contractorName}
-              </h2>
+              </Link>
+
               {/* Black Verified Badge */}
               {post.isVerified && (
                 <span
@@ -246,165 +729,161 @@ const FeedPostCard: React.FC<{
                 </span>
               )}
             </div>
+
             {/* Meta string: Trade · Experience · Location · Time */}
-            <p className="text-xs text-gray-500 font-medium flex items-center flex-wrap gap-1 mt-0.5">
-              <span className="font-semibold text-gray-700">{post.trade}</span>
+            <p className="text-[11px] text-gray-500 font-medium flex items-center flex-wrap gap-1 leading-tight">
+              <span className="font-semibold text-gray-800 truncate max-w-[130px]">{post.trade}</span>
               <span>·</span>
-              <span>{post.experience}</span>
-              <span>·</span>
-              <span>{post.location}</span>
-              <span>·</span>
-              <span>{post.timeAgo}</span>
+              <RealtimeTimeAgo date={post.createdAt} fallback={post.timeAgo} className="text-gray-400 font-medium" />
             </p>
           </div>
-        </Link>
-
-        {/* View Profile Action */}
-        <Link
-          to={`/contractor/${post.contractorId}`}
-          className="inline-flex items-center gap-1 text-xs font-bold text-gray-900 hover:text-primary hover:bg-gray-100 px-3 py-1.5 rounded-lg border border-gray-200 transition-colors shrink-0"
-        >
-          <span>View Profile</span>
-          <ArrowRight className="h-3 w-3" />
-        </Link>
+        </div>
       </div>
 
-      {/* Description */}
-      <div className="px-4 sm:px-5 pb-3.5">
-        <p className="text-sm text-gray-800 leading-relaxed font-normal whitespace-pre-line">
-          {post.content}
-        </p>
-      </div>
-
-      {/* Media Gallery */}
+      {/* Media Viewport with Instagram-style single frame & photo navigation (only if photos/videos exist) */}
       {media.length > 0 && (
-        <div className="px-4 sm:px-5 pb-3">
-          {/* 1 Image */}
-          {media.length === 1 && (
-            <div
-              className="relative rounded-xl overflow-hidden cursor-pointer group bg-gray-100"
-              onClick={() => onOpenLightbox(media, 0)}
-            >
-              <img
-                src={media[0].url}
-                alt="Project media"
-                className="w-full h-80 sm:h-96 object-cover group-hover:scale-[1.01] transition-transform duration-300"
-                loading="lazy"
+        <div className="relative w-full h-[380px] sm:h-[460px] max-h-[58vh] min-h-[260px] bg-neutral-950 shrink-0 overflow-hidden flex items-center justify-center select-none group">
+          {isVideoItem(currentMedia) ? (
+            isInViewport ? (
+              <video
+                key={currentMedia.url}
+                src={currentMedia.url}
+                controls
+                playsInline
+                preload="metadata"
+                className="w-full h-full object-contain bg-black"
+                onDoubleClick={handleMediaDoubleClick}
               />
-            </div>
-          )}
-
-          {/* 2 Images */}
-          {media.length === 2 && (
-            <div className="grid grid-cols-2 gap-2 h-64 sm:h-72">
-              {media.map((item, idx) => (
-                <div
-                  key={idx}
-                  className="relative rounded-xl overflow-hidden cursor-pointer group bg-gray-100"
-                  onClick={() => onOpenLightbox(media, idx)}
-                >
-                  <img
-                    src={item.url}
-                    alt={`Project media ${idx + 1}`}
-                    className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
-                    loading="lazy"
-                  />
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* 3 Images: 1 large on left, 2 stacked on right */}
-          {media.length === 3 && (
-            <div className="grid grid-cols-2 gap-2 h-72 sm:h-80">
-              <div
-                className="relative rounded-xl overflow-hidden cursor-pointer group bg-gray-100 h-full"
-                onClick={() => onOpenLightbox(media, 0)}
-              >
-                <img
-                  src={media[0].url}
-                  alt="Project media 1"
-                  className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
-                  loading="lazy"
-                />
+            ) : (
+              <div className="w-full h-full bg-neutral-950 flex flex-col items-center justify-center text-neutral-400 gap-2">
+                <Play className="h-8 w-8 text-white/50" />
+                <span className="text-[11px] font-medium text-neutral-400">Scroll into view to play video</span>
               </div>
-              <div className="grid grid-rows-2 gap-2 h-full">
-                {media.slice(1).map((item, idx) => (
-                  <div
-                    key={idx}
-                    className="relative rounded-xl overflow-hidden cursor-pointer group bg-gray-100"
-                    onClick={() => onOpenLightbox(media, idx + 1)}
-                  >
-                    <img
-                      src={item.url}
-                      alt={`Project media ${idx + 2}`}
-                      className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
-                      loading="lazy"
-                    />
-                  </div>
+            )
+          ) : (
+            <img
+              src={currentMedia.url}
+              alt="Project Showcase"
+              className="w-full h-full object-contain sm:object-cover bg-neutral-900 cursor-pointer transition-transform duration-300"
+              onDoubleClick={handleMediaDoubleClick}
+              onClick={() => onOpenLightbox(media, currentMediaIdx)}
+              loading="lazy"
+            />
+          )}
+
+          {/* Double tap thumbs up animation */}
+          {likeAnimation && (
+            <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-20 animate-in zoom-in-50 fade-in duration-200">
+              <ThumbsUp className="h-20 w-20 fill-white text-white drop-shadow-2xl animate-pulse" />
+            </div>
+          )}
+
+          {/* Multiple photo controls */}
+          {hasMultipleMedia && (
+            <>
+              {currentMediaIdx > 0 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setCurrentMediaIdx((idx) => Math.max(0, idx - 1));
+                  }}
+                  className="absolute left-2.5 top-1/2 -translate-y-1/2 h-8 w-8 rounded-full bg-black/60 hover:bg-black/85 text-white flex items-center justify-center shadow-lg transition-all z-10 cursor-pointer active:scale-95"
+                  aria-label="Previous photo"
+                >
+                  <ChevronLeft className="h-5 w-5" />
+                </button>
+              )}
+
+              {currentMediaIdx < media.length - 1 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setCurrentMediaIdx((idx) => Math.min(media.length - 1, idx + 1));
+                  }}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 h-8 w-8 rounded-full bg-black/60 hover:bg-black/85 text-white flex items-center justify-center shadow-lg transition-all z-10 cursor-pointer active:scale-95"
+                  aria-label="Next photo"
+                >
+                  <ChevronRight className="h-5 w-5" />
+                </button>
+              )}
+
+              {/* Photo index badge */}
+              <div className="absolute top-2.5 right-2.5 bg-black/70 backdrop-blur-xs text-white text-[11px] font-bold px-2 py-0.5 rounded-full z-10">
+                {currentMediaIdx + 1}/{media.length}
+              </div>
+
+              {/* Dots indicator */}
+              <div
+                className={`absolute ${
+                  isVideoItem(currentMedia) ? "bottom-14" : "bottom-2.5"
+                } left-1/2 -translate-x-1/2 flex items-center gap-1.5 z-10 pointer-events-none`}
+              >
+                {media.map((_, i) => (
+                  <span
+                    key={i}
+                    className={`transition-all rounded-full ${
+                      i === currentMediaIdx
+                        ? "h-1.5 w-3.5 bg-white shadow-xs"
+                        : "h-1.5 w-1.5 bg-white/50"
+                    }`}
+                  />
                 ))}
               </div>
-            </div>
-          )}
-
-          {/* 4 or More Images: 2x2 Grid with +N overlay on 4th image */}
-          {media.length >= 4 && (
-            <div className="grid grid-cols-2 gap-2 h-72 sm:h-80">
-              {media.slice(0, 3).map((item, idx) => (
-                <div
-                  key={idx}
-                  className="relative rounded-xl overflow-hidden cursor-pointer group bg-gray-100"
-                  onClick={() => onOpenLightbox(media, idx)}
-                >
-                  <img
-                    src={item.url}
-                    alt={`Project media ${idx + 1}`}
-                    className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
-                    loading="lazy"
-                  />
-                </div>
-              ))}
-
-              {/* 4th cell with overlay if more than 4 */}
-              <div
-                className="relative rounded-xl overflow-hidden cursor-pointer group bg-gray-100"
-                onClick={() => onOpenLightbox(media, 3)}
-              >
-                <img
-                  src={media[3].url}
-                  alt="Project media 4"
-                  className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
-                  loading="lazy"
-                />
-                {media.length > 4 && (
-                  <div className="absolute inset-0 bg-black/60 backdrop-blur-[2px] flex flex-col items-center justify-center text-white font-extrabold text-xl tracking-wider hover:bg-black/70 transition-colors">
-                    <span>+{media.length - 3}</span>
-                    <span className="text-[11px] font-semibold text-white/90 uppercase tracking-widest mt-0.5">
-                      Photos
-                    </span>
-                  </div>
-                )}
-              </div>
-            </div>
+            </>
           )}
         </div>
       )}
 
+      {/* Clean text-only post content (when contractor posts without photos/videos) */}
+      {media.length === 0 && post.content && (
+        <div className="px-4 py-3.5 bg-white text-sm text-gray-900 leading-relaxed break-words">
+          <p className="whitespace-pre-line">
+            {post.content.length > 280 && !showFullCaption ? (
+              <>
+                {post.content.slice(0, 280)}
+                <button
+                  type="button"
+                  onClick={() => setShowFullCaption(true)}
+                  className="text-neutral-500 font-bold hover:underline ml-1 cursor-pointer"
+                >
+                  ...more
+                </button>
+              </>
+            ) : (
+              <>
+                {post.content}
+                {post.content.length > 280 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowFullCaption(false)}
+                    className="text-neutral-500 font-bold hover:underline ml-1 cursor-pointer"
+                  >
+                    less
+                  </button>
+                )}
+              </>
+            )}
+          </p>
+        </div>
+      )}
+
       {/* Actions Bar: Like, Comment, Share */}
-      <div className="px-4 sm:px-5 py-2.5 border-t border-gray-100 flex items-center justify-between">
-        <div className="flex items-center gap-5">
+      <div className="px-4 py-2 border-t border-gray-100 flex items-center justify-between shrink-0 bg-white">
+        <div className="flex items-center gap-4">
           {/* Like */}
           <button
             type="button"
             onClick={handleToggleLike}
             className={`flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-              liked ? "text-red-600" : "text-gray-600 hover:text-red-600"
+              liked ? "text-neutral-950 font-bold" : "text-neutral-600 hover:text-neutral-950"
             }`}
             aria-label="Like post"
           >
-            <Heart
+            <ThumbsUp
               className={`h-4 w-4 transition-transform active:scale-125 ${
-                liked ? "fill-red-600 stroke-red-600" : ""
+                liked ? "fill-neutral-950 stroke-neutral-950 text-neutral-950" : "text-neutral-600"
               }`}
             />
             <span>{likesCount}</span>
@@ -429,58 +908,112 @@ const FeedPostCard: React.FC<{
             aria-label="Share post"
           >
             <Share2 className="h-4 w-4" />
-            <span>Share</span>
+            <span>{post.sharesCount && post.sharesCount > 0 ? post.sharesCount : "Share"}</span>
+          </button>
+
+          {/* Save Post - beside Share option */}
+          <button
+            type="button"
+            onClick={handleToggleSavePost}
+            className={`flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+              isPostSavedState
+                ? "text-black font-bold"
+                : "text-neutral-600 hover:text-neutral-950"
+            }`}
+            aria-label={isPostSavedState ? "Unsave post" : "Save post"}
+            title={isPostSavedState ? "Saved to Profile" : "Save Post"}
+          >
+            <Bookmark
+              className={`h-4 w-4 transition-transform active:scale-125 ${
+                isPostSavedState
+                  ? "fill-black stroke-black text-black"
+                  : "text-neutral-600"
+              }`}
+            />
+            <span>{isPostSavedState ? "Saved" : "Save"}</span>
           </button>
         </div>
 
-        {/* Small project/trade tag & location */}
-        <div className="flex items-center gap-1.5 text-[11px] font-medium text-gray-500">
+        {/* Location tag */}
+        <div className="flex items-center gap-1 text-[11px] font-medium text-gray-500">
           <MapPin className="h-3 w-3 text-gray-400 shrink-0" />
-          <span className="truncate max-w-[200px]">{post.projectTag}</span>
+          <span className="truncate max-w-[160px]">{post.location}</span>
         </div>
       </div>
 
-      {/* Expandable Comments Drawer */}
+      {/* Caption Preview with expandable toggle (only for posts with media attached) */}
+      {media.length > 0 && post.content && (
+        <div className="px-4 py-2 shrink-0 bg-white text-xs text-gray-800 border-t border-gray-100">
+          <p className="leading-relaxed">
+            <span className="font-bold text-gray-950 mr-1.5">{post.contractorName}</span>
+            {post.content.length > 110 && !showFullCaption ? (
+              <>
+                {post.content.slice(0, 110)}
+                <button
+                  type="button"
+                  onClick={() => setShowFullCaption(true)}
+                  className="text-neutral-500 font-bold hover:underline ml-1 cursor-pointer"
+                >
+                  ...more
+                </button>
+              </>
+            ) : (
+              <>
+                {post.content}
+                {post.content.length > 110 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowFullCaption(false)}
+                    className="text-neutral-500 font-bold hover:underline ml-1 cursor-pointer"
+                  >
+                    less
+                  </button>
+                )}
+              </>
+            )}
+          </p>
+        </div>
+      )}
+
+      {/* Expandable Comments Drawer inside card */}
       {showComments && (
-        <div className="border-t border-gray-100 bg-gray-50/70 p-4 space-y-3 animate-in fade-in duration-150">
-          {/* Input */}
+        <div className="border-t border-gray-100 bg-gray-50/90 p-3 space-y-2.5 shrink-0 max-h-44 overflow-y-auto animate-in fade-in duration-150">
           <form onSubmit={handleAddComment} className="flex items-center gap-2">
             <Input
               type="text"
-              placeholder="Write a comment or project inquiry..."
+              placeholder="Write a comment..."
               value={newCommentText}
               onChange={(e) => setNewCommentText(e.target.value)}
-              className="h-9 text-xs bg-white border-gray-300"
+              className="h-8 text-xs bg-white border-gray-300"
             />
             <Button
               type="submit"
               size="sm"
               disabled={!newCommentText.trim()}
-              className="h-9 px-3 bg-primary text-primary-foreground text-xs font-bold"
+              className="h-8 px-2.5 bg-black text-white hover:bg-neutral-800 text-xs font-bold"
             >
-              <Send className="h-3.5 w-3.5" />
+              <Send className="h-3 w-3" />
             </Button>
           </form>
 
-          {/* Comment list */}
           {comments.length > 0 ? (
-            <div className="space-y-2 pt-1 max-h-56 overflow-y-auto">
+            <div className="space-y-1.5 max-h-28 overflow-y-auto pr-1">
               {comments.map((comment) => (
                 <div
                   key={comment.id}
-                  className="p-2.5 rounded-xl bg-white border border-gray-200/80 text-xs text-gray-800 space-y-0.5"
+                  className="p-2 rounded-lg bg-white border border-gray-200/70 text-xs text-gray-800 space-y-0.5"
                 >
                   <div className="flex items-center justify-between">
-                    <span className="font-bold text-gray-900">{comment.authorName}</span>
-                    <span className="text-[10px] text-gray-400">{comment.timeAgo}</span>
+                    <span className="font-bold text-gray-900 text-[11px]">{comment.authorName}</span>
+                    <RealtimeTimeAgo date={comment.createdAt} fallback={comment.timeAgo} className="text-[9px] text-gray-400 font-medium" />
                   </div>
-                  <p className="text-gray-700 leading-relaxed">{comment.text}</p>
+                  <p className="text-gray-700 text-xs leading-tight">{comment.text}</p>
                 </div>
               ))}
             </div>
           ) : (
-            <p className="text-xs text-gray-500 text-center py-2">
-              No comments yet. Be the first to inquire about this project!
+            <p className="text-[11px] text-gray-400 text-center py-1">
+              No comments yet. Start the conversation!
             </p>
           )}
         </div>
@@ -491,9 +1024,24 @@ const FeedPostCard: React.FC<{
 
 // Main Feed Page
 const Feed = () => {
-  const { user } = useAuth();
+  const navigate = useNavigate();
+  const { postId: routePostId } = useParams<{ postId?: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const targetPostId = routePostId || searchParams.get("post") || null;
+
+  const { user, role } = useAuth();
   const [posts, setPosts] = useState<FeedPost[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [activePostIndex, setActivePostIndex] = useState(0);
+
+  // Single shared post lookup if targetPostId is present in URL
+  const targetPost = useMemo(() => {
+    if (!targetPostId) return null;
+    return posts.find((p) => p.id === targetPostId) || null;
+  }, [targetPostId, posts]);
+  const [showComposerModal, setShowComposerModal] = useState(false);
+  const feedContainerRef = useRef<HTMLDivElement>(null);
+  const isInitialLoadRef = useRef(true);
   const [lightboxState, setLightboxState] = useState<{
     isOpen: boolean;
     images: FeedMediaItem[];
@@ -504,79 +1052,610 @@ const Feed = () => {
     index: 0,
   });
 
-  // Fetch only REAL contractor posts from Supabase and verified localStorage posts
+  const refreshCycleRef = useRef(0);
+  const previousTopPostIdsRef = useRef<Set<string>>(new Set());
+
+  const [isContractorInDb, setIsContractorInDb] = useState(false);
+
   useEffect(() => {
-    let isMounted = true;
+    if (!user?.id) return;
+    supabase
+      .from("contractor_profiles")
+      .select("id")
+      .or(`user_id.eq.${user.id},id.eq.${user.id}`)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (data?.id) setIsContractorInDb(true);
+      });
+  }, [user]);
 
-    const loadRealPosts = async () => {
+  // Centralized saved posts tracking for all cards to avoid 40+ global event listeners
+  const [savedPostIds, setSavedPostIds] = useState<Set<string>>(() => {
+    return new Set(getSavedPosts(user?.id).map((p) => p.id));
+  });
+
+  useEffect(() => {
+    const syncSaved = () => {
+      setSavedPostIds(new Set(getSavedPosts(user?.id).map((p) => p.id)));
+    };
+    syncSaved();
+    window.addEventListener(SAVED_POSTS_UPDATED_EVENT, syncSaved);
+    window.addEventListener("storage", syncSaved);
+    return () => {
+      window.removeEventListener(SAVED_POSTS_UPDATED_EVENT, syncSaved);
+      window.removeEventListener("storage", syncSaved);
+    };
+  }, [user?.id]);
+
+  const handleToggleSavePost = (postToSave: FeedPost) => {
+    const isNowSaved = toggleSavePost(postToSave, user?.id);
+    setSavedPostIds((prev) => {
+      const next = new Set(prev);
+      if (isNowSaved) {
+        next.add(postToSave.id);
+        toast.success("Post saved to your profile!");
+      } else {
+        next.delete(postToSave.id);
+        toast.info("Post removed from saved");
+      }
+      return next;
+    });
+  };
+
+  // Strictly check if current logged in user is a contractor (homeowners never see analytics or composer)
+  const isContractorUser = useMemo(() => {
+    if (!user) return false;
+    if (isContractorInDb) return true;
+    const userMetaRole = user.user_metadata?.role;
+    if (role === "contractor" || userMetaRole === "contractor") {
+      return true;
+    }
+    const localProf = localStorage.getItem(`screww_contractor_profile_${user.id}`);
+    if (localProf) return true;
+    return false;
+  }, [user, role, isContractorInDb]);
+
+  // Fetch only REAL contractor posts from Supabase and verified localStorage posts
+  const loadRealPosts = useCallback(async (isSilent = false, isRefresh = false) => {
+    if (isRefresh) {
       setIsLoading(true);
-      try {
-        const postsMap = new Map<string, FeedPost>();
+      refreshCycleRef.current += 1;
+    } else if (!isSilent && isInitialLoadRef.current) {
+      setIsLoading(true);
+    }
+    try {
+      const postsMap = new Map<string, FeedPost>();
 
-        // 1. Fetch remote posts from Supabase contractor_profiles
-        const verifiedContractorsMap = new Map<string, boolean>();
-        const validContractorIds = new Set<string>();
-        let dbContractorsLoaded = false;
+      // Helper to merge local cached likes and comments with remote/stored posts
+      const resolvePostEngagement = (postId: string, rawLikesCount: any, rawComments: any) => {
+        const normalizeComment = (c: any): FeedComment => {
+          const createdAt =
+            c.createdAt ||
+            c.created_at ||
+            (typeof c.id === "string" && c.id.startsWith("c-")
+              ? getNowIST(parseInt(c.id.split("-")[1], 10))
+              : undefined);
+
+          return {
+            id: String(c.id || `c-${Math.random().toString(36).substring(7)}`),
+            authorName: c.authorName || c.author_name || "Verified Client",
+            text: c.text || c.content || "",
+            createdAt,
+            timeAgo: formatRealtimeTimeAgo(createdAt || c.timeAgo),
+          };
+        };
+
+        let mergedComments: FeedComment[] = Array.isArray(rawComments)
+          ? rawComments.map(normalizeComment)
+          : [];
 
         try {
-          const { data: contractorProfiles, error } = await supabase
-            .from("contractor_profiles")
-            .select("id, user_id, business_name, category, city, years_experience, is_verified, approval_status, banner_url, reference_contacts, created_at");
+          const localCommentsRaw = localStorage.getItem(`screww_feed_comments_${postId}`);
+          if (localCommentsRaw) {
+            const localComments = JSON.parse(localCommentsRaw);
+            if (Array.isArray(localComments)) {
+              const commentMap = new Map<string, FeedComment>();
+              mergedComments.forEach((c) => commentMap.set(c.id, c));
+              localComments.forEach((c) => {
+                const norm = normalizeComment(c);
+                if (!commentMap.has(norm.id)) {
+                  commentMap.set(norm.id, norm);
+                }
+              });
+              mergedComments = Array.from(commentMap.values());
+            }
+          }
+        } catch {}
 
-          if (!error && Array.isArray(contractorProfiles)) {
-            dbContractorsLoaded = true;
-            for (const profile of contractorProfiles) {
-              validContractorIds.add(profile.id);
-              if (profile.user_id) validContractorIds.add(profile.user_id);
+        let resolvedLikes = typeof rawLikesCount === "number" ? Math.max(0, rawLikesCount) : 0;
+        try {
+          const isUserLiked = localStorage.getItem(`screww_feed_like_${postId}`) === "true";
+          if (isUserLiked && resolvedLikes === 0) {
+            resolvedLikes = 1;
+          }
+        } catch {}
 
-              const isTrulyVerified = Boolean(profile.is_verified) && profile.approval_status === "approved";
-              verifiedContractorsMap.set(profile.id, isTrulyVerified);
-              if (profile.user_id) verifiedContractorsMap.set(profile.user_id, isTrulyVerified);
+        return {
+          comments: mergedComments,
+          commentsCount: mergedComments.length,
+          likesCount: resolvedLikes,
+        };
+      };
 
-              const refs = profile.reference_contacts as any;
-              const remotePosts = refs?.social_posts;
+      // 1. Fetch remote posts from Supabase contractor_profiles
+      const verifiedContractorsMap = new Map<string, boolean>();
+      const validContractorIds = new Set<string>();
+      let dbContractorsLoaded = false;
 
-              if (Array.isArray(remotePosts)) {
-                for (const p of remotePosts) {
-                  // Filter out any mock/seed posts
+      // Populate local contractor profile data for active user session without scanning all keys
+      const localContractorMap = new Map<string, any>();
+      try {
+        const storedCustomUser = localStorage.getItem("screww_custom_user");
+        if (storedCustomUser) {
+          try {
+            const parsed = JSON.parse(storedCustomUser);
+            if (parsed?.id) localContractorMap.set(parsed.id, parsed);
+          } catch {}
+        }
+        if (user?.id) {
+          const userProf = localStorage.getItem(`screww_contractor_profile_${user.id}`);
+          if (userProf) {
+            try {
+              const parsed = JSON.parse(userProf);
+              if (parsed?.id) localContractorMap.set(parsed.id, parsed);
+              if (parsed?.user_id) localContractorMap.set(parsed.user_id, parsed);
+              localContractorMap.set(user.id, parsed);
+            } catch {}
+          }
+        }
+      } catch {}
+
+      let userProfilesMap: Record<string, any> = {};
+      const contractorProfilesMap = new Map<string, any>();
+
+      try {
+        const { data: contractorProfiles, error } = await supabase
+          .from("contractor_profiles")
+          .select("id, user_id, business_name, category, city, areas_served, years_experience, is_verified, approval_status, banner_url, portfolio_images, reference_contacts, created_at")
+          .order("created_at", { ascending: false })
+          .limit(60);
+
+        if (!error && Array.isArray(contractorProfiles)) {
+          dbContractorsLoaded = true;
+
+          // Fetch profiles table directly for all contractor user_ids to guarantee real DP is fetched
+          const userIds = contractorProfiles.map((c: any) => c.user_id).filter(Boolean);
+          if (userIds.length > 0) {
+            try {
+              const { data: pData } = await supabase
+                .from("profiles")
+                .select("id, avatar_url, full_name")
+                .in("id", userIds);
+              if (pData) {
+                userProfilesMap = Object.fromEntries(pData.map((p: any) => [p.id, p]));
+              }
+            } catch (e) {
+              console.warn("Could not fetch supplementary profiles map in Feed:", e);
+            }
+          }
+
+          for (const profile of contractorProfiles) {
+            validContractorIds.add(profile.id);
+            if (profile.user_id) validContractorIds.add(profile.user_id);
+            contractorProfilesMap.set(profile.id, profile);
+            if (profile.user_id) contractorProfilesMap.set(profile.user_id, profile);
+
+            const isTrulyVerified = Boolean(profile.is_verified);
+            verifiedContractorsMap.set(profile.id, isTrulyVerified);
+            if (profile.user_id) verifiedContractorsMap.set(profile.user_id, isTrulyVerified);
+          }
+        }
+      } catch (remoteErr) {
+        console.warn("Could not load contractors from Supabase:", remoteErr);
+      }
+
+      // Helper function to resolve the contractor's authoritative profile DP:
+      // If contractor has DP -> keep that DP. Else -> keep empty so first letter is shown.
+      const resolveContractorAvatar = (
+        contractorId?: string,
+        contractorUserId?: string,
+        profileRecord?: any
+      ): string => {
+        const pUserId = contractorUserId || profileRecord?.user_id;
+
+        // 1. Authoritative Supabase profiles table (where real uploaded profile DP lives)
+        const profileAvatar = pUserId ? userProfilesMap[pUserId]?.avatar_url : null;
+        if (profileAvatar && !profileAvatar.includes("placeholder") && !profileAvatar.includes("contr_1") && !profileAvatar.startsWith("/screww/")) {
+          return profileAvatar;
+        }
+
+        // 2. Current logged-in user if this is their post/profile
+        if (user && (user.id === contractorUserId || user.id === contractorId)) {
+          const uAvatar = user.user_metadata?.avatar_url;
+          if (uAvatar && !uAvatar.includes("placeholder") && !uAvatar.includes("contr_1") && !uAvatar.startsWith("/screww/")) {
+            return uAvatar;
+          }
+        }
+
+        // 3. Local storage contractor profile (latest saved DP in browser)
+        const localProf = (contractorId ? localContractorMap.get(contractorId) : null) ||
+                          (contractorUserId ? localContractorMap.get(contractorUserId) : null);
+        if (localProf?.avatar_url && !localProf.avatar_url.includes("placeholder") && !localProf.avatar_url.includes("contr_1") && !localProf.avatar_url.startsWith("/screww/")) {
+          return localProf.avatar_url;
+        }
+
+        // 4. contractor_profiles reference_contacts JSON
+        const dbRec = profileRecord || (contractorId ? contractorProfilesMap.get(contractorId) : null) || (contractorUserId ? contractorProfilesMap.get(contractorUserId) : null);
+        const refAvatar = (dbRec?.reference_contacts as any)?.avatar_url;
+        if (refAvatar && !refAvatar.includes("placeholder") && !refAvatar.includes("contr_1") && !refAvatar.startsWith("/screww/")) {
+          return refAvatar;
+        }
+
+        // 5. Direct contractor_profiles column if present
+        if (dbRec?.avatar_url && !dbRec.avatar_url.includes("placeholder") && !dbRec.avatar_url.includes("contr_1") && !dbRec.avatar_url.startsWith("/screww/")) {
+          return dbRec.avatar_url;
+        }
+
+        // Contractor did not keep a DP -> return empty string to show first letter!
+        return "";
+      };
+
+      // Helper function to resolve the contractor's authoritative, real name
+      const resolveContractorName = (
+        contractorId?: string,
+        contractorUserId?: string,
+        profileRecord?: any,
+        postName?: string
+      ): string => {
+        const dbRec = profileRecord || (contractorId ? contractorProfilesMap.get(contractorId) : null) || (contractorUserId ? contractorProfilesMap.get(contractorUserId) : null);
+        const pUserId = contractorUserId || profileRecord?.user_id || dbRec?.user_id;
+
+        // 1. If currently logged in user is this contractor
+        if (user && (user.id === contractorUserId || user.id === contractorId || (pUserId && user.id === pUserId))) {
+          const uBiz = user.user_metadata?.business_name;
+          if (uBiz && !isGenericContractorName(uBiz)) return uBiz.trim();
+          const uName = user.user_metadata?.full_name;
+          if (uName && !isGenericContractorName(uName)) return uName.trim();
+        }
+
+        // 2. Supabase profiles table full_name (the real user's actual registered personal or business name)
+        if (pUserId && userProfilesMap[pUserId]?.full_name) {
+          const fn = userProfilesMap[pUserId].full_name;
+          if (fn && !isGenericContractorName(fn)) {
+            return fn.trim();
+          }
+        }
+
+        // 3. Local storage contractor profile (latest edited name)
+        const localProf = (contractorId ? localContractorMap.get(contractorId) : null) ||
+                          (contractorUserId ? localContractorMap.get(contractorUserId) : null) ||
+                          (pUserId ? localContractorMap.get(pUserId) : null);
+        if (localProf) {
+          if (localProf.business_name && !isGenericContractorName(localProf.business_name)) {
+            return localProf.business_name.trim();
+          }
+          if (localProf.full_name && !isGenericContractorName(localProf.full_name)) {
+            return localProf.full_name.trim();
+          }
+          if (localProf.name && !isGenericContractorName(localProf.name)) {
+            return localProf.name.trim();
+          }
+        }
+
+        // 4. Contractor database business_name (if customized and not the generic default)
+        if (dbRec?.business_name && !isGenericContractorName(dbRec.business_name)) {
+          return dbRec.business_name.trim();
+        }
+
+        // 5. Reference contacts JSON
+        const refs = dbRec?.reference_contacts as any;
+        if (typeof refs === "object") {
+          if (refs?.business_name && !isGenericContractorName(refs.business_name)) return refs.business_name.trim();
+          if (refs?.full_name && !isGenericContractorName(refs.full_name)) return refs.full_name.trim();
+          if (refs?.contractor_name && !isGenericContractorName(refs.contractor_name)) return refs.contractor_name.trim();
+          if (refs?.name && !isGenericContractorName(refs.name)) return refs.name.trim();
+        }
+
+        // 6. Post snapshot name (if not generic)
+        if (postName && !isGenericContractorName(postName)) {
+          return postName.trim();
+        }
+
+        // 7. If postName is present, preserve it
+        if (postName && postName.trim() && !isGenericContractorName(postName)) {
+          return postName.trim();
+        }
+
+        // 8. If dbRec has any business_name at all, use it
+        if (dbRec?.business_name && dbRec.business_name.trim()) {
+          return dbRec.business_name.trim();
+        }
+
+        return "Contractor";
+      };
+
+      // Helper: always resolve the contractor's current trade from their profile (never from post snapshot)
+      // This prevents the same contractor appearing with different trade names across posts.
+      const resolveContractorTrade = (
+        profileRecord?: any,
+        contractorId?: string,
+        contractorUserId?: string,
+        postTradeFallback?: string
+      ): string => {
+        // 1. Authoritative DB profile category
+        const dbRec =
+          profileRecord ||
+          (contractorId ? contractorProfilesMap.get(contractorId) : null) ||
+          (contractorUserId ? contractorProfilesMap.get(contractorUserId) : null);
+        if (dbRec?.category && dbRec.category !== "general") {
+          const cat = String(dbRec.category);
+          // Map raw DB value to a friendly label
+          const match = [
+            { value: "builder", label: "Builder" },
+            { value: "interior_designer", label: "Interior Designer" },
+            { value: "carpenter", label: "Carpenter" },
+            { value: "electrician", label: "Electrician" },
+            { value: "plumber", label: "Plumber" },
+            { value: "mason", label: "Mason" },
+            { value: "painter", label: "Painter" },
+            { value: "tiler", label: "Tiler & Flooring" },
+            { value: "architect", label: "Architect" },
+            { value: "general", label: "General Contractor" },
+          ].find((t) => t.value === cat);
+          return match ? match.label : cat.replace(/_/g, " ").replace(/\b\w/g, (l) => l.toUpperCase());
+        }
+        // 2. Local storage profile category
+        const localRec =
+          (contractorId ? localContractorMap.get(contractorId) : null) ||
+          (contractorUserId ? localContractorMap.get(contractorUserId) : null);
+        if (localRec?.category && localRec.category !== "general") {
+          return localRec.category.replace(/_/g, " ").replace(/\b\w/g, (l: string) => l.toUpperCase());
+        }
+        // 3. Post snapshot trade (last resort — avoids stale mismatch but acceptable if profile has no category)
+        if (postTradeFallback && postTradeFallback !== "Contractor") return postTradeFallback;
+        return "Contractor";
+      };
+
+      // 1b. Process posts from database contractor profiles
+      for (const [profId, profile] of contractorProfilesMap.entries()) {
+        if (profId !== profile.id) continue; // avoid processing same profile twice
+
+        const refs = profile.reference_contacts as any;
+        const remotePosts =
+          (Array.isArray(refs?.social_posts) && refs.social_posts.length > 0 ? refs.social_posts : null) ||
+          (Array.isArray((profile as any).posts) && (profile as any).posts.length > 0 ? (profile as any).posts : null) ||
+          (Array.isArray((profile as any).portfolio_posts) ? (profile as any).portfolio_posts : []);
+
+        if (Array.isArray(remotePosts)) {
+          for (const p of remotePosts) {
+            if (!p || !p.content) continue;
+            if (typeof p.id === "string" && (p.id.startsWith("seed_post_") || p.id.startsWith("feed-") || p.id.startsWith("post_builder_boyina") || p.id.startsWith("post_sample_"))) continue;
+
+            const mediaItems: FeedMediaItem[] = [];
+            if (Array.isArray(p.media)) {
+              for (const m of p.media) {
+                if (typeof m === "string" && m.trim()) {
+                  mediaItems.push({
+                    type: isVideoUrl(m) ? "video" : "image",
+                    url: m.trim(),
+                  });
+                } else if (m && typeof m === "object") {
+                  const url = m.url || m.afterUrl;
+                  if (url) {
+                    mediaItems.push({
+                      type: m.type === "video" || isVideoUrl(url) ? "video" : "image",
+                      url,
+                    });
+                  }
+                }
+              }
+            }
+
+            const vidUrl = p.videoUrl || p.video_url || p.video;
+            if (typeof vidUrl === "string" && vidUrl.trim() && !mediaItems.some((mi) => mi.url === vidUrl.trim())) {
+              mediaItems.unshift({
+                type: "video",
+                url: vidUrl.trim(),
+              });
+            }
+
+            const postId = p.id || `post-${profile.id}-${Math.random()}`;
+            const engagement = resolvePostEngagement(postId, p.likesCount, p.comments);
+            const rawAvatar = resolveContractorAvatar(profile.id, profile.user_id, profile);
+            const resolvedName = resolveContractorName(profile.id, profile.user_id, profile, p.contractorName);
+
+            const isTrulyVerified = Boolean(profile.is_verified);
+
+            const feedPost: FeedPost = {
+              id: postId,
+              contractorId: profile.id,
+              contractorUserId: profile.user_id || profile.id,
+              contractorName: resolvedName,
+              contractorAvatar: rawAvatar,
+              isVerified: isTrulyVerified,
+              trade: resolveContractorTrade(profile, profile.id, profile.user_id, p.trade),
+              experience: profile.years_experience ? `${profile.years_experience}+ years` : "Professional",
+              location: profile.city || "India",
+              contractorCity: profile.city || undefined,
+              contractorAreasServed: Array.isArray(profile.areas_served) ? profile.areas_served : undefined,
+              timeAgo: formatTimeAgo(p.createdAt),
+              createdAt: p.createdAt || profile.created_at,
+              content: p.content,
+              projectTag: `${resolveContractorTrade(profile, profile.id, profile.user_id, p.trade)} · ${profile.city || "India"}`,
+              media: mediaItems,
+              likesCount: engagement.likesCount,
+              commentsCount: engagement.commentsCount,
+              sharesCount: typeof p.sharesCount === "number" ? p.sharesCount : 0,
+              comments: engagement.comments,
+            };
+
+            postsMap.set(feedPost.id, feedPost);
+          }
+        }
+
+        // 1c. If contractor has portfolio_images, allow multiple showcase posts to sit in feed
+        const portfolioImgs = Array.isArray((profile as any).portfolio_images) ? (profile as any).portfolio_images : [];
+        if (portfolioImgs.length > 0) {
+          const chunkSize = 3;
+          for (let cIdx = 0; cIdx < portfolioImgs.length; cIdx += chunkSize) {
+            const chunk = portfolioImgs.slice(cIdx, cIdx + chunkSize);
+            const chunkNum = Math.floor(cIdx / chunkSize);
+            const postId = `portfolio-${profile.id}-${chunkNum}`;
+            if (!postsMap.has(postId)) {
+              const rawAvatar = resolveContractorAvatar(profile.id, profile.user_id, profile);
+              const resolvedName = resolveContractorName(profile.id, profile.user_id, profile);
+              const isTrulyVerified = Boolean(profile.is_verified);
+              const engagement = resolvePostEngagement(postId, 0, []);
+
+              const mediaItems: FeedMediaItem[] = chunk
+                .filter((img: any) => typeof img === "string" && img.trim())
+                .map((img: string) => ({
+                  type: isVideoUrl(img) ? "video" : "image",
+                  url: img.trim(),
+                }));
+
+              if (mediaItems.length > 0) {
+                postsMap.set(postId, {
+                  id: postId,
+                  contractorId: profile.id,
+                  contractorUserId: profile.user_id || profile.id,
+                  contractorName: resolvedName,
+                  contractorAvatar: rawAvatar,
+                  isVerified: isTrulyVerified,
+                  trade: resolveContractorTrade(profile, profile.id, profile.user_id),
+                  experience: profile.years_experience ? `${profile.years_experience}+ years` : "Professional",
+                  location: profile.city || "India",
+                  contractorCity: profile.city || undefined,
+                  contractorAreasServed: Array.isArray(profile.areas_served) ? profile.areas_served : undefined,
+                  timeAgo: formatTimeAgo(profile.created_at),
+                  createdAt: profile.created_at,
+                  content: chunkNum === 0 
+                    ? `Showcase project and portfolio work by ${resolvedName}.`
+                    : `Completed project craft and workmanship by ${resolvedName}.`,
+                  projectTag: `${resolveContractorTrade(profile, profile.id, profile.user_id)} · ${profile.city || "India"}`,
+                  media: mediaItems,
+                  likesCount: engagement.likesCount,
+                  commentsCount: engagement.commentsCount,
+                  sharesCount: 0,
+                  comments: engagement.comments,
+                });
+              }
+            }
+          }
+        }
+      }
+
+      // 2. Fetch real contractor posts saved in localStorage from current contractor session
+      try {
+        const candidatePostKeys = [
+          user?.id ? `screww_contractor_posts_${user.id}` : null,
+          "screww_feed_contractor_posts",
+        ].filter(Boolean) as string[];
+
+        for (const key of candidatePostKeys) {
+          const raw = localStorage.getItem(key);
+          if (raw) {
+            let parsed: any[] = [];
+            try {
+              parsed = JSON.parse(raw);
+            } catch {
+              continue;
+            }
+
+            if (Array.isArray(parsed)) {
+              const contractorKeyId = key.replace("screww_contractor_posts_", "");
+
+                for (const p of parsed) {
                   if (!p || !p.content) continue;
-                  if (typeof p.id === "string" && (p.id.startsWith("seed_post_") || p.id.startsWith("feed-"))) continue;
+                  // Filter out any mock/seed posts
+                  if (typeof p.id === "string" && (p.id.startsWith("seed_post_") || p.id.startsWith("feed-") || p.id.startsWith("post_builder_boyina") || p.id.startsWith("post_sample_"))) continue;
+
+                  const postContractorId = p.contractorId || contractorKeyId;
+
+                  // If this post was ALREADY loaded from Supabase database, DO NOT overwrite it!
+                  if (postsMap.has(p.id)) {
+                    continue;
+                  }
 
                   const mediaItems: FeedMediaItem[] = [];
                   if (Array.isArray(p.media)) {
                     for (const m of p.media) {
-                      if (m?.url) {
+                      if (typeof m === "string" && m.trim()) {
                         mediaItems.push({
-                          type: m.type === "video" ? "video" : "image",
-                          url: m.url,
+                          type: isVideoUrl(m) ? "video" : "image",
+                          url: m.trim(),
                         });
-                      } else if (m?.afterUrl) {
-                        mediaItems.push({
-                          type: "image",
-                          url: m.afterUrl,
-                        });
+                      } else if (m && typeof m === "object") {
+                        const url = m.url || m.afterUrl;
+                        if (url) {
+                          mediaItems.push({
+                            type: m.type === "video" || isVideoUrl(url) ? "video" : "image",
+                            url,
+                          });
+                        }
                       }
                     }
                   }
 
+                  const vidUrl = p.videoUrl || p.video_url || p.video;
+                  if (typeof vidUrl === "string" && vidUrl.trim() && !mediaItems.some((mi) => mi.url === vidUrl.trim())) {
+                    mediaItems.unshift({
+                      type: "video",
+                      url: vidUrl.trim(),
+                    });
+                  }
+
+                  const engagement = resolvePostEngagement(p.id, p.likesCount, p.comments);
+                  const localProf = localContractorMap.get(postContractorId) || (p.contractorUserId ? localContractorMap.get(p.contractorUserId) : null);
+                  const dbProf = contractorProfilesMap.get(postContractorId) || (p.contractorUserId ? contractorProfilesMap.get(p.contractorUserId) : null);
+
+                  let isContractorVerified = false;
+                  if (postContractorId && verifiedContractorsMap.has(postContractorId)) {
+                    isContractorVerified = Boolean(verifiedContractorsMap.get(postContractorId));
+                  } else if (dbProf) {
+                    isContractorVerified = Boolean(dbProf.is_verified);
+                  } else if (localProf) {
+                    isContractorVerified = Boolean(localProf.is_verified);
+                  }
+
+                  const rawAvatar = resolveContractorAvatar(postContractorId, p.contractorUserId, dbProf);
+
+                  const resolvedName = resolveContractorName(postContractorId, p.contractorUserId, dbProf, p.contractorName);
+
+                  const validPostContractorId =
+                    (postContractorId && postContractorId !== "contractor" && postContractorId !== "undefined"
+                      ? postContractorId
+                      : null) ||
+                    (p.contractorUserId && p.contractorUserId !== "contractor" && p.contractorUserId !== "undefined"
+                      ? p.contractorUserId
+                      : null) ||
+                    dbProf?.id ||
+                    dbProf?.user_id ||
+                    localProf?.id ||
+                    localProf?.user_id ||
+                    (contractorProfilesMap.size > 0 ? contractorProfilesMap.keys().next().value : "contractor");
+
                   const feedPost: FeedPost = {
-                    id: p.id || `post-${profile.id}-${Math.random()}`,
-                    contractorId: profile.id,
-                    contractorName: p.contractorName || profile.business_name || "Contractor",
-                    contractorAvatar: p.contractorAvatar || profile.banner_url || "/screww/contr_1.png",
-                    isVerified: isTrulyVerified,
-                    trade: p.trade || profile.category || "Contractor",
-                    experience: profile.years_experience ? `${profile.years_experience}+ years` : "Professional",
-                    location: profile.city || "India",
+                    id: p.id,
+                    contractorId: validPostContractorId,
+                    contractorUserId: p.contractorUserId || validPostContractorId,
+                    contractorName: resolvedName,
+                    contractorAvatar: rawAvatar,
+                    isVerified: isContractorVerified,
+                    trade: resolveContractorTrade(dbProf, postContractorId, p.contractorUserId, p.trade),
+                    experience: dbProf?.years_experience ? `${dbProf.years_experience}+ years` : "Professional",
+                    location: dbProf?.city || "India",
+                    contractorCity: dbProf?.city || undefined,
+                    contractorAreasServed: Array.isArray(dbProf?.areas_served) ? dbProf.areas_served : undefined,
                     timeAgo: formatTimeAgo(p.createdAt),
-                    createdAt: p.createdAt || profile.created_at,
+                    createdAt: p.createdAt,
                     content: p.content,
-                    projectTag: `${p.trade || profile.category || "Work Update"} · ${profile.city || "India"}`,
+                    projectTag: `${resolveContractorTrade(dbProf, postContractorId, p.contractorUserId, p.trade)} · Recent`,
                     media: mediaItems,
-                    likesCount: typeof p.likesCount === "number" ? p.likesCount : 0,
-                    commentsCount: Array.isArray(p.comments) ? p.comments.length : 0,
+                    likesCount: engagement.likesCount,
+                    commentsCount: engagement.commentsCount,
                     sharesCount: typeof p.sharesCount === "number" ? p.sharesCount : 0,
-                    comments: Array.isArray(p.comments) ? p.comments : [],
+                    comments: engagement.comments,
                   };
 
                   postsMap.set(feedPost.id, feedPost);
@@ -584,166 +1663,235 @@ const Feed = () => {
               }
             }
           }
-        } catch (remoteErr) {
-          console.warn("Could not load posts from Supabase:", remoteErr);
-        }
+        } catch (localErr) {
+        console.warn("Could not load posts from localStorage:", localErr);
+      }
 
-        // 2. Fetch real contractor posts saved in localStorage from contractor sessions
+      // Guarantee shared target post is included if requested via URL
+      if (targetPostId && !postsMap.has(targetPostId)) {
         try {
-          const lastPurgeStr = localStorage.getItem("screww_last_purge_at");
-          const lastPurgeTime = lastPurgeStr ? new Date(lastPurgeStr).getTime() : 0;
-          const deadKeysToRemove: string[] = [];
+          const { data: allProf } = await supabase
+            .from("contractor_profiles")
+            .select("id, user_id, business_name, category, city, areas_served, years_experience, is_verified, approval_status, banner_url, portfolio_images, reference_contacts, created_at");
 
-          for (let i = 0; i < localStorage.length; i++) {
-            const key = localStorage.key(i);
-            if (key && key.startsWith("screww_contractor_posts_")) {
-              const raw = localStorage.getItem(key);
-              if (raw) {
-                let parsed: any[] = [];
-                try {
-                  parsed = JSON.parse(raw);
-                } catch {
-                  deadKeysToRemove.push(key);
-                  continue;
-                }
-
-                if (Array.isArray(parsed)) {
-                  const contractorKeyId = key.replace("screww_contractor_posts_", "");
-
-                  // If database was queried and this contractor is not in database
-                  // and is not the current logged in user, this is an orphaned test profile from before the purge!
-                  const isContractorInDb = validContractorIds.has(contractorKeyId);
-                  const isCurrentAuthUser = Boolean(user?.id && contractorKeyId === user.id);
-
-                  if (dbContractorsLoaded && !isContractorInDb && !isCurrentAuthUser) {
-                    deadKeysToRemove.push(key);
-                    continue;
-                  }
-
-                  const retainedPostsInKey: any[] = [];
-
-                  for (const p of parsed) {
-                    if (!p || !p.content) continue;
-                    // Filter out any mock/seed posts
-                    if (typeof p.id === "string" && (p.id.startsWith("seed_post_") || p.id.startsWith("feed-"))) continue;
-
-                    // If a purge occurred, ignore any post created prior to the purge
-                    const postTime = p.createdAt ? new Date(p.createdAt).getTime() : 0;
-                    if (lastPurgeTime > 0 && postTime > 0 && postTime < lastPurgeTime) {
-                      continue;
+          if (Array.isArray(allProf)) {
+            for (const prof of allProf) {
+              const refs = prof.reference_contacts as any;
+              const spList = Array.isArray(refs?.social_posts) ? refs.social_posts : [];
+              const match = spList.find((sp: any) => sp && sp.id === targetPostId);
+              if (match) {
+                const mediaItems: FeedMediaItem[] = [];
+                if (Array.isArray(match.media)) {
+                  for (const m of match.media) {
+                    if (typeof m === "string" && m.trim()) {
+                      mediaItems.push({ type: isVideoUrl(m) ? "video" : "image", url: m.trim() });
+                    } else if (m && typeof m === "object") {
+                      const u = m.url || m.afterUrl;
+                      if (u) mediaItems.push({ type: m.type === "video" || isVideoUrl(u) ? "video" : "image", url: u });
                     }
-
-                    // Check post contractor id against database
-                    const postContractorId = p.contractorId || contractorKeyId;
-                    if (dbContractorsLoaded && !validContractorIds.has(postContractorId) && !(user?.id && postContractorId === user.id)) {
-                      continue;
-                    }
-
-                    retainedPostsInKey.push(p);
-
-                    const mediaItems: FeedMediaItem[] = [];
-                    if (Array.isArray(p.media)) {
-                      for (const m of p.media) {
-                        if (m?.url) {
-                          mediaItems.push({
-                            type: m.type === "video" ? "video" : "image",
-                            url: m.url,
-                          });
-                        } else if (m?.afterUrl) {
-                          mediaItems.push({
-                            type: "image",
-                            url: m.afterUrl,
-                          });
-                        }
-                      }
-                    }
-
-                    let isContractorVerified = false;
-                    if (postContractorId && verifiedContractorsMap.has(postContractorId)) {
-                      isContractorVerified = verifiedContractorsMap.get(postContractorId)!;
-                    } else if (postContractorId) {
-                      try {
-                        const profKey = `screww_contractor_profile_${postContractorId}`;
-                        const profRaw = localStorage.getItem(profKey);
-                        if (profRaw) {
-                          const parsedProf = JSON.parse(profRaw);
-                          isContractorVerified = Boolean(parsedProf.is_verified) && parsedProf.approval_status === "approved";
-                        } else if (typeof p.isVerified === "boolean") {
-                          isContractorVerified = p.isVerified;
-                        }
-                      } catch { }
-                    } else if (typeof p.isVerified === "boolean") {
-                      isContractorVerified = p.isVerified;
-                    }
-
-                    const feedPost: FeedPost = {
-                      id: p.id,
-                      contractorId: postContractorId || "contractor",
-                      contractorName: p.contractorName || "Contractor",
-                      contractorAvatar: p.contractorAvatar || "/screww/contr_1.png",
-                      isVerified: isContractorVerified,
-                      trade: p.trade || "Contractor",
-                      experience: "Professional",
-                      location: "India",
-                      timeAgo: formatTimeAgo(p.createdAt),
-                      createdAt: p.createdAt,
-                      content: p.content,
-                      projectTag: `${p.trade || "Work Showcase"} · Recent`,
-                      media: mediaItems,
-                      likesCount: typeof p.likesCount === "number" ? p.likesCount : 0,
-                      commentsCount: Array.isArray(p.comments) ? p.comments.length : 0,
-                      sharesCount: typeof p.sharesCount === "number" ? p.sharesCount : 0,
-                      comments: Array.isArray(p.comments) ? p.comments : [],
-                    };
-
-                    postsMap.set(feedPost.id, feedPost);
-                  }
-
-                  if (retainedPostsInKey.length === 0) {
-                    deadKeysToRemove.push(key);
-                  } else if (retainedPostsInKey.length !== parsed.length) {
-                    localStorage.setItem(key, JSON.stringify(retainedPostsInKey));
                   }
                 }
+                const vid = match.videoUrl || match.video_url || match.video;
+                if (typeof vid === "string" && vid.trim() && !mediaItems.some((mi) => mi.url === vid.trim())) {
+                  mediaItems.unshift({ type: "video", url: vid.trim() });
+                }
+                const engagement = resolvePostEngagement(targetPostId, match.likesCount, match.comments);
+                const rawAvatar = resolveContractorAvatar(prof.id, prof.user_id, prof);
+                const resolvedName = resolveContractorName(prof.id, prof.user_id, prof, match.contractorName);
+
+                postsMap.set(targetPostId, {
+                  id: targetPostId,
+                  contractorId: prof.id,
+                  contractorUserId: prof.user_id || prof.id,
+                  contractorName: resolvedName,
+                  contractorAvatar: rawAvatar,
+                  isVerified: Boolean(prof.is_verified),
+                  trade: resolveContractorTrade(prof, prof.id, prof.user_id, match.trade),
+                  experience: prof.years_experience ? `${prof.years_experience}+ years` : "Professional",
+                  location: prof.city || "India",
+                  contractorCity: prof.city || undefined,
+                  timeAgo: formatTimeAgo(match.createdAt),
+                  createdAt: match.createdAt || prof.created_at,
+                  content: match.content,
+                  projectTag: `${resolveContractorTrade(prof, prof.id, prof.user_id, match.trade)} · ${prof.city || "India"}`,
+                  media: mediaItems,
+                  likesCount: engagement.likesCount,
+                  commentsCount: engagement.commentsCount,
+                  sharesCount: typeof match.sharesCount === "number" ? match.sharesCount : 0,
+                  comments: engagement.comments,
+                });
+                break;
               }
             }
           }
-
-          deadKeysToRemove.forEach((k) => localStorage.removeItem(k));
-        } catch (localErr) {
-          console.warn("Could not load posts from localStorage:", localErr);
-        }
-
-        if (isMounted) {
-          // Sort by creation time (newest first)
-          const sorted = Array.from(postsMap.values()).sort((a, b) => {
-            const timeA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
-            const timeB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
-            return timeB - timeA;
-          });
-          setPosts(sorted);
-        }
-      } finally {
-        if (isMounted) {
-          setIsLoading(false);
+        } catch (e) {
+          console.warn("Could not load target shared post from Supabase:", e);
         }
       }
-    };
 
+      // Fetch authenticated homeowner ranking signals
+      const signals = await fetchHomeownerRankingSignals(user);
+
+      const rankOptions: RankFeedOptions = isRefresh
+        ? {
+            refreshCycle: refreshCycleRef.current,
+            dampedPostIds: previousTopPostIdsRef.current,
+          }
+        : {};
+
+      // Calculate personalized ranking scores and apply candidate diversity algorithm
+      const ranked = rankFeedPosts(
+        Array.from(postsMap.values()),
+        signals,
+        undefined,
+        undefined,
+        rankOptions
+      );
+
+      // Remember current top post IDs so subsequent refresh can rotate other posts to top
+      previousTopPostIdsRef.current = new Set(
+        ranked.slice(0, Math.min(8, ranked.length)).map((p) => p.id)
+      );
+
+      // Record seen impressions for top ranked posts
+      ranked.slice(0, 10).forEach((p) => {
+        recordFeedImpression(p.id, user?.id);
+      });
+
+      if (isRefresh) {
+        // Natural brief delay for smooth loading UX
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+
+      setPosts(ranked);
+
+      if (isRefresh) {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        if (feedContainerRef.current) {
+          feedContainerRef.current.scrollTo({ top: 0, behavior: "smooth" });
+        }
+        setActivePostIndex(0);
+      }
+    } finally {
+      setIsLoading(false);
+      isInitialLoadRef.current = false;
+    }
+  }, [user, targetPostId]);
+
+  // Real-time parent post updater for instant likes and comments
+  const handleUpdatePost = useCallback((postId: string, update: Partial<FeedPost>) => {
+    setPosts((prevPosts) =>
+      prevPosts.map((p) => {
+        if (p.id === postId) {
+          return {
+            ...p,
+            ...update,
+          };
+        }
+        return p;
+      })
+    );
+  }, []);
+
+  useEffect(() => {
     loadRealPosts();
 
-    const onPurgeEvent = () => {
-      loadRealPosts();
+    // Subscribe to real-time live interactions across all users and tabs
+    const unsubscribeLiveInteractions = subscribeToLiveFeedInteractions((interaction) => {
+      setPosts((prevPosts) =>
+        prevPosts.map((p) => {
+          if (p.id === interaction.postId) {
+            const updatedLikes =
+              interaction.likesCount !== undefined ? interaction.likesCount : p.likesCount;
+
+            let updatedComments = p.comments;
+            if (Array.isArray(interaction.comments)) {
+              const cMap = new Map<string, FeedComment>();
+              p.comments.forEach((c) => cMap.set(c.id, c));
+              interaction.comments.forEach((c: any) => {
+                const createdAt =
+                  c.createdAt ||
+                  c.created_at ||
+                  (typeof c.id === "string" && c.id.startsWith("c-")
+                    ? getNowIST(parseInt(c.id.split("-")[1], 10))
+                    : undefined);
+
+                cMap.set(c.id, {
+                  id: String(c.id),
+                  authorName: c.authorName || c.author_name || "Verified Client",
+                  text: c.text || c.content || "",
+                  createdAt,
+                  timeAgo: formatRealtimeTimeAgo(createdAt || c.timeAgo),
+                });
+              });
+              updatedComments = Array.from(cMap.values());
+            } else if (interaction.newComment) {
+              const nc = interaction.newComment;
+              const createdAt = nc.createdAt || getNowIST();
+              const normalized: FeedComment = {
+                id: String(nc.id),
+                authorName: nc.authorName || "Verified Client",
+                text: nc.text,
+                createdAt,
+                timeAgo: formatRealtimeTimeAgo(createdAt),
+              };
+              if (!p.comments.some((c) => c.id === normalized.id)) {
+                updatedComments = [normalized, ...p.comments];
+              }
+            }
+
+            const updatedCommentsCount =
+              interaction.commentsCount !== undefined
+                ? interaction.commentsCount
+                : updatedComments.length;
+
+            return {
+              ...p,
+              likesCount: updatedLikes,
+              comments: updatedComments,
+              commentsCount: updatedCommentsCount,
+            };
+          }
+          return p;
+        })
+      );
+    });
+
+    const onPostsUpdated = () => {
+      loadRealPosts(true);
     };
-    window.addEventListener("screww_data_purged", onPurgeEvent);
-    window.addEventListener("storage", onPurgeEvent);
+
+    const handleFeedRefreshEvent = () => {
+      // Clear single shared post parameter if user was in single post view
+      if (searchParams.get("post") || routePostId) {
+        setSearchParams({});
+        navigate("/feed", { replace: true });
+      }
+
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      if (feedContainerRef.current) {
+        feedContainerRef.current.scrollTo({ top: 0, behavior: "smooth" });
+      }
+      setActivePostIndex(0);
+
+      loadRealPosts(false, true);
+    };
+
+    window.addEventListener("screww_refresh_feed", handleFeedRefreshEvent);
+    window.addEventListener("screww_data_purged", onPostsUpdated);
+    window.addEventListener("screww_contractor_posts_updated", onPostsUpdated);
+    window.addEventListener("screww_contractor_profile_updated", onPostsUpdated);
+    window.addEventListener("storage", onPostsUpdated);
 
     return () => {
-      isMounted = false;
-      window.removeEventListener("screww_data_purged", onPurgeEvent);
-      window.removeEventListener("storage", onPurgeEvent);
+      unsubscribeLiveInteractions();
+      window.removeEventListener("screww_refresh_feed", handleFeedRefreshEvent);
+      window.removeEventListener("screww_data_purged", onPostsUpdated);
+      window.removeEventListener("screww_contractor_posts_updated", onPostsUpdated);
+      window.removeEventListener("screww_contractor_profile_updated", onPostsUpdated);
+      window.removeEventListener("storage", onPostsUpdated);
     };
-  }, []);
+  }, [loadRealPosts, searchParams, routePostId, navigate, setSearchParams]);
 
   const openLightbox = (images: FeedMediaItem[], index: number) => {
     setLightboxState({
@@ -771,75 +1919,256 @@ const Feed = () => {
     }));
   };
 
-  return (
-    <Layout>
-      <div className="min-h-screen bg-[#fafafa]">
-        {/* Clean, premium, minimalist header */}
-        <section className="py-10 sm:py-14 bg-white border-b border-gray-200/80">
-          <div className="container max-w-2xl text-center px-4">
-            <h1 className="font-display text-3xl sm:text-4xl font-black text-gray-950 tracking-tight">
-              Contractor Feed
-            </h1>
-            <p className="mt-2 text-sm sm:text-base text-gray-600 font-medium">
-              See real work from verified contractors.
-            </p>
-          </div>
-        </section>
+  // Scroll smoothly to a post by its ranking algorithm index
+  const scrollToPost = useCallback((index: number) => {
+    if (index < 0 || index >= posts.length) return;
+    const target = document.getElementById(`feed-post-${index}`);
+    if (target) {
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [posts.length]);
 
-        {/* Vertical Feed Content */}
-        <main className="container max-w-2xl px-4 py-8 sm:py-10">
-          {isLoading ? (
-            <div className="py-16 text-center space-y-3">
-              <Loader2 className="h-8 w-8 animate-spin text-primary mx-auto" />
-              <p className="text-xs text-gray-500 font-medium">Loading contractor feed...</p>
+  // Track active visible post in viewport using IntersectionObserver
+  useEffect(() => {
+    const container = feedContainerRef.current;
+    if (!container || posts.length === 0) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            const indexAttr = entry.target.getAttribute("data-post-index");
+            if (indexAttr !== null) {
+              const idx = parseInt(indexAttr, 10);
+              if (!isNaN(idx)) {
+                setActivePostIndex(idx);
+                const post = posts[idx];
+                if (post) {
+                  recordFeedImpression(post.id, user?.id);
+                }
+              }
+            }
+          }
+        });
+      },
+      {
+        root: container,
+        threshold: 0.35,
+      }
+    );
+
+    const postElements = container.querySelectorAll("[data-post-index]");
+    postElements.forEach((el) => observer.observe(el));
+
+    return () => observer.disconnect();
+  }, [posts, user?.id]);
+
+  // Keyboard navigation for Instagram Web experience (ArrowDown / ArrowUp)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (["INPUT", "TEXTAREA"].includes((e.target as HTMLElement)?.tagName)) {
+        return;
+      }
+      if (e.key === "ArrowDown" || e.key === "PageDown") {
+        e.preventDefault();
+        scrollToPost(activePostIndex + 1);
+      } else if (e.key === "ArrowUp" || e.key === "PageUp") {
+        e.preventDefault();
+        scrollToPost(activePostIndex - 1);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [activePostIndex, scrollToPost]);
+
+  return (
+    <Layout hideFooter={true}>
+      <div className="relative w-full h-[calc(100dvh-7.5rem)] lg:h-[calc(100dvh-4rem)] bg-[#fafafa] overflow-hidden select-none">
+        {/* Fixed Contractor Post Button strictly for contractor accounts (hidden on single post view) */}
+        {!targetPostId && isContractorUser && (
+          <div className="absolute top-0 left-0 right-0 z-30 flex items-center justify-end px-4 sm:px-8 py-3 bg-gradient-to-b from-[#fafafa] via-[#fafafa]/90 to-transparent pointer-events-none">
+            <button
+              type="button"
+              onClick={() => setShowComposerModal(true)}
+              className="pointer-events-auto inline-flex items-center justify-center px-6 py-2 rounded-lg bg-[#242424] text-white border-2 border-white shadow-md hover:bg-[#141414] active:scale-95 transition-all cursor-pointer"
+              title="Create a project showcase post"
+            >
+              <span className="font-display font-black text-xs sm:text-sm tracking-wider uppercase text-white">
+                Post
+              </span>
+            </button>
+          </div>
+        )}
+
+        {/* Posts Scroll Container - Seamless One After Another, Smooth Scrolling */}
+        <div
+          ref={feedContainerRef}
+          tabIndex={0}
+          className={`w-full h-full overflow-y-auto overscroll-y-contain snap-y snap-proximity scroll-smooth no-scrollbar focus:outline-none flex flex-col items-center px-2 sm:px-4 ${
+            targetPostId ? "pt-4 pb-16" : isContractorUser ? "pt-16 pb-12" : "pt-4 pb-12"
+          }`}
+        >
+          {targetPostId ? (
+            <div className="w-full max-w-[480px] sm:max-w-[500px] flex flex-col items-center">
+              {/* Top Navigation for Single Shared Post */}
+              <div className="w-full mb-3 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchParams({});
+                    navigate("/feed", { replace: true });
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-gray-200 text-xs font-bold text-gray-800 hover:bg-gray-50 transition shadow-xs cursor-pointer"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>View Full Feed</span>
+                </button>
+                <span className="text-[11px] font-semibold text-gray-500 bg-gray-100 px-2.5 py-1 rounded-full border border-gray-200">
+                  Shared Post
+                </span>
+              </div>
+
+              {isLoading ? (
+                <div className="h-64 flex flex-col items-center justify-center space-y-3 my-auto">
+                  <Loader2 className="h-8 w-8 animate-spin text-black mx-auto" />
+                  <p className="text-xs text-gray-500 font-medium">Loading...</p>
+                </div>
+              ) : targetPost ? (
+                <div className="w-full space-y-4">
+                  <FeedPostCard
+                    post={targetPost}
+                    onOpenLightbox={openLightbox}
+                    onUpdatePost={handleUpdatePost}
+                    isSaved={savedPostIds.has(targetPost.id)}
+                    onToggleSave={handleToggleSavePost}
+                  />
+
+                  <div className="w-full flex items-center justify-center pt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchParams({});
+                        navigate("/feed", { replace: true });
+                      }}
+                      className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-black text-white text-xs font-bold shadow-xs hover:bg-neutral-800 transition cursor-pointer"
+                    >
+                      <span>Explore More Posts in Feed</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="text-center py-12 px-6 bg-white rounded-2xl border border-gray-200/90 shadow-md w-full my-6">
+                  <div className="h-12 w-12 mx-auto mb-3 rounded-2xl bg-gray-50 border border-gray-200 flex items-center justify-center p-2">
+                    <ScrewwIcon className="h-7 w-7" />
+                  </div>
+                  <h2 className="font-display text-base font-bold text-gray-900 mb-1">
+                    Post Not Found
+                  </h2>
+                  <p className="text-xs text-gray-500 max-w-xs mx-auto leading-relaxed mb-5">
+                    This post may have been removed or the link is invalid.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchParams({});
+                      navigate("/feed", { replace: true });
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-black text-white text-xs font-bold hover:bg-neutral-800 transition cursor-pointer"
+                  >
+                    <span>Browse All Feed Posts</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : isLoading ? (
+            <div className="h-full w-full flex flex-col items-center justify-center space-y-3 my-auto">
+              <Loader2 className="h-8 w-8 animate-spin text-black mx-auto" />
+              <p className="text-xs text-gray-500 font-medium">Loading...</p>
             </div>
           ) : posts.length > 0 ? (
-            <div className="space-y-6 sm:space-y-8">
-              {posts.map((post) => (
+            posts.map((post, index) => (
+              <div
+                key={post.id}
+                id={`feed-post-${index}`}
+                data-post-index={index}
+                className="w-full max-w-[480px] sm:max-w-[500px] snap-start shrink-0 mb-4 sm:mb-6 scroll-mt-4 sm:scroll-mt-6"
+              >
                 <FeedPostCard
-                  key={post.id}
                   post={post}
                   onOpenLightbox={openLightbox}
+                  onUpdatePost={handleUpdatePost}
+                  isSaved={savedPostIds.has(post.id)}
+                  onToggleSave={handleToggleSavePost}
                 />
-              ))}
-
-              {/* End of Feed indicator */}
-              <div className="pt-8 pb-4 text-center text-xs text-gray-400 font-medium flex items-center justify-center gap-2">
-                <ShieldCheck className="h-4 w-4 text-gray-400" />
-                <span>You've seen all latest verified contractor updates</span>
               </div>
-            </div>
+            ))
           ) : (
-            /* Clean Empty State when no real contractor has posted yet */
-            <div className="text-center py-16 px-6 bg-white rounded-2xl border border-gray-200/90 shadow-xs max-w-md mx-auto my-6">
-              <div className="h-14 w-14 mx-auto mb-4 rounded-2xl bg-gray-50 border border-gray-200 flex items-center justify-center text-gray-400">
-                <HardHat className="h-7 w-7 text-gray-600" />
-              </div>
-              <h2 className="font-display text-lg font-bold text-gray-900 mb-1">
-                No Contractor Posts Yet
-              </h2>
-              <p className="text-xs text-gray-500 max-w-xs mx-auto leading-relaxed mb-6">
-                When verified contractors publish updates, project photos, or work showcases from their dashboards, their work will appear here in the live feed.
-              </p>
-              <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5">
-                <Link
-                  to="/contractors"
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-primary text-primary-foreground text-xs font-bold shadow-xs hover:bg-primary/90 transition-all"
-                >
-                  <span>Browse Contractors</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
-                <Link
-                  to="/projects?tab=post"
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-gray-200 hover:bg-gray-50 text-gray-800 text-xs font-semibold transition-all"
-                >
-                  <span>Post a Project</span>
-                </Link>
+            <div className="h-full w-full flex items-center justify-center p-4">
+              <div className="text-center py-10 px-6 bg-white rounded-2xl border border-gray-200/90 shadow-md max-w-md w-full">
+                <div className="h-12 w-12 mx-auto mb-3 rounded-2xl bg-gray-50 border border-gray-200 flex items-center justify-center p-2">
+                  <ScrewwIcon className="h-7 w-7" />
+                </div>
+                <h2 className="font-display text-base sm:text-lg font-bold text-gray-900 mb-1">
+                  No Contractor Posts Yet
+                </h2>
+                <p className="text-xs text-gray-500 max-w-xs mx-auto leading-relaxed mb-5">
+                  When verified contractors publish updates, project photos, or work showcases, their work will appear here in the live feed.
+                </p>
+                <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5">
+                  {isContractorUser ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setShowComposerModal(true)}
+                        className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-black text-white text-xs font-bold shadow-xs hover:bg-neutral-800 transition-all cursor-pointer"
+                      >
+                        <span>Create a Post</span>
+                      </button>
+                      <Link
+                        to="/contractors"
+                        className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-gray-200 hover:bg-gray-50 text-gray-800 text-xs font-semibold transition-all"
+                      >
+                        <span>Browse Contractors</span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </Link>
+                    </>
+                  ) : (
+                    <Link
+                      to="/contractors"
+                      className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-black text-white text-xs font-bold shadow-xs hover:bg-neutral-800 transition-all"
+                    >
+                      <span>Browse Contractors</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Link>
+                  )}
+                </div>
               </div>
             </div>
           )}
-        </main>
+        </div>
       </div>
+
+      {/* Contractor Post Composer Modal */}
+      {isContractorUser && (
+        <Dialog open={showComposerModal} onOpenChange={setShowComposerModal}>
+          <DialogContent className="sm:max-w-xl max-h-[90vh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle className="font-display font-bold text-lg text-gray-900">
+                Publish Project Showcase
+              </DialogTitle>
+            </DialogHeader>
+            <FeedPostComposer
+              onPostCreated={() => {
+                setShowComposerModal(false);
+                loadRealPosts(true);
+              }}
+            />
+          </DialogContent>
+        </Dialog>
+      )}
 
       {/* Full screen Lightbox */}
       <Lightbox

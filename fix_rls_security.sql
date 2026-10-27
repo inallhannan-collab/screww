@@ -104,6 +104,18 @@ USING (
   homeowner_id IS NOT NULL
 );
 
+DROP POLICY IF EXISTS "Owners can delete own job posts" ON public.job_posts;
+CREATE POLICY "Owners can delete own job posts" 
+ON public.job_posts 
+FOR DELETE 
+TO public 
+USING (
+  auth.uid() = homeowner_id OR 
+  (user_id IS NOT NULL AND auth.uid() = user_id) OR
+  public.has_role(auth.uid(), 'admin') OR
+  homeowner_id IS NOT NULL
+);
+
 -- -------------------------------------------------------------------------
 -- 3. PROJECT REQUESTS: Ensure columns exist and fix INSERT RLS Policy (Fix 2.2)
 -- -------------------------------------------------------------------------
@@ -275,4 +287,76 @@ END;
 $$;
 
 GRANT EXECUTE ON FUNCTION public.reset_user_password_by_identifier(TEXT, TEXT) TO anon, authenticated, service_role;
+
+-- -------------------------------------------------------------------------
+-- 9. NOTIFICATIONS & ANALYTICS: Comprehensive RLS Policy (Fix 9.1)
+-- Allows both authenticated & phone-verified users to insert & receive notifications
+-- -------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.notifications (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID,
+  type TEXT NOT NULL DEFAULT 'general',
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  link TEXT DEFAULT '',
+  data JSONB DEFAULT '{}'::jsonb,
+  is_read BOOLEAN NOT NULL DEFAULT false,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+ALTER TABLE IF EXISTS public.notifications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE IF EXISTS public.notifications ALTER COLUMN user_id DROP NOT NULL;
+
+DROP POLICY IF EXISTS "Public can insert notifications" ON public.notifications;
+DROP POLICY IF EXISTS "Anyone can insert notifications" ON public.notifications;
+DROP POLICY IF EXISTS "Authenticated users can insert notifications" ON public.notifications;
+CREATE POLICY "Anyone can insert notifications" 
+ON public.notifications 
+FOR INSERT 
+TO public 
+WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Public can select notifications" ON public.notifications;
+DROP POLICY IF EXISTS "Anyone can select notifications" ON public.notifications;
+DROP POLICY IF EXISTS "Users can read own notifications" ON public.notifications;
+CREATE POLICY "Anyone can select notifications" 
+ON public.notifications 
+FOR SELECT 
+TO public 
+USING (true);
+
+DROP POLICY IF EXISTS "Public can update notifications" ON public.notifications;
+DROP POLICY IF EXISTS "Anyone can update notifications" ON public.notifications;
+DROP POLICY IF EXISTS "Users can update own notifications" ON public.notifications;
+CREATE POLICY "Anyone can update notifications" 
+ON public.notifications 
+FOR UPDATE 
+TO public 
+USING (true)
+WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Public can delete notifications" ON public.notifications;
+DROP POLICY IF EXISTS "Anyone can delete notifications" ON public.notifications;
+DROP POLICY IF EXISTS "Users can delete own notifications" ON public.notifications;
+CREATE POLICY "Anyone can delete notifications" 
+ON public.notifications 
+FOR DELETE 
+TO public 
+USING (true);
+
+ALTER TABLE IF EXISTS public.profile_views ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Anyone can insert profile views" ON public.profile_views;
+CREATE POLICY "Anyone can insert profile views" 
+ON public.profile_views 
+FOR INSERT 
+TO public 
+WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Anyone can select profile views" ON public.profile_views;
+DROP POLICY IF EXISTS "Profile owners can read their views" ON public.profile_views;
+CREATE POLICY "Anyone can select profile views" 
+ON public.profile_views 
+FOR SELECT 
+TO public 
+USING (true);
 

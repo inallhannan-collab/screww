@@ -102,7 +102,7 @@ const InstantEstimateModal = ({
                   1. Service / Work Category
                 </Label>
                 {matchedTradeKey && (
-                  <span className="text-[11px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+                  <span className="text-[11px] font-bold text-neutral-900 bg-neutral-100 px-2 py-0.5 rounded-md border border-neutral-300">
                     Pro Specialty
                   </span>
                 )}

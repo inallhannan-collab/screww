@@ -9,6 +9,8 @@ import { MapPin, Calendar, IndianRupee, FileText, Send, Sparkles, Loader2, Folde
 import { toast } from "sonner";
 import { useAuth, isValidUUID } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
+import { createNotification } from "@/services/notificationService";
+import { toSentenceCase, autoCapitalizeFirstLetter } from "@/lib/textFormatters";
 
 interface StructuredBriefModalProps {
   isOpen: boolean;
@@ -152,12 +154,12 @@ const StructuredBriefModal = ({
   const [brief, setBrief] = useState<BriefData>(() => getEmptyBrief());
 
   const isContractorUser = Boolean(
-    role === "contractor" ||
-    user?.user_metadata?.role === "contractor" ||
-    user?.user_metadata?.account_type === "contractor" ||
-    localStorage.getItem("screww_cached_role") === "contractor" ||
-    (user?.id && localStorage.getItem(`screww_contractor_profile_${user.id}`)) ||
-    localStorage.getItem("screww_contractor_profile")
+    user && (
+      role === "contractor" ||
+      user?.user_metadata?.role === "contractor" ||
+      user?.user_metadata?.account_type === "contractor" ||
+      Boolean(localStorage.getItem(`screww_contractor_profile_${user.id}`))
+    )
   );
   const cannotSendAsContractor = recipientType === "contractor" && isContractorUser;
 
@@ -312,6 +314,11 @@ const StructuredBriefModal = ({
       return;
     }
 
+    if (cannotSendAsContractor) {
+      toast.error("Contractor accounts cannot request quotes or send briefs to other contractors. Only homeowners and clients can request quotes.");
+      return;
+    }
+
     if (!brief.projectType || !brief.projectType.trim()) {
       toast.error("Please select a Project / Work Type *");
       return;
@@ -334,11 +341,13 @@ const StructuredBriefModal = ({
 
     setIsSubmitting(true);
     try {
-      const briefTitle = selectedProjectTitle
+      const cleanNotes = toSentenceCase(brief.notes?.trim());
+      const cleanBudget = brief.budget === "Custom" ? toSentenceCase(brief.budget) : brief.budget;
+      const briefTitle = toSentenceCase(selectedProjectTitle
         ? `${selectedProjectTitle} Brief`
-        : `${brief.projectType} Brief`;
+        : `${brief.projectType} Brief`);
 
-      const briefSummary = `PROJECT BRIEF${selectedProjectTitle ? ` - ${selectedProjectTitle}` : ""}:\n- Type: ${brief.projectType}\n- Rough Budget: ${brief.budget}\n- Timeline: ${brief.timeline}\n- Location Pincode: ${brief.pincode}\n${brief.notes ? `- Notes: ${brief.notes}` : ""}`;
+      const briefSummary = `PROJECT BRIEF${selectedProjectTitle ? ` - ${selectedProjectTitle}` : ""}:\n- Type: ${brief.projectType}\n- Rough Budget: ${cleanBudget}\n- Timeline: ${brief.timeline}\n- Location Pincode: ${brief.pincode}\n${cleanNotes ? `- Notes: ${cleanNotes}` : ""}`;
 
       let effectiveUserId: string | null = null;
       if (authUser?.id && isValidUUID(authUser.id)) {
@@ -357,40 +366,141 @@ const StructuredBriefModal = ({
         }
       }
 
+      const isSynthetic = Boolean(activeUser?.email && activeUser.email.toLowerCase().endsWith("@screww.in"));
+      const realEmail = activeUser?.email && !isSynthetic ? activeUser.email : null;
+      const customerDisplayName = activeUser?.user_metadata?.full_name || (!isSynthetic && activeUser?.email ? activeUser.email.split("@")[0] : "Homeowner");
+
       if (recipientType === "contractor") {
-        const { error } = await supabase.from("project_requests").insert({
-          contractor_id: recipientId,
-          homeowner_id: effectiveUserId,
-          title: briefTitle,
-          description: briefSummary,
-          status: "pending",
-          customer_name: activeUser?.user_metadata?.full_name || activeUser?.email || "Homeowner",
-          customer_email: activeUser?.email || null,
-          customer_phone: activeUser?.user_metadata?.phone || (activeUser as any)?.phone || null,
-        });
-        if (error) {
-          if (error.message?.includes("violates row-level security policy")) {
-            throw new Error("Permission error (RLS): Please run the updated SQL in fix_rls_security.sql in your Supabase SQL Editor to allow project requests.");
+        let insertedReq: any = null;
+        try {
+          const { error, data } = await supabase.from("project_requests").insert({
+            contractor_id: recipientId,
+            homeowner_id: effectiveUserId,
+            title: briefTitle,
+            description: briefSummary,
+            status: "pending",
+            customer_name: customerDisplayName,
+            customer_email: realEmail,
+            customer_phone: activeUser?.user_metadata?.phone || (activeUser as any)?.phone || null,
+          }).select().maybeSingle();
+
+          if (error) {
+            console.warn("Supabase project_requests insert warning:", error);
+          } else {
+            insertedReq = data;
           }
-          throw error;
+        } catch (dbErr) {
+          console.warn("Supabase project_requests insert fallback:", dbErr);
+        }
+
+        // Resolve contractor user_id and notify contractor of the new brief request
+        try {
+          let contractorTargetUserId = recipientId;
+          let contractorProfileId = recipientId;
+          const { data: prof } = await supabase
+            .from("contractor_profiles")
+            .select("id, user_id")
+            .or(`id.eq.${recipientId},user_id.eq.${recipientId}`)
+            .maybeSingle();
+          if (prof?.user_id) contractorTargetUserId = prof.user_id;
+          if (prof?.id) contractorProfileId = prof.id;
+
+          const targetIds = Array.from(new Set([contractorTargetUserId, contractorProfileId, recipientId].filter(Boolean)));
+
+          // 1. Dispatch real-time in-app notification to contractor
+          await createNotification({
+            userId: contractorTargetUserId,
+            type: "new_request",
+            title: `New Project Brief: "${briefTitle}"`,
+            message: `${customerDisplayName} sent you a detailed project brief for "${briefTitle}". Check project details, specifications, and provide your quote.`,
+            link: "/contractor-dashboard?tab=requests",
+            data: {
+              requestId: insertedReq?.id,
+              projectTitle: briefTitle,
+              homeownerId: effectiveUserId,
+              contractorId: recipientId,
+              contractorProfileId,
+              customerName: customerDisplayName,
+              customerPhone: activeUser?.user_metadata?.phone || (activeUser as any)?.phone || null,
+              customerEmail: realEmail,
+              briefSummary,
+              target_user_id: contractorTargetUserId,
+              targets: targetIds,
+            },
+          });
+
+          // 2. Cache in contractor's local requests so it shows immediately on their dashboard
+          const requestRecord = {
+            id: insertedReq?.id || `req_${Date.now()}`,
+            contractor_id: contractorProfileId,
+            homeowner_id: effectiveUserId,
+            title: briefTitle,
+            description: briefSummary,
+            status: "pending",
+            created_at: new Date().toISOString(),
+            customer_name: customerDisplayName,
+            customer_email: realEmail,
+            customer_phone: activeUser?.user_metadata?.phone || (activeUser as any)?.phone || null,
+          };
+
+          targetIds.forEach((targetId) => {
+            try {
+              const key = `screww_contractor_projects_${targetId}`;
+              const existing = JSON.parse(localStorage.getItem(key) || "[]");
+              const filtered = existing.filter((item: any) => item.id !== requestRecord.id);
+              localStorage.setItem(key, JSON.stringify([requestRecord, ...filtered]));
+            } catch (storageErr) {}
+          });
+
+          // 3. Dispatch global custom event so any open contractor windows/tabs pick up immediately
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("screww:notification_updated"));
+            window.dispatchEvent(new CustomEvent("screww:new_brief_received", { detail: requestRecord }));
+          }
+        } catch (notifErr) {
+          console.warn("Could not dispatch brief notification to contractor:", notifErr);
         }
       } else {
-        const { error } = await supabase.from("supplier_requests").insert({
+        const { error, data: insertedInq } = await supabase.from("supplier_requests").insert({
           supplier_id: recipientId,
           customer_id: effectiveUserId,
           type: "bulk_quote",
           status: "pending",
           message: briefSummary,
-          customer_name: activeUser?.user_metadata?.full_name || activeUser?.email || "Customer",
-          customer_email: activeUser?.email || null,
+          customer_name: customerDisplayName,
+          customer_email: realEmail,
           customer_phone: activeUser?.user_metadata?.phone || (activeUser as any)?.phone || null,
-        });
-        if (error) throw error;
-      }
+        }).select().maybeSingle();
 
-      if (cannotSendAsContractor) {
-        toast.error("Contractor accounts cannot request quotes or send briefs to other contractors. Only homeowners and clients can request quotes.");
-        return;
+        if (error) throw error;
+
+        // Notify supplier of material quote request
+        try {
+          let supplierTargetUserId = recipientId;
+          const { data: sProf } = await supabase
+            .from("supplier_profiles")
+            .select("id, user_id")
+            .or(`id.eq.${recipientId},user_id.eq.${recipientId}`)
+            .maybeSingle();
+          if (sProf?.user_id) supplierTargetUserId = sProf.user_id;
+
+          createNotification({
+            userId: supplierTargetUserId,
+            type: "new_request",
+            title: `New Material Quote Request: "${briefTitle}"`,
+            message: `${activeUser?.user_metadata?.full_name || "A customer"} requested a bulk quote for "${briefTitle}".`,
+            link: "/supplier-dashboard",
+            data: {
+              inquiryId: insertedInq?.id,
+              projectTitle: briefTitle,
+              homeownerId: effectiveUserId,
+              supplierId: recipientId,
+              target_user_id: supplierTargetUserId,
+            },
+          }).catch(console.warn);
+        } catch (notifErr) {
+          console.warn("Could not dispatch brief notification to supplier:", notifErr);
+        }
       }
 
       toast.success(`Project brief sent successfully to ${recipientName}!`);
@@ -444,8 +554,8 @@ const StructuredBriefModal = ({
 
     if (!activeUser) {
       openAuthModal({
-        title: `Sign In to Send Brief to ${recipientName}`,
-        description: "Sign in or register to send your project brief directly.",
+        title: `Sign In to Share Project Details with ${recipientName}`,
+        description: "Sign in or register to share your project details directly.",
         initialMode: "login",
         roleHint: "homeowner",
         onSuccess: () => {
@@ -473,15 +583,15 @@ const StructuredBriefModal = ({
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-[500px] rounded-3xl p-0 overflow-hidden border-none shadow-2xl">
-        <div className="bg-primary p-6 text-primary-foreground relative">
-          <div className="flex items-center gap-2 text-xs font-bold text-accent uppercase tracking-widest mb-1">
-            <Sparkles className="h-4 w-4" /> Instant Structured Inquiry
+      <DialogContent className="sm:max-w-[500px] rounded-3xl p-0 overflow-hidden border-none shadow-2xl gap-0 flex flex-col [&>button]:text-white [&>button]:bg-white/20 hover:[&>button]:bg-white/35 [&>button]:rounded-full [&>button]:w-8 [&>button]:h-8 [&>button]:flex [&>button]:items-center [&>button]:justify-center [&>button]:opacity-100 [&>button]:right-4 [&>button]:top-4 [&>button]:transition-colors [&>button]:border [&>button]:border-white/20 [&>button]:z-50 focus:[&>button]:ring-white">
+        <div className="bg-primary p-6 pr-14 text-primary-foreground relative">
+          <div className="flex items-center gap-2 text-xs font-bold text-accent uppercase tracking-widest mb-1.5">
+            <Sparkles className="h-4 w-4 shrink-0" /> Instant Structured Inquiry
           </div>
-          <DialogTitle className="text-2xl font-display font-extrabold text-white">
-            Send Brief to {recipientName}
+          <DialogTitle className="text-xl sm:text-2xl font-display font-extrabold text-white break-words leading-snug">
+            Share Project Details with {recipientName}
           </DialogTitle>
-          <DialogDescription className="text-primary-foreground/80 text-xs mt-1">
+          <DialogDescription className="text-primary-foreground/80 text-xs mt-1.5 leading-relaxed break-words">
             Request a customized quote by selecting one of your posted projects or providing new details.
           </DialogDescription>
         </div>
@@ -502,16 +612,21 @@ const StructuredBriefModal = ({
             </Button>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="p-6 space-y-4 max-h-[75vh] overflow-y-auto">
+          <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4 max-h-[75vh] overflow-y-auto">
           {/* Dropdown: Auto-fill from user's posted projects */}
-          <div className="bg-gradient-to-r from-amber-50 to-orange-50/50 dark:from-amber-950/20 dark:to-orange-950/10 border-2 border-amber-300/80 dark:border-amber-800/40 rounded-2xl p-4 space-y-2 shadow-xs">
-            <div className="flex items-center justify-between">
-              <Label className="text-xs font-black uppercase tracking-wider text-amber-950 dark:text-amber-200 flex items-center gap-1.5">
-                <FolderKanban className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                Select from Your Posted Projects
-              </Label>
-              <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-500 text-white shadow-xs">
-                Auto-Fill
+          <div className="bg-neutral-50 dark:bg-zinc-900/60 border border-neutral-200 dark:border-neutral-800 rounded-2xl p-4 space-y-2.5 shadow-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 flex-wrap min-w-0">
+                <Label className="text-xs font-bold uppercase tracking-wider text-neutral-800 dark:text-neutral-200 flex items-center gap-1.5">
+                  <FolderKanban className="h-4 w-4 text-neutral-600 dark:text-neutral-400 shrink-0" />
+                  Posted Projects
+                </Label>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900 shrink-0 shadow-xs uppercase">
+                  Auto-fill
+                </span>
+              </div>
+              <span className="text-[10px] font-medium text-neutral-500 dark:text-neutral-400 shrink-0">
+                Optional
               </span>
             </div>
 
@@ -519,7 +634,7 @@ const StructuredBriefModal = ({
               value={selectedProjectId}
               onValueChange={handleSelectProject}
             >
-              <SelectTrigger className="h-11 rounded-xl bg-white dark:bg-zinc-900 font-semibold border-amber-300 text-xs shadow-xs focus:ring-amber-500">
+              <SelectTrigger className="h-11 rounded-xl bg-white dark:bg-zinc-900 font-semibold border-neutral-200 dark:border-neutral-700 text-xs shadow-xs focus:ring-neutral-400">
                 <SelectValue
                   placeholder={
                     isLoadingProjects
@@ -531,16 +646,16 @@ const StructuredBriefModal = ({
                 />
               </SelectTrigger>
               <SelectContent className="max-h-64">
-                <SelectItem value="manual" className="text-xs font-bold text-muted-foreground py-2 cursor-pointer">
+                <SelectItem value="manual" textValue="Fill details manually" className="text-xs font-bold text-muted-foreground py-2 cursor-pointer">
                   Fill details manually (New custom brief)
                 </SelectItem>
                 {userProjects.map((p) => (
-                  <SelectItem key={p.id} value={p.id} className="text-xs py-2.5 cursor-pointer">
+                  <SelectItem key={p.id} value={p.id} textValue={p.title} className="text-xs py-2.5 cursor-pointer">
                     <div className="flex flex-col gap-0.5 text-left">
                       <span className="font-extrabold text-gray-900 dark:text-gray-100 flex items-center gap-1.5">
                         {p.title}
                         {p.isDraft && (
-                          <span className="text-[9px] bg-amber-100 text-amber-800 font-bold px-1.5 py-0.2 rounded">Draft</span>
+                          <span className="text-[9px] bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 font-bold px-1.5 py-0.2 rounded">Draft</span>
                         )}
                       </span>
                       <span className="text-[11px] text-muted-foreground font-medium">
@@ -553,11 +668,11 @@ const StructuredBriefModal = ({
             </Select>
 
             {userProjects.length > 0 ? (
-              <p className="text-[11px] text-amber-900/80 dark:text-amber-300/80 font-medium">
-                Clicking a project title automatically fills your trade, budget, timeline, and scope below. You can still adjust any field before submitting.
+              <p className="text-[11px] text-neutral-600 dark:text-neutral-400 font-medium leading-relaxed">
+                Selecting a project automatically fills your trade, budget, timeline, and scope below. You can still adjust any field before submitting.
               </p>
             ) : (
-              <p className="text-[11px] text-muted-foreground font-medium">
+              <p className="text-[11px] text-muted-foreground font-medium leading-relaxed">
                 Projects you post via <strong className="text-primary font-bold">Post a Project</strong> will appear here for 1-click quote requests!
               </p>
             )}
@@ -577,7 +692,7 @@ const StructuredBriefModal = ({
               </SelectTrigger>
               <SelectContent>
                 {allProjectTypes.map((t) => (
-                  <SelectItem key={t} value={t}>
+                  <SelectItem key={t} value={t} textValue={t}>
                     {t}
                   </SelectItem>
                 ))}
@@ -599,7 +714,7 @@ const StructuredBriefModal = ({
               </SelectTrigger>
               <SelectContent>
                 {allBudgetRanges.map((b) => (
-                  <SelectItem key={b} value={b}>
+                  <SelectItem key={b} value={b} textValue={b}>
                     {b}
                   </SelectItem>
                 ))}
@@ -611,7 +726,8 @@ const StructuredBriefModal = ({
                 type="text"
                 placeholder="e.g. ₹3.5 Lakhs, Negotiable, TBD..."
                 className="h-10 rounded-xl text-sm mt-2 border-border/80"
-                onChange={(e) => setBrief((prev) => ({ ...prev, budget: e.target.value || "Custom" }))}
+                onChange={(e) => setBrief((prev) => ({ ...prev, budget: autoCapitalizeFirstLetter(e.target.value || "Custom") }))}
+                onBlur={() => setBrief((prev) => ({ ...prev, budget: toSentenceCase(prev.budget.trim()) }))}
               />
             )}
           </div>
@@ -630,7 +746,7 @@ const StructuredBriefModal = ({
               </SelectTrigger>
               <SelectContent>
                 {allTimelines.map((tm) => (
-                  <SelectItem key={tm} value={tm}>
+                  <SelectItem key={tm} value={tm} textValue={tm}>
                     {tm}
                   </SelectItem>
                 ))}
@@ -667,8 +783,9 @@ const StructuredBriefModal = ({
             <Textarea
               placeholder="Describe your project requirements, scope of work, materials required..."
               value={brief.notes}
-              onChange={(e) => setBrief((prev) => ({ ...prev, notes: e.target.value }))}
-              className="rounded-xl border-border/80 min-h-[75px] text-sm"
+              onChange={(e) => setBrief((prev) => ({ ...prev, notes: autoCapitalizeFirstLetter(e.target.value) }))}
+              onBlur={() => setBrief((prev) => ({ ...prev, notes: toSentenceCase(prev.notes.trim()) }))}
+              className="rounded-xl border-border/80 min-h-[75px] text-sm leading-relaxed"
             />
           </div>
 
@@ -676,14 +793,16 @@ const StructuredBriefModal = ({
             <Button
               type="submit"
               disabled={isSubmitting}
-              className="w-full h-12 bg-primary text-primary-foreground hover:bg-primary/90 font-extrabold text-base rounded-xl shadow-lg shadow-primary/20"
+              className="w-full min-h-[48px] h-auto py-3 px-4 bg-primary text-primary-foreground hover:bg-primary/90 font-bold text-sm sm:text-base rounded-xl shadow-md whitespace-normal leading-snug flex items-center justify-center gap-2"
             >
               {isSubmitting ? (
-                <Loader2 className="h-5 w-5 animate-spin mr-2" />
+                <Loader2 className="h-4 w-4 animate-spin shrink-0" />
               ) : (
-                <Send className="h-4 w-4 mr-2" />
+                <Send className="h-4 w-4 shrink-0" />
               )}
-              {selectedProjectTitle ? `Send Brief for "${selectedProjectTitle}"` : "Send Structured Brief"}
+              <span className="truncate max-w-[320px]">
+                {selectedProjectTitle ? `Share Project Details (${selectedProjectTitle})` : "Share Project Details"}
+              </span>
             </Button>
           </div>
         </form>

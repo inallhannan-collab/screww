@@ -1,12 +1,12 @@
 import { useState, useEffect, useRef } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import Layout from "@/components/Layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { trades, indianCities } from "@/data/seedData";
 import {
-  Search, Star, MapPin, CheckCircle, Clock, ChevronUp, X, Check, SlidersHorizontal, Filter, IndianRupee
+  Search, Star, MapPin, CheckCircle, Clock, ChevronUp, X, Check, SlidersHorizontal, Filter, IndianRupee, Globe, Bookmark, ChevronRight
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -17,21 +17,29 @@ import { getCookie, safeSetCookie, hasCookieConsent } from "@/lib/cookies";
 import StructuredBriefModal from "@/components/StructuredBriefModal";
 import CityAutocomplete from "@/components/CityAutocomplete";
 import ListPagination from "@/components/ListPagination";
-import { getDefaultTradeBanner, normalizeCategoryToEnum } from "@/lib/tradeBanners";
+import { getDefaultTradeBanner, normalizeCategoryToEnum, getDefaultPricingForCategory } from "@/lib/tradeBanners";
 import { useAuth } from "@/hooks/useAuth";
+import { toast } from "sonner";
+import {
+  getSavedContractors,
+  toggleSaveContractor,
+  SavedContractor,
+  SAVED_CONTRACTORS_UPDATED_EVENT,
+} from "@/services/savedContractorsService";
+import { isGenericContractorName, sanitizeContractorName } from "@/lib/contractorUtils";
 
 const tradeDefaultImages: Record<string, string> = {
-  mason: "/screww/10.png",
-  electrician: "/screww/11.png",
-  plumber: "/screww/9.png",
-  carpenter: "/screww/8.png",
-  painter: "/screww/14.png",
-  builder: "/screww/12.png",
-  contractor: "/screww/12.png",
-  general: "/screww/12.png",
-  tiler: "/screww/13.png",
-  interior: "/screww/15.png",
-  planner: "/screww/16.png",
+  mason: "/screww/10.webp",
+  electrician: "/screww/11.webp",
+  plumber: "/screww/9.webp",
+  carpenter: "/screww/8.webp",
+  painter: "/screww/14.webp",
+  builder: "/screww/12.webp",
+  contractor: "/screww/12.webp",
+  general: "/screww/12.webp",
+  tiler: "/screww/13.webp",
+  interior: "/screww/15.webp",
+  planner: "/screww/16.webp",
 };
 
 const popularTrades = ["Builder", "Mason", "Electrician", "Carpenter", "Plumber", "Tiler", "Painter", "Interior Designer", "Planner", "Other Construction Trades"];
@@ -51,9 +59,85 @@ const normalizeTrade = (raw: string | null | undefined): string => {
 };
 
 const Contractors = () => {
-  const { user } = useAuth();
+  const { user, role } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
   const listTopRef = useRef<HTMLDivElement>(null);
+
+  const [savedContractorsList, setSavedContractorsList] = useState<SavedContractor[]>(() => {
+    try {
+      return getSavedContractors(user?.id);
+    } catch {
+      return [];
+    }
+  });
+
+  const [savedContractorIds, setSavedContractorIds] = useState<Set<string>>(() => {
+    try {
+      const list = getSavedContractors(user?.id);
+      return new Set(list.map((c) => String(c.id)));
+    } catch {
+      return new Set();
+    }
+  });
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("view") === "saved" || params.get("saved") === "true") {
+      navigate("/saved-contractors", { replace: true });
+    }
+  }, [navigate]);
+
+  useEffect(() => {
+    const list = getSavedContractors(user?.id);
+    setSavedContractorsList(list);
+    setSavedContractorIds(new Set(list.map((c) => String(c.id))));
+
+    const onSavedUpdated = () => {
+      const updated = getSavedContractors(user?.id);
+      setSavedContractorsList(updated);
+      setSavedContractorIds(new Set(updated.map((c) => String(c.id))));
+    };
+
+    window.addEventListener(SAVED_CONTRACTORS_UPDATED_EVENT, onSavedUpdated);
+    window.addEventListener("storage", onSavedUpdated);
+    return () => {
+      window.removeEventListener(SAVED_CONTRACTORS_UPDATED_EVENT, onSavedUpdated);
+      window.removeEventListener("storage", onSavedUpdated);
+    };
+  }, [user?.id]);
+
+  const handleToggleSaveContractor = (e: React.MouseEvent, c: any) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    const isNowSaved = toggleSaveContractor(
+      {
+        id: c.id,
+        userId: c.userId || c.user_id,
+        name: c.name,
+        trade: c.trade,
+        location: c.location,
+        experience: c.experience,
+        rating: c.rating,
+        avatarImage: c.avatarImage,
+        verified: c.verified,
+      },
+      user?.id
+    );
+
+    setSavedContractorIds((prev) => {
+      const next = new Set(prev);
+      if (isNowSaved) {
+        next.add(String(c.id));
+        toast.success(`Saved ${c.name} to your saved contractors`);
+      } else {
+        next.delete(String(c.id));
+        toast.info(`Removed ${c.name} from saved contractors`);
+      }
+      return next;
+    });
+  };
 
   const [search, setSearch] = useState("");
 
@@ -99,6 +183,57 @@ const Contractors = () => {
   const [minExperience, setMinExperience] = useState<number>(0);
   const [sortBy, setSortBy] = useState<string>("top-rated");
   const [currentPage, setCurrentPage] = useState<number>(1);
+  const [isScrolled, setIsScrolled] = useState(false);
+  const [isStickyDropdownOpen, setIsStickyDropdownOpen] = useState(false);
+  const [isFilterBarOpen, setIsFilterBarOpen] = useState(false);
+  const dragStartYRef = useRef<number | null>(null);
+
+  const handleDragStart = (e: React.PointerEvent) => {
+    dragStartYRef.current = e.clientY;
+  };
+
+  const handleDragMove = (e: React.PointerEvent) => {
+    if (dragStartYRef.current !== null) {
+      const deltaY = e.clientY - dragStartYRef.current;
+      if (deltaY > 10) {
+        setIsFilterBarOpen(true);
+        dragStartYRef.current = null;
+      } else if (deltaY < -10) {
+        setIsFilterBarOpen(false);
+        dragStartYRef.current = null;
+      }
+    }
+  };
+
+  const handleDragEnd = () => {
+    dragStartYRef.current = null;
+  };
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && isFilterBarOpen) {
+        setIsFilterBarOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isFilterBarOpen]);
+
+  useEffect(() => {
+    const handleScroll = () => {
+      if (isStickyDropdownOpen) return;
+      const scrollPos = window.scrollY || document.documentElement.scrollTop || 0;
+      if (scrollPos > 240) {
+        setIsScrolled(true);
+      } else if (scrollPos <= 90) {
+        setIsScrolled(false);
+        setIsFilterBarOpen(false);
+      }
+    };
+    window.addEventListener("scroll", handleScroll, { passive: true });
+    handleScroll();
+    return () => window.removeEventListener("scroll", handleScroll);
+  }, [isStickyDropdownOpen]);
 
   // Modals state
   const [briefContractor, setBriefContractor] = useState<{ id: string; name: string } | null>(null);
@@ -137,15 +272,35 @@ const Contractors = () => {
       const { data, error } = await supabase
         .from("contractor_profiles")
         .select(`
-          *,
+          id,
+          user_id,
+          business_name,
+          category,
+          city,
+          areas_served,
+          years_experience,
+          is_verified,
+          approval_status,
+          banner_url,
+          pricing_min,
+          pricing_max,
+          bio,
+          reference_contacts,
+          created_at,
+          updated_at,
           profiles (phone, avatar_url, full_name),
           contractor_portfolio (image_url),
           contractor_reviews (rating),
           project_requests (id, status)
         `)
-        .eq("approval_status", "approved");
+        .eq("approval_status", "approved")
+        .order("created_at", { ascending: false })
+        .limit(100);
 
-      if (error) throw error;
+      if (error) {
+        console.error("Contractors fetch error:", error);
+        return [];
+      }
 
       // Fetch profiles mapping for user_ids to guarantee avatar_url and phone are available even if foreign key relation wasn't traversed
       const userIds = (data || []).map((c: any) => c.user_id).filter(Boolean);
@@ -175,7 +330,7 @@ const Contractors = () => {
     console.error("Contractors: Query error:", queryError);
   }
 
-  const contractorsData = dbContractors?.map((c: any) => {
+  const rawContractorsData = dbContractors?.map((c: any) => {
     const reviews = c.contractor_reviews || [];
     const avgRating = reviews.length > 0
       ? (reviews.reduce((sum: number, r: any) => sum + r.rating, 0) / reviews.length).toFixed(1)
@@ -192,15 +347,20 @@ const Contractors = () => {
       ? (c.reference_contacts as any)?.pricing_max
       : undefined;
 
+    const refPricingRates = (typeof c.reference_contacts === "object" && !Array.isArray(c.reference_contacts))
+      ? (c.reference_contacts as any)?.pricing_rates
+      : undefined;
+
+    const rateFirstMin = Array.isArray(refPricingRates) && Number(refPricingRates[0]?.min) > 0 ? Number(refPricingRates[0].min) : 0;
+    const rateFirstMax = Array.isArray(refPricingRates) && Number(refPricingRates[0]?.max) > 0 ? Number(refPricingRates[0].max) : 0;
+
     const rawMin = (c.pricing_min != null && Number(c.pricing_min) > 0)
       ? Number(c.pricing_min)
-      : (refMin != null && Number(refMin) > 0 ? Number(refMin) : 0);
+      : (refMin != null && Number(refMin) > 0 ? Number(refMin) : (rateFirstMin > 0 ? rateFirstMin : 0));
     const rawMax = (c.pricing_max != null && Number(c.pricing_max) > 0)
       ? Number(c.pricing_max)
-      : (refMax != null && Number(refMax) > 0 ? Number(refMax) : 0);
+      : (refMax != null && Number(refMax) > 0 ? Number(refMax) : (rateFirstMax > 0 ? rateFirstMax : 0));
 
-    const minPrice = rawMin;
-    const maxPrice = rawMax;
     const refSpecialty = (typeof c.reference_contacts === "object" && !Array.isArray(c.reference_contacts))
       ? (c.reference_contacts as any)?.specialty_title
       : null;
@@ -210,6 +370,10 @@ const Contractors = () => {
       : (refSpecialty || c.category || "builder");
 
     const catLower = normalizeCategoryToEnum(tradeCandidate);
+    const tradeDef = getDefaultPricingForCategory(tradeCandidate || catLower);
+
+    const minPrice = rawMin > 0 ? rawMin : 0;
+    const maxPrice = rawMax > 0 ? rawMax : 0;
 
     // Pick image: portfolio or trade default
     const fallbackImage = tradeDefaultImages[catLower] || getDefaultTradeBanner(catLower);
@@ -230,17 +394,40 @@ const Contractors = () => {
       : (c as any).pricing_unit;
     const priceUnit = customPricingUnit || (minPrice > 5000 ? "project" : "sq.ft");
 
-    const refPricingRates = (typeof c.reference_contacts === "object" && !Array.isArray(c.reference_contacts))
-      ? (c.reference_contacts as any)?.pricing_rates
-      : undefined;
     const ratesCount = Array.isArray(refPricingRates) && refPricingRates.length > 0 ? refPricingRates.length : (minPrice > 0 ? 1 : 0);
 
     const directP = c.profileData || (Array.isArray(c.profiles) ? c.profiles[0] : c.profiles);
 
+    const isGenericName = isGenericContractorName;
+
     const rawBiz = c.business_name;
-    const resolvedName = (rawBiz && rawBiz !== "My Business")
-      ? rawBiz
-      : (directP?.full_name || "Professional Contractor");
+    const profileFullName = directP?.full_name?.trim();
+    const refBiz = (typeof c.reference_contacts === "object" && !Array.isArray(c.reference_contacts))
+      ? ((c.reference_contacts as any)?.business_name || (c.reference_contacts as any)?.full_name)
+      : null;
+
+    let localBiz = null;
+    if (c.user_id) {
+      try {
+        const localBackup = localStorage.getItem(`screww_contractor_profile_${c.user_id}`);
+        if (localBackup) {
+          const parsed = JSON.parse(localBackup);
+          if (parsed.business_name && !isGenericName(parsed.business_name)) {
+            localBiz = parsed.business_name.trim();
+          } else if (parsed.full_name && !isGenericName(parsed.full_name)) {
+            localBiz = parsed.full_name.trim();
+          }
+        }
+      } catch (e) {}
+    }
+
+    const resolvedName = sanitizeContractorName([
+      !isGenericName(rawBiz) ? rawBiz : null,
+      profileFullName,
+      localBiz,
+      refBiz,
+      rawBiz,
+    ], "Contractor");
 
     let localAvatar = null;
     if (c.user_id) {
@@ -266,6 +453,27 @@ const Contractors = () => {
       ? rawAvatarCandidate
       : null;
 
+    const refLanguages = (typeof c.reference_contacts === "object" && !Array.isArray(c.reference_contacts))
+      ? (c.reference_contacts as any)?.languages
+      : [];
+    let localLanguages = null;
+    if (c.user_id) {
+      try {
+        const localBackup = localStorage.getItem(`screww_contractor_profile_${c.user_id}`);
+        if (localBackup) {
+          const parsed = JSON.parse(localBackup);
+          if (parsed.languages && Array.isArray(parsed.languages)) {
+            localLanguages = parsed.languages;
+          }
+        }
+      } catch (e) { }
+    }
+    const resolvedLanguages = (Array.isArray(refLanguages) && refLanguages.length > 0)
+      ? refLanguages
+      : (Array.isArray(localLanguages) && localLanguages.length > 0)
+        ? localLanguages
+        : [];
+
     return {
       id: c.id,
       name: resolvedName,
@@ -281,14 +489,17 @@ const Contractors = () => {
       pricingRates: Array.isArray(refPricingRates) ? refPricingRates : [],
       location: c.areas_served?.length > 0 ? c.areas_served.join(", ") : "Various Locations",
       rawAreas: c.areas_served || [],
-      experience: c.years_experience ? `${c.years_experience} Years Experience` : "1+ Years Experience",
-      yearsExpNum: c.years_experience || 1,
+      languages: resolvedLanguages,
+      experience: c.years_experience ? `${c.years_experience} Years Experience` : "",
+      yearsExpNum: c.years_experience || 0,
       verified: Boolean(c.is_verified) && c.approval_status === "approved",
       image,
       avatarImage: resolvedAvatar,
       phone: c.profiles?.phone || "No phone listed"
     };
   }) || [];
+
+  const contractorsData = rawContractorsData;
 
   const filtered = contractorsData.filter((c) => {
     const matchesSearch = !search.trim() ||
@@ -331,6 +542,8 @@ const Contractors = () => {
       const rB = b.rating === "New" ? 0 : parseFloat(b.rating);
       return rB - rA;
     }
+    if (sortBy === "location-asc") return (a.location || "").localeCompare(b.location || "");
+    if (sortBy === "location-desc") return (b.location || "").localeCompare(a.location || "");
     if (sortBy === "experience") return b.yearsExpNum - a.yearsExpNum;
     if (sortBy === "projects") return b.jobsCompleted - a.jobsCompleted;
     return 0;
@@ -355,15 +568,235 @@ const Contractors = () => {
     setMinExperience(0);
     setSearch("");
     setCity("");
+    setSortBy("top-rated");
   };
 
   return (
     <Layout>
+      {/* ── Collapsed Horizontal Thin Line & Centered Grip Handle (Visible when scrolled and filter is closed) ── */}
+      {isScrolled && !isFilterBarOpen && (
+        <div className="fixed top-16 left-0 right-0 z-40 transition-all duration-300">
+          {/* Horizontal thin line spanning full width */}
+          <div className="w-full h-[1.5px] bg-gray-300/80 shadow-2xs relative flex justify-center items-center">
+            {/* Little thick small lines handle exactly in the middle */}
+            <button
+              type="button"
+              onClick={() => setIsFilterBarOpen(true)}
+              onPointerDown={handleDragStart}
+              onPointerMove={handleDragMove}
+              onPointerUp={handleDragEnd}
+              className="absolute top-1/2 -translate-y-1/2 flex flex-col items-center justify-center gap-[3px] py-1 px-5 bg-white hover:bg-gray-50 border border-gray-200/90 rounded-full shadow-xs hover:shadow-md cursor-grab active:cursor-grabbing transition-all group select-none"
+              title="Drag or click to open filters"
+              aria-label="Open filter dropdown"
+            >
+              <div className="w-7 h-[2.5px] bg-gray-400 group-hover:bg-gray-700 rounded-full transition-colors" />
+              <div className="w-4 h-[2px] bg-gray-300 group-hover:bg-gray-600 rounded-full transition-colors" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── Tap Anywhere on Screen Backdrop to Close ── */}
+      {isScrolled && isFilterBarOpen && (
+        <div
+          className="fixed inset-0 top-16 z-35 bg-black/20 backdrop-blur-[1px] animate-in fade-in duration-200"
+          onClick={() => setIsFilterBarOpen(false)}
+        />
+      )}
+
+      {/* ── Filter Dropdown Drawer (Slides down on drag / click) ── */}
+      <div
+        className={`fixed top-16 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-b border-gray-200/90 shadow-xl transition-all duration-300 ease-out ${
+          isScrolled && isFilterBarOpen
+            ? "translate-y-0 opacity-100 pointer-events-auto"
+            : "-translate-y-full opacity-0 pointer-events-none"
+        }`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="container max-w-7xl px-3 sm:px-6 pt-2.5 sm:pt-3 pb-2">
+          <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-2.5 sm:gap-3 bg-gray-50/90 rounded-xl p-2 border border-gray-200 shadow-2xs">
+            {/* 1. Search Input */}
+            <div className="flex items-center flex-1 min-w-[200px] px-3 h-10 sm:h-11 bg-white lg:bg-transparent rounded-lg border lg:border-0 border-gray-200">
+              <Search className="h-4.5 w-4.5 text-gray-400 shrink-0 mr-2.5" />
+              <Input
+                placeholder="Search by trade or contractor name..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 text-sm sm:text-base text-gray-900 font-medium placeholder:text-gray-400 placeholder:text-sm sm:placeholder:text-base h-full p-0"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  className="text-gray-400 hover:text-gray-700 text-base font-bold px-1.5"
+                >
+                  ×
+                </button>
+              )}
+            </div>
+
+            <div className="hidden lg:block w-px h-7 bg-gray-200 shrink-0" />
+
+            {/* Dropdown Filters Row */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:flex lg:items-center gap-2.5 shrink-0">
+              {/* 2. All Trades Filter */}
+              <div className="w-full lg:w-44">
+                <Select
+                  value={selectedTrade}
+                  onValueChange={setSelectedTrade}
+                  onOpenChange={setIsStickyDropdownOpen}
+                >
+                  <SelectTrigger className="h-10 sm:h-11 w-full text-sm sm:text-base bg-white lg:bg-transparent border border-gray-200 lg:border-0 rounded-lg shadow-none font-semibold text-gray-900 cursor-pointer px-3">
+                    <SelectValue placeholder="All Trades" />
+                  </SelectTrigger>
+                  <SelectContent
+                    position="popper"
+                    side="bottom"
+                    sideOffset={6}
+                    align="start"
+                    className="max-h-72 w-56 overflow-y-auto bg-white border border-gray-200 shadow-xl rounded-xl z-[110]"
+                  >
+                    <SelectItem value="All Trades" className="font-bold text-gray-900 text-sm sm:text-base py-2">
+                      All Trades
+                    </SelectItem>
+                    {trades.map((t) => (
+                      <SelectItem key={t} value={t} className="text-sm sm:text-base font-medium py-2">
+                        {t}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="hidden lg:block w-px h-7 bg-gray-200 shrink-0" />
+
+              {/* 3. City Filter */}
+              <div className="w-full lg:w-40 flex items-center">
+                <MapPin className="h-4.5 w-4.5 text-gray-400 shrink-0 mr-1.5 hidden sm:block" />
+                <Select
+                  value={city || "all"}
+                  onValueChange={(val) => setCity(val === "all" ? "" : val)}
+                  onOpenChange={setIsStickyDropdownOpen}
+                >
+                  <SelectTrigger className="h-10 sm:h-11 w-full text-sm sm:text-base bg-white lg:bg-transparent border border-gray-200 lg:border-0 rounded-lg shadow-none font-semibold text-gray-900 cursor-pointer px-2.5">
+                    <div className="truncate">
+                      <SelectValue placeholder="All Cities">
+                        {city || "All Cities"}
+                      </SelectValue>
+                    </div>
+                  </SelectTrigger>
+                  <SelectContent
+                    position="popper"
+                    side="bottom"
+                    sideOffset={6}
+                    align="start"
+                    className="max-h-72 w-56 overflow-y-auto bg-white border border-gray-200 shadow-xl rounded-xl z-[110]"
+                  >
+                    <SelectItem value="all" className="font-bold text-gray-900 text-sm sm:text-base py-2">
+                      All Cities
+                    </SelectItem>
+                    {indianCities.map((c) => (
+                      <SelectItem key={c} value={c} className="text-sm sm:text-base font-medium py-2">
+                        {c}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="hidden lg:block w-px h-7 bg-gray-200 shrink-0" />
+
+              {/* 4. Rating Filter */}
+              <div className="w-full lg:w-36">
+                <Select
+                  value={minRating === 0 ? "any" : String(minRating)}
+                  onValueChange={(v) => setMinRating(v === "any" ? 0 : parseFloat(v))}
+                  onOpenChange={setIsStickyDropdownOpen}
+                >
+                  <SelectTrigger className="h-10 sm:h-11 w-full text-sm sm:text-base bg-white lg:bg-transparent border border-gray-200 lg:border-0 rounded-lg shadow-none font-semibold text-gray-900 cursor-pointer px-3">
+                    <SelectValue placeholder="Rating" />
+                  </SelectTrigger>
+                  <SelectContent
+                    position="popper"
+                    side="bottom"
+                    sideOffset={6}
+                    align="start"
+                    className="max-h-64 w-48 overflow-y-auto bg-white border border-gray-200 shadow-xl rounded-xl z-[110]"
+                  >
+                    <SelectItem value="any" className="font-semibold text-gray-900 text-sm sm:text-base py-2">All Ratings</SelectItem>
+                    <SelectItem value="4.5" className="text-sm sm:text-base py-2">★ 4.5+ Stars</SelectItem>
+                    <SelectItem value="4.0" className="text-sm sm:text-base py-2">★ 4.0+ Stars</SelectItem>
+                    <SelectItem value="3.5" className="text-sm sm:text-base py-2">★ 3.5+ Stars</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="hidden lg:block w-px h-7 bg-gray-200 shrink-0" />
+
+              {/* 5. Sort Filter (Top Rated, Experience, etc.) */}
+              <div className="w-full lg:w-44">
+                <Select
+                  value={sortBy}
+                  onValueChange={setSortBy}
+                  onOpenChange={setIsStickyDropdownOpen}
+                >
+                  <SelectTrigger className="h-10 sm:h-11 w-full text-sm sm:text-base bg-white lg:bg-transparent border border-gray-200 lg:border-0 rounded-lg shadow-none font-semibold text-gray-900 cursor-pointer px-3">
+                    <SelectValue placeholder="Sort" />
+                  </SelectTrigger>
+                  <SelectContent
+                    position="popper"
+                    side="bottom"
+                    sideOffset={6}
+                    align="end"
+                    className="max-h-64 w-52 overflow-y-auto bg-white border border-gray-200 shadow-xl rounded-xl z-[110]"
+                  >
+                    <SelectItem value="top-rated" className="text-sm sm:text-base py-2 font-medium">Top Rated</SelectItem>
+                    <SelectItem value="location-asc" className="text-sm sm:text-base py-2 font-medium">Location (A to Z)</SelectItem>
+                    <SelectItem value="location-desc" className="text-sm sm:text-base py-2 font-medium">Location (Z to A)</SelectItem>
+                    <SelectItem value="experience" className="text-sm sm:text-base py-2 font-medium">Experience</SelectItem>
+                    <SelectItem value="projects" className="text-sm sm:text-base py-2 font-medium">Most Projects</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            {/* Clear Filters / Reset */}
+            {(search || selectedTrade !== "All Trades" || city || minRating > 0 || sortBy !== "top-rated") && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={clearAllFilters}
+                className="text-sm text-gray-600 hover:text-black font-semibold h-10 px-3 shrink-0 cursor-pointer"
+              >
+                Reset
+              </Button>
+            )}
+          </div>
+
+          {/* Bottom Pull-Up / Collapse Handle Line */}
+          <div className="w-full h-[1.5px] bg-gray-200/90 shadow-2xs relative flex justify-center items-center mt-2.5">
+            <button
+              type="button"
+              onClick={() => setIsFilterBarOpen(false)}
+              onPointerDown={handleDragStart}
+              onPointerMove={handleDragMove}
+              onPointerUp={handleDragEnd}
+              className="absolute top-1/2 -translate-y-1/2 flex flex-col items-center justify-center gap-[3px] py-1 px-5 bg-white hover:bg-gray-50 border border-gray-200/90 rounded-full shadow-xs hover:shadow-md cursor-grab active:cursor-grabbing transition-all group select-none"
+              title="Drag or click to close filters"
+              aria-label="Close filter dropdown"
+            >
+              <div className="w-7 h-[2.5px] bg-gray-400 group-hover:bg-gray-700 rounded-full transition-colors" />
+              <div className="w-4 h-[2px] bg-gray-300 group-hover:bg-gray-600 rounded-full transition-colors" />
+            </button>
+          </div>
+        </div>
+      </div>
+
       {/* ── Hero Banner with Background Photo (contr_1.png) ── */}
       <section
         className="relative z-40 overflow-visible py-14 md:py-20 text-white bg-cover bg-center bg-no-repeat"
         style={{
-          backgroundImage: "url('/contr_1.png')",
+          backgroundImage: "url('/contr_1.webp')",
         }}
       >
         {/* Photo shown completely with full brightness - no dark overlay */}
@@ -378,32 +811,40 @@ const Contractors = () => {
           <h1 className="font-display text-3xl md:text-5xl font-black tracking-tight text-white mb-2 drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
             Find Trusted Contractors
           </h1>
-          <p className="text-sm md:text-base text-white font-semibold max-w-2xl mb-8 drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
+          <p className="hidden md:block text-sm md:text-base text-white font-semibold max-w-2xl mb-8 drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
             Connect with verified and experienced professionals for your construction needs.
           </p>
 
           {/* Search Card */}
-          <div className="bg-white rounded-xl p-2 shadow-2xl border border-white/20 max-w-5xl flex flex-col md:flex-row items-center gap-2 relative z-40">
+          <div className="bg-white rounded-xl p-2 shadow-2xl border border-white/20 max-w-5xl flex flex-col md:flex-row items-stretch md:items-center gap-1.5 md:gap-0 relative z-40">
             {/* Search Input */}
-            <div className="flex items-center flex-1 px-3 w-full">
+            <div className="flex items-center flex-1 px-3 w-full h-11 md:h-10">
               <Search className="h-4 w-4 text-gray-400 shrink-0 mr-2" />
               <Input
                 placeholder="Search by trade or contractor name"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 text-gray-800 font-medium placeholder:text-gray-400 h-10"
+                className="border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 text-gray-800 font-medium placeholder:text-gray-400 h-full"
               />
             </div>
 
             <div className="hidden md:block w-px h-7 bg-gray-200" />
+            <div className="block md:hidden w-full h-px bg-gray-100" />
 
             {/* Trade Select (All Trades) */}
-            <div className="flex items-center w-full md:w-44 px-2">
+            <div className="flex items-center w-full md:w-44 px-3 h-11 md:h-10">
               <Select value={selectedTrade} onValueChange={setSelectedTrade}>
-                <SelectTrigger className="border-0 bg-transparent focus:ring-0 focus:ring-offset-0 shadow-none text-gray-700 font-medium h-10">
+                <SelectTrigger className="border-0 bg-transparent focus:ring-0 focus:ring-offset-0 shadow-none text-gray-700 font-medium h-full w-full cursor-pointer">
                   <SelectValue placeholder="All Trades" />
                 </SelectTrigger>
-                <SelectContent className="z-[110]">
+                <SelectContent
+                  position="popper"
+                  side="bottom"
+                  avoidCollisions={false}
+                  sideOffset={6}
+                  align="start"
+                  className="z-[110] max-h-60 overflow-y-auto"
+                >
                   <SelectItem value="All Trades">All Trades</SelectItem>
                   {trades.map((t) => (
                     <SelectItem key={t} value={t}>{t}</SelectItem>
@@ -413,15 +854,16 @@ const Contractors = () => {
             </div>
 
             <div className="hidden md:block w-px h-7 bg-gray-200" />
+            <div className="block md:hidden w-full h-px bg-gray-100" />
 
             {/* Select City (Adjacent to All Trades) */}
-            <div className="flex items-center flex-1 px-3 w-full border-t md:border-t-0 pt-2 md:pt-0 relative">
+            <div className="flex items-center flex-1 px-3 w-full h-11 md:h-10 relative">
               <CityAutocomplete
                 value=""
                 onChange={handleCitySelect}
                 onAddCity={handleAddCity}
                 placeholder={city ? "+ Add another city..." : "Select City e.g. Vizag, Hyderabad"}
-                inputClassName="border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 text-gray-800 font-medium placeholder:text-gray-400 h-10"
+                inputClassName="border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 text-gray-800 font-medium placeholder:text-gray-400 h-full"
                 dropdownClassName="w-full sm:min-w-[220px] sm:max-w-xs"
               />
             </div>
@@ -429,7 +871,7 @@ const Contractors = () => {
             {/* Search Button */}
             <Button
               onClick={() => { }}
-              className="w-full md:w-auto bg-[#2b2b2b] hover:bg-[#1a1a1a] text-white px-8 font-bold h-10 rounded-lg shrink-0 transition-colors"
+              className="w-full md:w-auto bg-[#2b2b2b] hover:bg-[#1a1a1a] text-white px-8 font-bold h-11 md:h-10 rounded-lg shrink-0 transition-colors cursor-pointer"
             >
               Search
             </Button>
@@ -467,64 +909,27 @@ const Contractors = () => {
         </div>
       </section>
 
-      {/* ── Sticky Stable Search & Filter Bar on Scroll ── */}
-      <div className="sticky top-16 z-30 bg-white/95 backdrop-blur-md border-b border-gray-200 shadow-xs py-2.5 transition-all">
-        <div className="container flex flex-wrap items-center justify-between gap-3">
-          <div className="relative flex-1 min-w-[200px] max-w-md">
-            <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
-            <Input
-              placeholder="Search contractor or trade..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="pl-9 h-9 text-xs bg-gray-50 border-gray-200 rounded-lg"
-            />
-          </div>
-
-          <div className="flex items-center gap-2">
-            {/* All Trades */}
-            <Select value={selectedTrade} onValueChange={setSelectedTrade}>
-              <SelectTrigger className="h-9 w-36 text-xs bg-gray-50 border-gray-200 rounded-lg">
-                <SelectValue placeholder="All Trades" />
-              </SelectTrigger>
-              <SelectContent className="z-[110]">
-                <SelectItem value="All Trades">All Trades</SelectItem>
-                {trades.map((t) => (
-                  <SelectItem key={t} value={t}>{t}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            {/* Select City (Adjacent to All Trades) */}
-            <div className="w-40 sm:w-48 relative">
-              <CityAutocomplete
-                value=""
-                onChange={handleCitySelect}
-                onAddCity={handleAddCity}
-                placeholder={city ? "+ Add City" : "Select City"}
-                inputClassName="h-9 text-xs bg-gray-50 border-gray-200 rounded-lg"
-                align="right"
-                dropdownClassName="w-48 sm:w-52"
-              />
-            </div>
-
-            {(search || city || selectedTrade !== "All Trades" || minRating > 0 || minExperience > 0) && (
-              <button
-                onClick={clearAllFilters}
-                className="text-xs text-blue-600 font-semibold hover:underline px-2"
-              >
-                Reset
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
 
       {/* ── Main Content with Dropdown Filters ("Dropbox") & Full Width Listings ── */}
-      <div ref={listTopRef} className="bg-[#f8f9fa] min-h-screen py-8">
+      <div ref={listTopRef} className="bg-[#f8f9fa] flex-1 py-8">
         <div className="container max-w-5xl space-y-4">
 
+          {/* Extreme Left to Extreme Right Horizontal Button: Saved Contractors */}
+          <div className="w-full">
+            <button
+              type="button"
+              onClick={() => navigate("/saved-contractors")}
+              className="w-full py-3.5 px-5 rounded-xl font-medium text-sm transition-all flex items-center justify-center gap-2.5 cursor-pointer bg-[#242424] hover:bg-[#1a1a1a] text-white shadow-xs"
+            >
+              <Bookmark className="h-4 w-4 fill-white text-white" />
+              <span className="font-semibold text-sm tracking-wide">
+                Saved Contractors
+              </span>
+            </button>
+          </div>
+
           {/* Header Bar with Dropdown Filters */}
-          <div className="bg-white rounded-xl p-4 border border-gray-200 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+          <div className="bg-white rounded-xl p-4 border border-gray-200 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div>
               <h2 className="font-display text-lg font-bold text-gray-900">
                 {filtered.length} Contractors Found
@@ -534,131 +939,52 @@ const Contractors = () => {
               </p>
             </div>
 
-            {/* Filter Dropdowns */}
-            <div className="flex flex-wrap items-center gap-2 text-xs w-full md:w-auto">
-              {/* Comprehensive Filter Popover / Dropbox */}
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button variant="outline" size="sm" className="h-9 gap-1.5 font-bold text-xs bg-white border-gray-300 hover:bg-gray-50">
-                    <SlidersHorizontal className="h-3.5 w-3.5 text-gray-600" />
-                    <span>Filters</span>
-                    {(selectedTrade !== "All Trades" || minRating > 0 || minExperience > 0) && (
-                      <Badge variant="secondary" className="h-5 px-1.5 text-[10px] bg-primary/15 text-primary font-bold ml-1">
-                        {[
-                          selectedTrade !== "All Trades",
-                          minRating > 0,
-                          minExperience > 0,
-                        ].filter(Boolean).length}
-                      </Badge>
-                    )}
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-80 p-4 space-y-4 z-[120]" align="end">
-                  <div className="flex items-center justify-between pb-2 border-b border-gray-100">
-                    <h4 className="font-bold text-sm text-gray-900 flex items-center gap-1.5">
-                      <Filter className="h-4 w-4 text-primary" /> Filter Contractors
-                    </h4>
-                    <button onClick={clearAllFilters} className="text-xs text-blue-600 hover:underline font-semibold">
-                      Clear all
-                    </button>
-                  </div>
-
-                  {/* Trade */}
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-gray-700">Trade</label>
-                    <Select value={selectedTrade} onValueChange={setSelectedTrade}>
-                      <SelectTrigger className="h-9 text-xs">
-                        <SelectValue placeholder="All Trades" />
-                      </SelectTrigger>
-                      <SelectContent className="z-[130]">
-                        <SelectItem value="All Trades">All Trades</SelectItem>
-                        {trades.map((t) => (
-                          <SelectItem key={t} value={t}>{t}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  {/* Rating */}
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-gray-700">Rating</label>
-                    <Select
-                      value={minRating === 0 ? "any" : String(minRating)}
-                      onValueChange={(v) => setMinRating(v === "any" ? 0 : parseFloat(v))}
-                    >
-                      <SelectTrigger className="h-9 text-xs">
-                        <SelectValue placeholder="Any Rating" />
-                      </SelectTrigger>
-                      <SelectContent className="z-[130]">
-                        <SelectItem value="any">Any Rating</SelectItem>
-                        <SelectItem value="4.5">★ 4.5 & above</SelectItem>
-                        <SelectItem value="4.0">★ 4.0 & above</SelectItem>
-                        <SelectItem value="3.5">★ 3.5 & above</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  {/* Experience */}
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-gray-700">Experience</label>
-                    <Select
-                      value={minExperience === 0 ? "any" : String(minExperience)}
-                      onValueChange={(v) => setMinExperience(v === "any" ? 0 : parseInt(v))}
-                    >
-                      <SelectTrigger className="h-9 text-xs">
-                        <SelectValue placeholder="Any Experience" />
-                      </SelectTrigger>
-                      <SelectContent className="z-[130]">
-                        <SelectItem value="any">Any Experience</SelectItem>
-                        <SelectItem value="10">10+ Years</SelectItem>
-                        <SelectItem value="5">5+ Years</SelectItem>
-                        <SelectItem value="2">2+ Years</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </PopoverContent>
-              </Popover>
-
-              {/* Quick Inline Trade Select */}
-              <Select value={selectedTrade} onValueChange={setSelectedTrade}>
-                <SelectTrigger className="h-9 w-32 sm:w-36 text-xs bg-white border-gray-300">
-                  <SelectValue placeholder="All Trades" />
-                </SelectTrigger>
-                <SelectContent className="z-[110]">
-                  <SelectItem value="All Trades">All Trades</SelectItem>
-                  {trades.map((t) => (
-                    <SelectItem key={t} value={t}>{t}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
-              {/* Quick Inline Rating Select */}
-              <Select
-                value={minRating === 0 ? "any" : String(minRating)}
-                onValueChange={(v) => setMinRating(v === "any" ? 0 : parseFloat(v))}
-              >
-                <SelectTrigger className="h-9 w-28 sm:w-32 text-xs bg-white border-gray-300">
-                  <SelectValue placeholder="Rating" />
-                </SelectTrigger>
-                <SelectContent className="z-[110]">
-                  <SelectItem value="any">All Ratings</SelectItem>
-                  <SelectItem value="4.5">★ 4.5+</SelectItem>
-                  <SelectItem value="4.0">★ 4.0+</SelectItem>
-                  <SelectItem value="3.5">★ 3.5+</SelectItem>
-                </SelectContent>
-              </Select>
-
-              {/* Sort by Dropdown */}
-              <div className="flex items-center gap-1.5 ml-auto">
-                <span className="text-gray-500 font-medium hidden sm:inline">Sort:</span>
-                <Select value={sortBy} onValueChange={setSortBy}>
-                  <SelectTrigger className="h-9 w-32 sm:w-36 text-xs bg-white border-gray-300">
-                    <SelectValue placeholder="Top Rated" />
+            {/* Filter Dropdowns - Rating & Sort Side-by-Side */}
+            <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 sm:gap-2.5 w-full sm:w-auto">
+              {/* 1. Rating Box */}
+              <div className="w-full sm:w-40">
+                <Select
+                  value={minRating === 0 ? "any" : String(minRating)}
+                  onValueChange={(v) => setMinRating(v === "any" ? 0 : parseFloat(v))}
+                >
+                  <SelectTrigger className="h-10 w-full text-sm bg-white border-gray-200 text-gray-800 rounded-lg shadow-none font-semibold cursor-pointer">
+                    <SelectValue placeholder="Rating" />
                   </SelectTrigger>
-                  <SelectContent className="z-[110]">
-                    <SelectItem value="top-rated">Top Rated</SelectItem>
-                    <SelectItem value="experience">Experience</SelectItem>
-                    <SelectItem value="projects">Most Projects</SelectItem>
+                  <SelectContent
+                    position="popper"
+                    side="bottom"
+                    avoidCollisions={false}
+                    sideOffset={6}
+                    align="start"
+                    className="z-[110] max-h-60 overflow-y-auto"
+                  >
+                    <SelectItem value="any" className="text-sm font-medium py-2">All Ratings</SelectItem>
+                    <SelectItem value="4.5" className="text-sm font-medium py-2">★ 4.5+</SelectItem>
+                    <SelectItem value="4.0" className="text-sm font-medium py-2">★ 4.0+</SelectItem>
+                    <SelectItem value="3.5" className="text-sm font-medium py-2">★ 3.5+</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* 2. Sort Box */}
+              <div className="w-full sm:w-44">
+                <Select value={sortBy} onValueChange={setSortBy}>
+                  <SelectTrigger className="h-10 w-full text-sm bg-white border-gray-200 text-gray-800 rounded-lg shadow-none font-semibold cursor-pointer">
+                    <SelectValue placeholder="Sort: Top Rated" />
+                  </SelectTrigger>
+                  <SelectContent
+                    position="popper"
+                    side="bottom"
+                    avoidCollisions={false}
+                    sideOffset={6}
+                    align="start"
+                    className="z-[110] max-h-60 overflow-y-auto"
+                  >
+                    <SelectItem value="top-rated" className="text-sm font-medium py-2">Top Rated</SelectItem>
+                    <SelectItem value="location-asc" className="text-sm font-medium py-2">Location (A to Z)</SelectItem>
+                    <SelectItem value="location-desc" className="text-sm font-medium py-2">Location (Z to A)</SelectItem>
+                    <SelectItem value="experience" className="text-sm font-medium py-2">Experience</SelectItem>
+                    <SelectItem value="projects" className="text-sm font-medium py-2">Most Projects</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -666,13 +992,29 @@ const Contractors = () => {
           </div>
 
           {/* Active Filter Badges */}
-          {(selectedTrade !== "All Trades" || minRating > 0 || minExperience > 0) && (
+          {(selectedTrade !== "All Trades" || minRating > 0 || minExperience > 0 || Boolean(search) || Boolean(city)) && (
             <div className="flex flex-wrap items-center gap-2 text-xs pt-0.5">
               <span className="text-gray-500 font-medium">Active filters:</span>
+              {search && (
+                <Badge variant="secondary" className="gap-1 bg-white border border-gray-200 text-gray-800 font-semibold py-1">
+                  Search: "{search}"
+                  <button onClick={() => setSearch("")} className="hover:text-red-600 ml-1 cursor-pointer">
+                    <X className="h-3 w-3" />
+                  </button>
+                </Badge>
+              )}
               {selectedTrade !== "All Trades" && (
                 <Badge variant="secondary" className="gap-1 bg-white border border-gray-200 text-gray-800 font-semibold py-1">
                   Trade: {selectedTrade}
-                  <button onClick={() => setSelectedTrade("All Trades")} className="hover:text-red-600 ml-1">
+                  <button onClick={() => setSelectedTrade("All Trades")} className="hover:text-red-600 ml-1 cursor-pointer">
+                    <X className="h-3 w-3" />
+                  </button>
+                </Badge>
+              )}
+              {city && (
+                <Badge variant="secondary" className="gap-1 bg-white border border-gray-200 text-gray-800 font-semibold py-1">
+                  Location: {city}
+                  <button onClick={() => setCity("")} className="hover:text-red-600 ml-1 cursor-pointer">
                     <X className="h-3 w-3" />
                   </button>
                 </Badge>
@@ -680,7 +1022,7 @@ const Contractors = () => {
               {minRating > 0 && (
                 <Badge variant="secondary" className="gap-1 bg-white border border-gray-200 text-gray-800 font-semibold py-1">
                   Rating: ★ {minRating}+
-                  <button onClick={() => setMinRating(0)} className="hover:text-red-600 ml-1">
+                  <button onClick={() => setMinRating(0)} className="hover:text-red-600 ml-1 cursor-pointer">
                     <X className="h-3 w-3" />
                   </button>
                 </Badge>
@@ -688,14 +1030,14 @@ const Contractors = () => {
               {minExperience > 0 && (
                 <Badge variant="secondary" className="gap-1 bg-white border border-gray-200 text-gray-800 font-semibold py-1">
                   Experience: {minExperience}+ yrs
-                  <button onClick={() => setMinExperience(0)} className="hover:text-red-600 ml-1">
+                  <button onClick={() => setMinExperience(0)} className="hover:text-red-600 ml-1 cursor-pointer">
                     <X className="h-3 w-3" />
                   </button>
                 </Badge>
               )}
               <button
                 onClick={clearAllFilters}
-                className="text-xs text-blue-600 hover:underline font-semibold ml-1"
+                className="text-xs text-blue-600 hover:underline font-semibold ml-1 cursor-pointer"
               >
                 Reset all
               </button>
@@ -704,14 +1046,14 @@ const Contractors = () => {
 
           {/* Listings */}
           {isLoading ? (
-            <Loading message="Loading verified contractors..." className="py-20" />
+            <Loading message="Loading..." className="py-20" />
           ) : filtered.length === 0 ? (
             <div className="bg-white rounded-xl p-12 text-center border border-gray-200 space-y-3">
               <p className="text-base text-gray-500 font-medium">No contractors found matching your selected filters.</p>
               <Button
                 variant="outline"
                 onClick={clearAllFilters}
-                className="font-bold text-xs"
+                className="font-bold text-xs cursor-pointer"
               >
                 Clear All Filters
               </Button>
@@ -726,9 +1068,11 @@ const Contractors = () => {
                   {/* Left Side: Thumbnail Photo + Details (Trade, Name, Experience, Location, Reviews) */}
                   <div className="flex flex-col sm:flex-row gap-4 sm:gap-5 items-start sm:items-center flex-1 min-w-0 w-full">
                     {/* Title Card DP Thumbnail - Clickable Link to Profile */}
-                    <Link
-                      to={`/contractor/${c.id}`}
-                      className="relative block w-full sm:w-48 h-44 rounded-xl overflow-hidden bg-slate-900 shrink-0 border border-gray-100 group cursor-pointer flex items-center justify-center shadow-xs"
+                    <div
+                      onClick={() => navigate(`/contractor/${c.id}`)}
+                      className="relative block w-full sm:w-48 h-44 rounded-xl overflow-hidden bg-slate-900 shrink-0 border border-gray-100 group cursor-pointer flex items-center justify-center shadow-xs select-none"
+                      role="link"
+                      tabIndex={0}
                     >
                       {c.avatarImage ? (
                         <img
@@ -736,7 +1080,7 @@ const Contractors = () => {
                           alt={c.name}
                           loading="lazy"
                           decoding="async"
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 pointer-events-none"
                           onError={(e) => {
                             (e.currentTarget as HTMLElement).style.display = 'none';
                             const fallback = e.currentTarget.parentElement?.querySelector('.avatar-fallback') as HTMLElement;
@@ -744,7 +1088,7 @@ const Contractors = () => {
                           }}
                         />
                       ) : null}
-                      <div className={`w-full h-full bg-gradient-to-br from-slate-800 via-slate-900 to-black flex flex-col items-center justify-center text-white select-none group-hover:scale-105 transition-transform duration-300 p-4 text-center ${c.avatarImage ? 'hidden avatar-fallback' : 'flex'}`}>
+                      <div className={`w-full h-full bg-gradient-to-br from-slate-800 via-slate-900 to-black flex flex-col items-center justify-center text-white select-none group-hover:scale-105 transition-transform duration-300 p-4 text-center pointer-events-none ${c.avatarImage ? 'hidden avatar-fallback' : 'flex'}`}>
                         <span className="font-display font-black text-5xl text-white/95 drop-shadow-md">
                           {(c.name || "C").charAt(0).toUpperCase()}
                         </span>
@@ -752,19 +1096,45 @@ const Contractors = () => {
                           {c.trade}
                         </span>
                       </div>
-                    </Link>
+                    </div>
 
                     {/* Details strictly: Name first, then Role (Trade), Experience, Location, Reviews */}
-                    <div className="space-y-2 flex-1 min-w-0">
-                      {/* Business Name & Verified Pro Badge */}
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <h3 className="font-display text-lg font-bold text-gray-900 hover:text-gray-700 transition-colors">
-                          <Link to={`/contractor/${c.id}`}>{c.name}</Link>
-                        </h3>
-                        {c.verified && (
-                          <span className="inline-flex items-center justify-center text-black" title="Verified">
-                            <CheckCircle className="h-4 w-4 fill-black text-white" />
-                          </span>
+                    <div className="space-y-2 flex-1 min-w-0 w-full">
+                      {/* Business Name Row: Name on left, Save symbol on extreme right */}
+                      <div className="flex items-center justify-between gap-3 w-full">
+                        <div className="flex items-center gap-2 flex-wrap min-w-0 flex-1">
+                          <h3 
+                            onClick={() => navigate(`/contractor/${c.id}`)}
+                            className="font-display text-base sm:text-lg font-bold text-gray-900 hover:text-black transition-colors cursor-pointer select-none"
+                          >
+                            <Link to={`/contractor/${c.id}`} className="hover:underline">
+                              {c.name}
+                            </Link>
+                          </h3>
+                          {c.verified && (
+                            <span className="inline-flex items-center justify-center text-black shrink-0" title="Verified">
+                              <CheckCircle className="h-4 w-4 fill-black text-white" />
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Save Option (Bookmark symbol) on extreme right on line of the name of contractor */}
+                        {role !== "contractor" && (
+                          <button
+                            type="button"
+                            onClick={(e) => handleToggleSaveContractor(e, c)}
+                            className="p-1.5 -mr-1 rounded-lg hover:bg-neutral-100 text-neutral-400 hover:text-black transition-all cursor-pointer flex items-center justify-center shrink-0 ml-auto"
+                            title={savedContractorIds.has(String(c.id)) ? "Remove from saved" : "Save contractor"}
+                            aria-label={savedContractorIds.has(String(c.id)) ? "Remove from saved" : "Save contractor"}
+                          >
+                            <Bookmark
+                              className={`h-5 w-5 transition-all active:scale-90 ${
+                                savedContractorIds.has(String(c.id))
+                                  ? "fill-black text-black"
+                                  : "text-neutral-400 group-hover:text-black"
+                              }`}
+                            />
+                          </button>
                         )}
                       </div>
 
@@ -785,9 +1155,17 @@ const Contractors = () => {
                         <span className="truncate">{c.location}</span>
                       </div>
 
+                      {/* Languages Known */}
+                      {c.languages && c.languages.length > 0 && (
+                        <div className="flex items-center gap-1.5 text-xs text-gray-500">
+                          <Globe className="h-3.5 w-3.5 text-gray-400 shrink-0" />
+                          <span className="truncate">{c.languages.join(", ")}</span>
+                        </div>
+                      )}
+
                       {/* Reviews / Rating */}
                       <div className="flex items-center gap-1.5 text-xs font-bold text-gray-900 pt-0.5">
-                        <Star className="h-4 w-4 fill-amber-400 text-amber-400" />
+                        <Star className="h-4 w-4 fill-black text-black" />
                         <span>{c.rating}</span>
                         <span className="text-gray-400 font-normal">({c.reviewCount} reviews)</span>
                       </div>
@@ -817,8 +1195,8 @@ const Contractors = () => {
                     </div>
                   </div>
 
-                  {/* Right Side: View Profile + Contact Buttons */}
-                  <div className="w-full md:w-44 shrink-0 flex flex-col gap-2 justify-center self-stretch border-t md:border-t-0 md:border-l border-gray-100 pt-3 md:pt-0 md:pl-5">
+                  {/* Right Side: View Profile + Contact Buttons (Hidden on mobile for homeowner accounts) */}
+                  <div className={`${role !== "contractor" ? "hidden md:flex" : "flex"} w-full md:w-44 shrink-0 flex-col gap-2 justify-center self-stretch border-t md:border-t-0 md:border-l border-gray-100 pt-3 md:pt-0 md:pl-5`}>
                     <Link to={`/contractor/${c.id}`} className="block w-full">
                       <Button
                         size="sm"

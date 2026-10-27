@@ -1,5 +1,5 @@
 import { useState, useRef } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth, type UserRole } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
-import { Shield, Home, HardHat, Mail, Lock, User, ArrowRight, ArrowLeft, CheckCircle2, Package, Clock, ShieldCheck, Globe, Eye, EyeOff, AlertTriangle } from "lucide-react";
+import { Shield, Home, Mail, Lock, User, ArrowRight, ArrowLeft, CheckCircle2, Package, Clock, ShieldCheck, Globe, Eye, EyeOff, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { useEffect } from "react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -46,18 +46,45 @@ export const validatePasswordStrength = (pwd: string): { isValid: boolean; messa
   return { isValid: true };
 };
 
+
+const getInitialAuthStep = (): AuthStep => {
+  if (typeof window === "undefined") return "login";
+  const searchParams = new URLSearchParams(window.location.search);
+  const hash = window.location.hash || "";
+  const mode = searchParams.get("mode");
+  const modeStep = searchParams.get("step");
+  const type = searchParams.get("type");
+
+  if (
+    mode === "reset-password" ||
+    modeStep === "reset-password" ||
+    type === "recovery" ||
+    hash.includes("type=recovery")
+  ) {
+    return "reset-password";
+  }
+  if (mode === "signup" || modeStep === "signup-role" || modeStep === "signup") {
+    return "signup-role";
+  }
+  return "login";
+};
+
 const Auth = () => {
-  const [step, setStep] = useState<AuthStep>("login");
+  const [step, setStep] = useState<AuthStep>(getInitialAuthStep);
   const [selectedRole, setSelectedRole] = useState<SelectedRole>(null);
   const [email, setEmail] = useState("");
   // Signup method: phone or email
   const [signupMethod, setSignupMethod] = useState<"phone" | "email">("phone");
   const [signupPhone, setSignupPhone] = useState("");
-  const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [signupPassword, setSignupPassword] = useState("");
+  const [signupConfirmPassword, setSignupConfirmPassword] = useState("");
+  const [resetPasswordVal, setResetPasswordVal] = useState("");
+  const [resetConfirmPasswordVal, setResetConfirmPasswordVal] = useState("");
   const [fullName, setFullName] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [showSignupPassword, setShowSignupPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [accountExistsError, setAccountExistsError] = useState(false);
   const [acceptedTermsOnForm, setAcceptedTermsOnForm] = useState(false);
@@ -71,14 +98,8 @@ const Auth = () => {
   const [otpError, setOtpError] = useState("");
   const [verifiedCode, setVerifiedCode] = useState("");
 
-  // Login States: OTP (default) or Password
-  const [loginMethod, setLoginMethod] = useState<"password" | "otp">("otp");
+  // Login State (Password Login)
   const [loginIdentifier, setLoginIdentifier] = useState("");
-  const [loginPhone, setLoginPhone] = useState("");
-  const [phoneOtp, setPhoneOtp] = useState("");
-  const [isPhoneOtpSent, setIsPhoneOtpSent] = useState(false);
-  const [isSendingPhoneOtp, setIsSendingPhoneOtp] = useState(false);
-  const [phoneOtpTimer, setPhoneOtpTimer] = useState(60);
   const [visibleOtp, setVisibleOtp] = useState<string>(""); // kept for internal matching, NOT shown on screen
 
   // Dedicated Forgot Password States
@@ -97,9 +118,11 @@ const Auth = () => {
 
   // Prevents redirect during email OTP verification flow
   const isSigningUpRef = useRef(false);
+  const isResettingPasswordRef = useRef(getInitialAuthStep() === "reset-password");
 
   const { signIn, signUp, setUserRole, resetPassword, updatePassword, setAuthenticatedUser, authEvent, user, role, loading } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   
   useEffect(() => {
     let timer: NodeJS.Timeout;
@@ -111,15 +134,6 @@ const Auth = () => {
     return () => clearInterval(timer);
   }, [step, otpTimer]);
 
-  useEffect(() => {
-    let timer: NodeJS.Timeout;
-    if (isPhoneOtpSent && phoneOtpTimer > 0) {
-      timer = setInterval(() => {
-        setPhoneOtpTimer((prev) => prev - 1);
-      }, 1000);
-    }
-    return () => clearInterval(timer);
-  }, [isPhoneOtpSent, phoneOtpTimer]);
 
   useEffect(() => {
     let timer: NodeJS.Timeout;
@@ -131,58 +145,82 @@ const Auth = () => {
     return () => clearInterval(timer);
   }, [step, forgotPasswordTimer]);
 
+  // Listen to Supabase PASSWORD_RECOVERY event
+  useEffect(() => {
+    if (authEvent === "PASSWORD_RECOVERY") {
+      isResettingPasswordRef.current = true;
+      setStep("reset-password");
+      toast.info("Please set your new password.");
+    }
+  }, [authEvent]);
+
   useEffect(() => {
     // Check mode or step from query parameters
     const searchParams = new URLSearchParams(window.location.search);
+    const hash = window.location.hash || "";
     const mode = searchParams.get("mode");
     const modeStep = searchParams.get("step");
+    const type = searchParams.get("type");
 
-    if (mode === "signup" || modeStep === "signup-role" || modeStep === "signup") {
+    if (
+      mode === "reset-password" ||
+      modeStep === "reset-password" ||
+      type === "recovery" ||
+      hash.includes("type=recovery")
+    ) {
+      isResettingPasswordRef.current = true;
+      setStep("reset-password");
+      toast.info("Please set your new password.");
+    } else if (mode === "signup" || modeStep === "signup-role" || modeStep === "signup") {
       setStep("signup-role");
     } else if (mode === "login" || modeStep === "login") {
       setStep("login");
     }
 
     // Check if we just landed from a verification email
-    const hash = window.location.hash;
-    
-    // Some Supabase configurations redirect with type=signup in the fragment or query
-    const isVerification = hash.includes("type=signup") || 
-                           searchParams.get("type") === "signup" || 
-                           hash.includes("type=recovery") || 
-                           searchParams.get("type") === "recovery";
-    
-    if (isVerification) {
-      if (hash.includes("type=recovery") || searchParams.get("type") === "recovery") {
-        setStep("reset-password");
-        toast.info("Please set your new password.");
-      } else {
-        toast.success("Verification successful! You can now sign in.");
-        setStep("login");
-      }
+    if (hash.includes("type=signup") || searchParams.get("type") === "signup") {
+      toast.success("Verification successful! You can now sign in.");
+      setStep("login");
     }
   }, []);
 
   useEffect(() => {
-    // If user is already authenticated and not currently resetting password or signing up, redirect to dashboard
-    if (user && !loading && !isSigningUpRef.current && step !== "reset-password" && !step.startsWith("forgot-password") && step !== "otp-verify" && step !== "signup-password") {
+    const searchParams = new URLSearchParams(window.location.search);
+    const hash = window.location.hash || "";
+    const isRecoveryContext =
+      searchParams.get("mode") === "reset-password" ||
+      searchParams.get("step") === "reset-password" ||
+      searchParams.get("type") === "recovery" ||
+      hash.includes("type=recovery") ||
+      isResettingPasswordRef.current ||
+      step === "reset-password" ||
+      step.startsWith("forgot-password") ||
+      step === "otp-verify" ||
+      step === "signup-password" ||
+      isSigningUpRef.current ||
+      authEvent === "PASSWORD_RECOVERY";
+
+    // If user is currently resetting password or in signup/otp flow, DO NOT REDIRECT
+    if (isRecoveryContext) {
+      return;
+    }
+
+    // If user is already authenticated and not in recovery/signup flow, redirect to dashboard
+    if (user && !loading) {
       if (role === "contractor") {
         const isCompleted = Boolean(
-          user.user_metadata?.onboarding_completed || 
-          localStorage.getItem(`screww_onboarding_completed_${user.id}`) === "true" ||
-          localStorage.getItem(`screww_contractor_profile_${user.id}`)
+          user.user_metadata?.onboarding_completed === true || 
+          localStorage.getItem(`screww_onboarding_completed_${user.id}`) === "true"
         );
-        if (isCompleted) {
-          localStorage.setItem(`screww_onboarding_completed_${user.id}`, "true");
-        }
         navigate(isCompleted ? "/dashboard" : "/onboarding", { replace: true });
       } else if (role === "admin") {
         navigate("/admin", { replace: true });
       } else {
-        navigate("/homeowner-dashboard", { replace: true });
+        const redirectParam = searchParams.get("redirect") || searchParams.get("returnUrl");
+        navigate(redirectParam && !redirectParam.includes("auth") ? redirectParam : "/", { replace: true });
       }
     }
-  }, [user, role, loading, navigate, step]);
+  }, [user, role, loading, navigate, step, authEvent]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -250,7 +288,7 @@ const Auth = () => {
       }
     }
 
-    const { error, role: resolvedRole } = await signIn(targetEmail, password);
+    const { error, role: resolvedRole } = await signIn(targetEmail, loginPassword);
     setIsLoading(false);
     if (error) {
       if (error.message?.includes("Invalid login credentials") || (error as any).code === "invalid_credentials") {
@@ -276,157 +314,21 @@ const Auth = () => {
           .maybeSingle();
         
         const isCompleted = Boolean(
-          contractorProfile?.onboarding_completed ||
-          authedUser?.user_metadata?.onboarding_completed || 
-          localStorage.getItem(`screww_onboarding_completed_${authedUser?.id}`) === "true" ||
-          (authedUser?.id ? localStorage.getItem(`screww_contractor_profile_${authedUser.id}`) : false)
+          contractorProfile?.onboarding_completed === true ||
+          authedUser?.user_metadata?.onboarding_completed === true || 
+          localStorage.getItem(`screww_onboarding_completed_${authedUser?.id}`) === "true"
         );
         if (isCompleted && authedUser?.id) {
           localStorage.setItem(`screww_onboarding_completed_${authedUser.id}`, "true");
         }
 
-        navigate(isCompleted ? "/projects?tab=browse" : "/onboarding");
+        navigate(isCompleted ? "/dashboard" : "/onboarding");
       } else if (resolvedRole === "admin") {
         navigate("/admin");
       } else {
-        navigate("/homeowner-dashboard");
+        const redirectParam = searchParams.get("redirect") || searchParams.get("returnUrl");
+        navigate(redirectParam && !redirectParam.includes("auth") ? redirectParam : "/");
       }
-    }
-  };
-
-  const handleSendPhoneOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanDigits = loginPhone.replace(/\D/g, "").slice(-10);
-    if (cleanDigits.length !== 10) {
-      toast.error("Please enter a valid 10-digit mobile number.");
-      return;
-    }
-
-    setNotRegisteredError(null);
-    setIsSendingPhoneOtp(true);
-
-    // Verify whether account exists in database before sending OTP
-    try {
-      const { data: matchedProfiles } = await supabase
-        .from("profiles")
-        .select("id, phone")
-        .or(`phone.eq.${cleanDigits},phone.eq.+91${cleanDigits}`)
-        .limit(1);
-
-      if (!matchedProfiles || matchedProfiles.length === 0) {
-        setIsSendingPhoneOtp(false);
-        setNotRegisteredError(`No account registered with +91 ${cleanDigits}. Please sign up to create your SCREWW account.`);
-        return;
-      }
-    } catch (e) {
-      console.error("Error verifying account existence:", e);
-    }
-
-    try {
-      const res = await sendOtp(cleanDigits);
-      if (res.success) {
-        setIsPhoneOtpSent(true);
-        setVisibleOtp(res.otp);
-        setPhoneOtpTimer(60);
-        toast.success("OTP sent! Please check your messages.", { duration: 10000 });
-      } else {
-        toast.error(res.message || "Failed to send OTP.");
-      }
-    } catch (err: any) {
-      console.error("Error sending phone OTP:", err);
-      toast.error("Network error while sending OTP.");
-    } finally {
-      setIsSendingPhoneOtp(false);
-    }
-  };
-
-  const handleVerifyPhoneLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanDigits = loginPhone.replace(/\D/g, "").slice(-10);
-    const cleanOtp = phoneOtp.trim();
-
-    if (cleanOtp.length < 4) {
-      toast.error("Please enter the verification OTP code.");
-      return;
-    }
-
-    setIsLoading(true);
-    setNotRegisteredError(null);
-
-    try {
-      const result = verifyOtp(cleanDigits, cleanOtp);
-      if (!result.success) {
-        toast.error(result.message);
-        setIsLoading(false);
-        return;
-      }
-
-      // Query profiles table for user with matching phone (ordered by newest)
-      const { data: matchedProfiles } = await supabase
-        .from("profiles")
-        .select("id, full_name, email, phone")
-        .or(`phone.eq.${cleanDigits},phone.eq.+91${cleanDigits}`)
-        .order("created_at", { ascending: false });
-
-      let profileUser = matchedProfiles && matchedProfiles.length > 0 ? matchedProfiles[0] : null;
-
-      if (!profileUser) {
-        setIsLoading(false);
-        setNotRegisteredError(`No account registered with +91 ${cleanDigits}. Please sign up to create your SCREWW account.`);
-        return;
-      }
-
-      toast.success("Phone verified successfully!");
-
-      // Check across candidate profile IDs matching this phone number for contractor profile
-      const candidateIds = matchedProfiles?.map((p) => p.id) || [profileUser.id];
-      const { data: contractorProfiles } = await supabase
-        .from("contractor_profiles")
-        .select("id, user_id, onboarding_completed")
-        .in("user_id", candidateIds)
-        .limit(1);
-
-      const contractorProfile = contractorProfiles?.[0];
-      const isContractorUser = Boolean(contractorProfile);
-      if (contractorProfile) {
-        const matched = matchedProfiles?.find((p) => p.id === contractorProfile.user_id);
-        if (matched) {
-          profileUser = matched;
-        }
-      }
-
-      const resolvedRole: UserRole = isContractorUser ? "contractor" : "homeowner";
-      const customUser = {
-        id: profileUser.id,
-        email: profileUser.email || `${cleanDigits}@screww.in`,
-        user_metadata: {
-          full_name: profileUser.full_name,
-          phone: cleanDigits,
-          role: resolvedRole
-        },
-        aud: "authenticated",
-        created_at: new Date().toISOString()
-      };
-      setAuthenticatedUser(customUser, resolvedRole);
-
-      if (resolvedRole === "contractor") {
-        const isCompleted = Boolean(
-          contractorProfile?.onboarding_completed || 
-          localStorage.getItem(`screww_onboarding_completed_${profileUser.id}`) === "true" ||
-          localStorage.getItem(`screww_contractor_profile_${profileUser.id}`)
-        );
-        if (isCompleted) {
-          localStorage.setItem(`screww_onboarding_completed_${profileUser.id}`, "true");
-        }
-        navigate(isCompleted ? "/projects?tab=browse" : "/onboarding");
-      } else {
-        navigate("/homeowner-dashboard");
-      }
-    } catch (err: any) {
-      console.error("Phone verification error:", err);
-      toast.error("Error verifying OTP. Please try again.");
-    } finally {
-      setIsLoading(false);
     }
   };
 
@@ -443,6 +345,8 @@ const Auth = () => {
     setForgotPasswordOtp("");
     setVisibleOtp("");
     setForgotPasswordError(null);
+    setResetPasswordVal("");
+    setResetConfirmPasswordVal("");
     setStep("forgot-password-input");
   };
 
@@ -521,12 +425,15 @@ const Auth = () => {
       }
 
       try {
-        const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail);
+        const resetUrl = `${window.location.origin}/auth?mode=reset-password`;
+        const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+          redirectTo: resetUrl,
+        });
         setIsLoading(false);
         if (error) {
           toast.error(error.message || "Could not send reset instructions.");
         } else {
-          toast.success("Password reset instructions sent to your email!");
+          toast.success("Password reset link sent! Please check your email inbox.", { duration: 8000 });
           setStep("login");
         }
       } catch (err: any) {
@@ -550,8 +457,8 @@ const Auth = () => {
     }
 
     toast.success("OTP verified! Please set your new password.");
-    setPassword("");
-    setConfirmPassword("");
+    setResetPasswordVal("");
+    setResetConfirmPasswordVal("");
     setStep("reset-password");
   };
 
@@ -747,6 +654,8 @@ const Auth = () => {
       }
 
       setVerifiedCode(enteredCode);
+      setSignupPassword("");
+      setSignupConfirmPassword("");
       setIsLoading(false);
       toast.success("Mobile number verified successfully! Please set your password.");
       setStep("signup-password");
@@ -755,6 +664,8 @@ const Auth = () => {
 
     // Email OTP Verification
     setVerifiedCode(enteredCode);
+    setSignupPassword("");
+    setSignupConfirmPassword("");
     setIsLoading(false);
     toast.success("Verification code confirmed! Please set your password.");
     setStep("signup-password");
@@ -763,22 +674,22 @@ const Auth = () => {
   const handleCompleteSignupWithPassword = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!password) {
+    if (!signupPassword) {
       toast.error("Please enter a Password *");
       return;
     }
 
-    if (!confirmPassword) {
+    if (!signupConfirmPassword) {
       toast.error("Please re-enter your Password to confirm *");
       return;
     }
 
-    if (password !== confirmPassword) {
+    if (signupPassword !== signupConfirmPassword) {
       toast.error("Passwords do not match. Please check and try again.");
       return;
     }
 
-    const pwdCheck = validatePasswordStrength(password);
+    const pwdCheck = validatePasswordStrength(signupPassword);
     if (!pwdCheck.isValid) {
       toast.error(pwdCheck.message);
       return;
@@ -808,7 +719,7 @@ const Auth = () => {
       // Create user via signUp
       const { data: authData, error: signUpError } = await (supabase.auth as any).signUp({
         email: authEmail,
-        password,
+        password: signupPassword,
         options: { data: metadata },
       });
 
@@ -881,7 +792,7 @@ const Auth = () => {
     }
 
     const { data, error } = await supabase.functions.invoke("send-email-otp", {
-      body: { action: "verify", email: cleanEmail, otp: verifiedCode, password, metadata },
+      body: { action: "verify", email: cleanEmail, otp: verifiedCode, password: signupPassword, metadata },
     });
 
     if (error || data?.error) {
@@ -902,7 +813,7 @@ const Auth = () => {
     }
 
     // Insert profile/contractor data before signing in so role is resolved correctly
-    const { data: { user: newUser } } = await (supabase.auth as any).signInWithPassword({ email: cleanEmail, password });
+    const { data: { user: newUser } } = await (supabase.auth as any).signInWithPassword({ email: cleanEmail, password: signupPassword });
     if (newUser?.id) {
       await supabase.from("profiles").upsert({
         id: newUser.id,
@@ -927,7 +838,7 @@ const Auth = () => {
     toast.success("Account created! Signing you in...");
     isSigningUpRef.current = false;
 
-    const { error: signInError, role: signedInRole } = await signIn(cleanEmail, password);
+    const { error: signInError, role: signedInRole } = await signIn(cleanEmail, signupPassword);
     setIsLoading(false);
 
     if (signInError) {
@@ -991,17 +902,17 @@ const Auth = () => {
 
   const handleUpdatePassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!password || !confirmPassword) {
+    if (!resetPasswordVal || !resetConfirmPasswordVal) {
       toast.error("Please fill in both password fields.");
       return;
     }
 
-    if (password !== confirmPassword) {
+    if (resetPasswordVal !== resetConfirmPasswordVal) {
       toast.error("Passwords do not match. Please check and try again.");
       return;
     }
 
-    const pwdCheck = validatePasswordStrength(password);
+    const pwdCheck = validatePasswordStrength(resetPasswordVal);
     if (!pwdCheck.isValid) {
       toast.error(pwdCheck.message);
       return;
@@ -1019,7 +930,7 @@ const Auth = () => {
           "reset_user_password_by_identifier",
           {
             _identifier: targetIdentifier,
-            _new_password: password,
+            _new_password: resetPasswordVal,
           }
         );
         if (!rpcError && rpcResult === true) {
@@ -1032,12 +943,13 @@ const Auth = () => {
 
     // 2. If user landed from email recovery link or has active session, call Supabase updateUser
     try {
-      const { data: sessionData } = await supabase.auth.getSession();
-      if (sessionData?.session) {
-        const { error: updateErr } = await updatePassword(password);
-        if (!updateErr) {
-          resetSuccess = true;
-        }
+      const { data: updateData, error: updateErr } = await (supabase.auth as any).updateUser({ password: resetPasswordVal });
+      if (!updateErr && updateData?.user) {
+        resetSuccess = true;
+      } else if (!updateErr) {
+        resetSuccess = true;
+      } else {
+        console.warn("Session update password error:", updateErr);
       }
     } catch (sessionErr) {
       console.warn("Session update password error:", sessionErr);
@@ -1057,7 +969,7 @@ const Auth = () => {
         }
         if (profileId) {
           const { data: fnData, error: fnError } = await supabase.functions.invoke("update-user-password", {
-            body: { user_id: profileId, new_password: password },
+            body: { user_id: profileId, new_password: resetPasswordVal },
           });
           if (!fnError && !fnData?.error) {
             resetSuccess = true;
@@ -1071,9 +983,25 @@ const Auth = () => {
     setIsLoading(false);
 
     if (resetSuccess) {
-      toast.success("Password updated successfully! Please sign in with your new password.");
-      setPassword("");
-      setConfirmPassword("");
+      isResettingPasswordRef.current = false;
+      // Per user request: Do NOT keep account logged in directly.
+      // Sign out temporary session so they can securely log in with their newly set password.
+      try {
+        await supabase.auth.signOut();
+      } catch (e) {
+        console.warn("SignOut error after password reset:", e);
+      }
+      localStorage.removeItem("screww_custom_user");
+      localStorage.removeItem("screww_cached_role");
+
+      // Clean up the hash/query parameters from the recovery link
+      try {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      } catch {}
+
+      toast.success("Password reset successful! Please log in with your new password.", { duration: 6000 });
+      setResetPasswordVal("");
+      setResetConfirmPasswordVal("");
       setForgotPasswordTargetEmail("");
       setForgotPasswordTargetPhone("");
       setStep("login");
@@ -1082,19 +1010,6 @@ const Auth = () => {
 
     // If both failed and user is unauthenticated
     toast.error("Could not reset password. Please verify your OTP or request a new reset link.");
-    return;
-
-    const { error } = await updatePassword(password);
-    setIsLoading(false);
-    
-    if (error && !error.message?.includes("not authenticated")) {
-      toast.error(error.message);
-    } else {
-      toast.success("Password updated successfully!");
-      setPassword("");
-      setConfirmPassword("");
-      setStep("login");
-    }
   };
 
 
@@ -1177,28 +1092,6 @@ const Auth = () => {
                   <p className="text-muted-foreground mt-1 text-sm">Sign in to your SCREWW account</p>
                 </div>
 
-                {/* Login Method Toggle: OTP (default) vs Password */}
-                <div className="flex rounded-xl bg-muted p-1 mb-6 text-xs font-bold">
-                  <button
-                    type="button"
-                    onClick={() => { setLoginMethod("otp"); setNotRegisteredError(null); }}
-                    className={`flex-1 py-2 rounded-lg transition-all flex items-center justify-center gap-1.5 ${
-                      loginMethod === "otp" ? "bg-white text-gray-900 shadow-xs" : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    <Phone className="h-3.5 w-3.5" /> Sign in with OTP
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { setLoginMethod("password"); setIsPhoneOtpSent(false); setNotRegisteredError(null); }}
-                    className={`flex-1 py-2 rounded-lg transition-all flex items-center justify-center gap-1.5 ${
-                      loginMethod === "password" ? "bg-white text-gray-900 shadow-xs" : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    <Lock className="h-3.5 w-3.5" /> Password Login
-                  </button>
-                </div>
-
                 {notRegisteredError && (
                   <div className="p-4 mb-5 rounded-xl bg-red-50 border-2 border-red-300 text-red-700 text-xs space-y-2.5 animate-in fade-in">
                     <div className="flex items-center gap-2 font-bold text-sm text-red-700">
@@ -1247,158 +1140,71 @@ const Auth = () => {
                   </div>
                 )}
 
-                {loginMethod === "password" ? (
-                  <form onSubmit={handleLogin} className="space-y-4">
-                    <div className="space-y-2">
-                      <Label htmlFor="loginIdentifier">Mobile Number or Email</Label>
-                      <div className="relative">
-                        <User className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-                        <Input
-                          id="loginIdentifier"
-                          type="text"
-                          placeholder="Enter 10-digit mobile or email"
-                          className="pl-10"
-                          value={loginIdentifier}
-                          onChange={(e) => {
-                            setLoginIdentifier(e.target.value);
-                            if (notRegisteredError) setNotRegisteredError(null);
-                            if (passwordError) setPasswordError(null);
-                          }}
-                          required
-                          autoFocus
-                        />
-                      </div>
+                <form onSubmit={handleLogin} className="space-y-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="loginIdentifier">Mobile Number or Email</Label>
+                    <div className="relative">
+                      <User className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+                      <Input
+                        id="loginIdentifier"
+                        type="text"
+                        placeholder="Enter 10-digit mobile or email"
+                        className="pl-10"
+                        value={loginIdentifier}
+                        onChange={(e) => {
+                          setLoginIdentifier(e.target.value);
+                          if (notRegisteredError) setNotRegisteredError(null);
+                          if (passwordError) setPasswordError(null);
+                        }}
+                        required
+                        autoFocus
+                      />
                     </div>
-                    <div className="space-y-2">
-                      <div className="flex justify-between items-center">
-                        <Label htmlFor="password">Password</Label>
-                        <button 
-                          type="button" 
-                          onClick={handleOpenForgotPassword}
-                          className="text-xs text-primary font-medium hover:underline"
-                        >
-                          Forgot Password?
-                        </button>
-                      </div>
-                      <div className="relative">
-                        <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-                          <Input
-                            id="password"
-                            type={showPassword ? "text" : "password"}
-                            placeholder="••••••••"
-                            className="pl-10 pr-10"
-                            value={password}
-                            onChange={(e) => {
-                              setPassword(e.target.value);
-                              if (passwordError) setPasswordError(null);
-                            }}
-                            autoComplete="current-password"
-                            required
-                          />
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword(!showPassword)}
-                          className="absolute right-3 top-3 text-muted-foreground hover:text-foreground transition-colors"
-                          tabIndex={-1}
-                          aria-label={showPassword ? "Hide password" : "Show password"}
-                        >
-                          {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                        </button>
-                      </div>
-                    </div>
-                    <Button type="submit" className="w-full bg-primary text-primary-foreground hover:bg-primary/90 font-semibold" size="lg" disabled={isLoading}>
-                      {isLoading ? "Signing in..." : "Continue"}
-                      <ArrowRight className="ml-2 h-4 w-4" />
-                    </Button>
-                  </form>
-                ) : (
-                  <div className="space-y-4">
-                    {!isPhoneOtpSent ? (
-                      <form onSubmit={handleSendPhoneOtp} className="space-y-4">
-                        <div className="space-y-2">
-                          <Label htmlFor="loginPhone">Mobile Number</Label>
-                          <div className="flex gap-2">
-                            <span className="h-10 px-3 bg-muted rounded-md flex items-center text-sm font-semibold text-gray-600 border border-input">
-                              +91
-                            </span>
-                            <div className="relative flex-1">
-                              <Phone className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-                              <Input
-                                id="loginPhone"
-                                type="tel"
-                                placeholder="Enter mobile number"
-                                className="pl-10"
-                                value={loginPhone}
-                                onChange={(e) => {
-                                  setLoginPhone(e.target.value.replace(/\D/g, "").slice(0, 10));
-                                  if (notRegisteredError) setNotRegisteredError(null);
-                                }}
-                                required
-                                autoFocus
-                              />
-                            </div>
-                          </div>
-                        </div>
-                        <Button type="submit" className="w-full bg-primary text-primary-foreground hover:bg-primary/90 font-semibold" size="lg" disabled={isSendingPhoneOtp || loginPhone.length !== 10}>
-                          {isSendingPhoneOtp ? "Sending OTP..." : "Send Verification OTP"}
-                          <ArrowRight className="ml-2 h-4 w-4" />
-                        </Button>
-                      </form>
-                    ) : (
-                      <form onSubmit={handleVerifyPhoneLogin} className="space-y-4">
-
-
-                        <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-800 flex items-center justify-between">
-                          <span>OTP sent to <strong>+91 {loginPhone}</strong></span>
-                          <button
-                            type="button"
-                            onClick={() => { setIsPhoneOtpSent(false); setPhoneOtp(""); }}
-                            className="text-blue-600 underline font-semibold ml-2"
-                          >
-                            Change
-                          </button>
-                        </div>
-                        <div className="space-y-2">
-                          <Label htmlFor="phoneOtp">Enter 6-Digit OTP</Label>
-                          <div className="relative">
-                            <KeyRound className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-                            <Input
-                              id="phoneOtp"
-                              type="text"
-                              maxLength={6}
-                              placeholder="Enter 6-digit OTP"
-                              className="pl-10 tracking-widest text-center font-bold text-lg"
-                              value={phoneOtp}
-                              onChange={(e) => setPhoneOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                              required
-                              autoFocus
-                            />
-                          </div>
-                        </div>
-
-                        <div className="flex items-center justify-between text-xs text-muted-foreground">
-                          {phoneOtpTimer > 0 ? (
-                            <span>Resend in {phoneOtpTimer}s</span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={handleSendPhoneOtp}
-                              disabled={isSendingPhoneOtp}
-                              className="text-primary font-bold hover:underline"
-                            >
-                              Resend OTP
-                            </button>
-                          )}
-                        </div>
-
-                        <Button type="submit" className="w-full bg-primary text-primary-foreground hover:bg-primary/90 font-semibold" size="lg" disabled={isLoading || phoneOtp.length < 4}>
-                          {isLoading ? "Verifying..." : "Verify & Sign In"}
-                          <ArrowRight className="ml-2 h-4 w-4" />
-                        </Button>
-                      </form>
-                    )}
                   </div>
-                )}
+                  <div className="space-y-2">
+                    <div className="flex justify-between items-center">
+                      <Label htmlFor="password">Password</Label>
+                      <button 
+                        type="button" 
+                        onClick={handleOpenForgotPassword}
+                        className="text-xs text-primary font-medium hover:underline"
+                      >
+                        Forgot Password?
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+                      <Input
+                        id="password"
+                        name="loginPassword"
+                        type={showPassword ? "text" : "password"}
+                        placeholder="••••••••"
+                        className="pl-10 pr-10"
+                        value={loginPassword}
+                        onChange={(e) => {
+                          setLoginPassword(e.target.value);
+                          if (passwordError) setPasswordError(null);
+                        }}
+                        autoComplete="current-password"
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute right-3 top-3 text-muted-foreground hover:text-foreground transition-colors"
+                        tabIndex={-1}
+                        aria-label={showPassword ? "Hide password" : "Show password"}
+                      >
+                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+                  <Button type="submit" className="w-full bg-primary text-primary-foreground hover:bg-primary/90 font-semibold" size="lg" disabled={isLoading}>
+                    {isLoading ? "Signing in..." : "Continue"}
+                    <ArrowRight className="ml-2 h-4 w-4" />
+                  </Button>
+                </form>
+
 
                 <div className="mt-6 flex items-center justify-center rounded-xl bg-muted/40 p-3 border border-border/50 text-center">
                   <span className="text-xs text-muted-foreground font-medium">Verified & Secure Platform — Trusted by homeowners & professionals</span>
@@ -1430,7 +1236,7 @@ const Auth = () => {
                   >
                     <div>
                       <p className="font-display font-bold text-foreground text-base">I want to build my home</p>
-                      <p className="text-xs text-muted-foreground mt-0.5">Find verified contractors, compare estimates & track project</p>
+                      <p className="text-xs text-muted-foreground mt-0.5">Find trusted contractors, compare estimates & track project</p>
                     </div>
                   </button>
 
@@ -1455,6 +1261,7 @@ const Auth = () => {
                     </div>
                   </button>
                 </div>
+
               </motion.div>
             )}
 
@@ -1499,45 +1306,15 @@ const Auth = () => {
                   </div>
                 )}
 
-                {/* Signup Method Toggle: Mobile SMS or Email */}
-                <div className="flex bg-muted/60 p-1 rounded-xl mb-5 text-xs font-semibold border border-border/50">
-                  <button
-                    type="button"
-                    onClick={() => { setSignupMethod("phone"); setAccountExistsError(false); }}
-                    className={`flex-1 py-2 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
-                      signupMethod === "phone"
-                        ? "bg-background text-foreground shadow-xs font-bold"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    <Phone className="h-3.5 w-3.5" /> Mobile Number (SMS)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { setSignupMethod("email"); setAccountExistsError(false); }}
-                    className={`flex-1 py-2 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
-                      signupMethod === "email"
-                        ? "bg-background text-foreground shadow-xs font-bold"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    <Mail className="h-3.5 w-3.5" /> Email Address
-                  </button>
-                </div>
-
                 <form onSubmit={handleCheckAndProceedToTerms} className="space-y-4">
                   {accountExistsError && (
                     <div className="p-4 rounded-xl bg-red-50 border-2 border-red-300 text-red-700 text-xs space-y-2.5 animate-in fade-in shadow-xs">
                       <div className="flex items-center gap-2 font-bold text-sm text-red-700">
                         <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
-                        {signupMethod === "phone"
-                          ? "Mobile Number Already Registered"
-                          : "Email Address Already Registered"}
+                        {signupMethod === "phone" ? "Mobile Number Already Registered" : "Email Address Already Registered"}
                       </div>
                       <p className="text-red-700 leading-relaxed font-semibold">
-                        {signupMethod === "phone"
-                          ? "An account with this mobile number already exists. Please log in."
-                          : "An account with this email address already exists. Please log in."}
+                        An account with this {signupMethod === "phone" ? "mobile number" : "email address"} already exists. Please log in.
                       </p>
                       <Button
                         type="button"
@@ -1545,12 +1322,7 @@ const Auth = () => {
                         size="sm"
                         onClick={() => { 
                           setAccountExistsError(false); 
-                          if (signupMethod === "phone") {
-                            setLoginMethod("otp");
-                            setLoginPhone(signupPhone);
-                          } else {
-                            setLoginIdentifier(email);
-                          }
+                          setLoginIdentifier(signupMethod === "phone" ? signupPhone : email);
                           setStep("login"); 
                         }}
                         className="w-full font-bold text-xs h-9 bg-red-600 hover:bg-red-700 text-white mt-1 shadow-xs"
@@ -1566,6 +1338,41 @@ const Auth = () => {
                       <div className="relative">
                         <User className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
                         <Input id="fullName" placeholder="Your full name" className="pl-10" value={fullName} onChange={(e) => setFullName(e.target.value)} required />
+                      </div>
+                    </div>
+
+                    {/* Method Toggle: Mobile SMS vs Email */}
+                    <div className="space-y-2">
+                      <Label className="text-xs font-semibold text-muted-foreground">Sign Up Using</Label>
+                      <div className="flex bg-muted/60 p-1 rounded-xl text-xs font-semibold border border-border/50">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSignupMethod("phone");
+                            setAccountExistsError(false);
+                          }}
+                          className={`flex-1 py-2 rounded-lg flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                            signupMethod === "phone"
+                              ? "bg-background text-foreground shadow-xs font-bold"
+                              : "text-muted-foreground hover:text-foreground"
+                          }`}
+                        >
+                          <Phone className="h-3.5 w-3.5" /> Mobile Number
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSignupMethod("email");
+                            setAccountExistsError(false);
+                          }}
+                          className={`flex-1 py-2 rounded-lg flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                            signupMethod === "email"
+                              ? "bg-background text-foreground shadow-xs font-bold"
+                              : "text-muted-foreground hover:text-foreground"
+                          }`}
+                        >
+                          <Mail className="h-3.5 w-3.5" /> Email Address
+                        </button>
                       </div>
                     </div>
 
@@ -1597,19 +1404,20 @@ const Auth = () => {
                         <Label htmlFor="signupEmail">Email Address <span className="text-red-500 font-bold">*</span></Label>
                         <div className="relative">
                           <Mail className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-                          <Input 
-                            id="signupEmail" 
-                            type="email" 
-                            placeholder="Enter your email address" 
-                            className="pl-10" 
-                            value={email} 
+                          <Input
+                            id="signupEmail"
+                            type="email"
+                            placeholder="Enter your email address"
+                            className="pl-10"
+                            value={email}
                             onChange={(e) => {
                               setEmail(e.target.value);
                               setAccountExistsError(false);
-                            }} 
-                            required 
+                            }}
+                            required
                           />
                         </div>
+                        <p className="text-[11px] text-muted-foreground">We'll send a 6-digit verification code to this email address.</p>
                       </div>
                     )}
                   </div>
@@ -1686,16 +1494,23 @@ const Auth = () => {
                 <div className="mb-6">
                   <div className="flex items-center gap-2 mb-2">
                     {signupMethod === "phone" ? (
-                      <Phone className="h-5 w-5 text-accent animate-pulse" />
+                      <>
+                        <Phone className="h-5 w-5 text-accent animate-pulse" />
+                        <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                          Mobile SMS Verification
+                        </span>
+                      </>
                     ) : (
-                      <ShieldCheck className="h-5 w-5 text-accent animate-pulse" />
+                      <>
+                        <Mail className="h-5 w-5 text-accent animate-pulse" />
+                        <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                          Email Verification
+                        </span>
+                      </>
                     )}
-                    <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                      {signupMethod === "phone" ? "Mobile SMS Verification" : "Email Verification"}
-                    </span>
                   </div>
                   <h2 className="font-display text-2xl font-bold text-foreground">
-                    {signupMethod === "phone" ? "Check your Mobile Phone" : "Check your Email"}
+                    {signupMethod === "phone" ? "Check your Mobile Phone" : "Check your Email Inbox"}
                   </h2>
                   <p className="text-sm text-muted-foreground mt-1 leading-relaxed">
                     We've sent a 6-digit verification code {signupMethod === "phone" ? "via SMS to " : "to "}
@@ -1785,7 +1600,7 @@ const Auth = () => {
                   ) : (
                     <>
                       <Mail className="h-4 w-4 text-primary shrink-0" />
-                      <span className="text-xs text-muted-foreground">Check your spam/junk folder if you don't see it in your inbox.</span>
+                      <span className="text-xs text-muted-foreground">Verification code delivers to your email inbox in a few seconds.</span>
                     </>
                   )}
                 </div>
@@ -1817,22 +1632,18 @@ const Auth = () => {
                   </p>
                 </div>
 
-                {/* Verified Identity Card */}
+                {/* Account Identity Card */}
                 <div className="mb-6 p-4 rounded-xl bg-primary/5 border border-primary/15 flex items-center justify-between">
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">
                       <span className="font-semibold text-sm text-foreground">{fullName}</span>
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
-                        <CheckCircle2 className="h-3 w-3 text-emerald-600" />
-                        Verified
-                      </span>
                     </div>
                     <p className="text-xs text-muted-foreground">
                       {signupMethod === "phone" ? `+91 ${signupPhone}` : email} • <span className="capitalize font-medium text-foreground">{selectedRole}</span>
                     </p>
                   </div>
                   <div className="h-9 w-9 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
-                    <ShieldCheck className="h-5 w-5 text-primary" />
+                    <User className="h-5 w-5 text-primary" />
                   </div>
                 </div>
 
@@ -1843,16 +1654,27 @@ const Auth = () => {
                       <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
                       <Input
                         id="signupPassword"
-                        type="password"
+                        name="signupPassword"
+                        type={showSignupPassword ? "text" : "password"}
                         placeholder="Min 8 chars, upper, lower & number/symbol"
-                        className="pl-10 pr-4"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
+                        className="pl-10 pr-10"
+                        value={signupPassword}
+                        onChange={(e) => setSignupPassword(e.target.value)}
+                        autoComplete="new-password"
                         required
                         autoFocus
                       />
+                      <button
+                        type="button"
+                        onClick={() => setShowSignupPassword(!showSignupPassword)}
+                        className="absolute right-3 top-3 text-muted-foreground hover:text-foreground transition-colors"
+                        tabIndex={-1}
+                        aria-label={showSignupPassword ? "Hide password" : "Show password"}
+                      >
+                        {showSignupPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
                     </div>
-                    <PasswordStrengthMeter password={password} />
+                    <PasswordStrengthMeter password={signupPassword} />
                   </div>
 
                   <div className="space-y-2">
@@ -1861,11 +1683,13 @@ const Auth = () => {
                       <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
                       <Input
                         id="confirmPassword"
+                        name="signupConfirmPassword"
                         type={showConfirmPassword ? "text" : "password"}
                         placeholder="Re-enter your password"
-                        className={`pl-10 pr-10 ${confirmPassword && password !== confirmPassword ? 'border-destructive focus-visible:ring-destructive' : confirmPassword && password === confirmPassword ? 'border-green-500 focus-visible:ring-green-500' : ''}`}
-                        value={confirmPassword}
-                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        className={`pl-10 pr-10 ${signupConfirmPassword && signupPassword !== signupConfirmPassword ? 'border-destructive focus-visible:ring-destructive' : signupConfirmPassword && signupPassword === signupConfirmPassword ? 'border-green-500 focus-visible:ring-green-500' : ''}`}
+                        value={signupConfirmPassword}
+                        onChange={(e) => setSignupConfirmPassword(e.target.value)}
+                        autoComplete="new-password"
                         required
                       />
                       <button
@@ -1878,12 +1702,12 @@ const Auth = () => {
                         {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                       </button>
                     </div>
-                    {confirmPassword && password !== confirmPassword && (
+                    {signupConfirmPassword && signupPassword !== signupConfirmPassword && (
                       <p className="text-xs text-destructive font-medium flex items-center gap-1">
                         <span>✕</span> Passwords do not match
                       </p>
                     )}
-                    {confirmPassword && password === confirmPassword && (
+                    {signupConfirmPassword && signupPassword === signupConfirmPassword && (
                       <p className="text-xs text-green-600 font-medium">
                         ✓ Passwords match
                       </p>
@@ -2121,16 +1945,18 @@ const Auth = () => {
                       <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
                       <Input
                         id="newPassword"
+                        name="newPassword"
                         type="password"
                         placeholder="Min 8 chars, upper, lower & number"
                         className="pl-10"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
+                        value={resetPasswordVal}
+                        onChange={(e) => setResetPasswordVal(e.target.value)}
+                        autoComplete="new-password"
                         required
                         autoFocus
                       />
                     </div>
-                    <PasswordStrengthMeter password={password} />
+                    <PasswordStrengthMeter password={resetPasswordVal} />
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="confirmNewPassword">Confirm Password</Label>
@@ -2138,11 +1964,13 @@ const Auth = () => {
                       <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
                       <Input
                         id="confirmNewPassword"
+                        name="confirmNewPassword"
                         type={showConfirmPassword ? "text" : "password"}
                         placeholder="Re-enter your new password"
-                        className={`pl-10 pr-10 ${confirmPassword && password !== confirmPassword ? 'border-destructive focus-visible:ring-destructive' : confirmPassword && password === confirmPassword ? 'border-green-500 focus-visible:ring-green-500' : ''}`}
-                        value={confirmPassword}
-                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        className={`pl-10 pr-10 ${resetConfirmPasswordVal && resetPasswordVal !== resetConfirmPasswordVal ? 'border-destructive focus-visible:ring-destructive' : resetConfirmPasswordVal && resetPasswordVal === resetConfirmPasswordVal ? 'border-green-500 focus-visible:ring-green-500' : ''}`}
+                        value={resetConfirmPasswordVal}
+                        onChange={(e) => setResetConfirmPasswordVal(e.target.value)}
+                        autoComplete="new-password"
                         required
                       />
                       <button
@@ -2155,18 +1983,18 @@ const Auth = () => {
                         {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                       </button>
                     </div>
-                    {confirmPassword && password !== confirmPassword && (
+                    {resetConfirmPasswordVal && resetPasswordVal !== resetConfirmPasswordVal && (
                       <p className="text-xs text-destructive font-medium flex items-center gap-1">
                         <span>✕</span> Passwords do not match
                       </p>
                     )}
-                    {confirmPassword && password === confirmPassword && (
+                    {resetConfirmPasswordVal && resetPasswordVal === resetConfirmPasswordVal && (
                       <p className="text-xs text-emerald-600 font-medium">
                         Passwords match
                       </p>
                     )}
                   </div>
-                  <Button type="submit" className="w-full bg-accent text-accent-foreground hover:bg-accent/90 font-semibold" size="lg" disabled={isLoading || (confirmPassword !== "" && password !== confirmPassword)}>
+                  <Button type="submit" className="w-full bg-accent text-accent-foreground hover:bg-accent/90 font-semibold" size="lg" disabled={isLoading || (resetConfirmPasswordVal !== "" && resetPasswordVal !== resetConfirmPasswordVal)}>
                     {isLoading ? "Updating..." : "Update Password"}
                     <ArrowRight className="ml-2 h-4 w-4" />
                   </Button>

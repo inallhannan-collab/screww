@@ -151,8 +151,8 @@ export const RfqCartProvider: React.FC<{ children: React.ReactNode }> = ({ child
           type: "bulk_quote",
           status: "pending",
           message: messageContent,
-          customer_name: user.user_metadata?.full_name || user.email,
-          customer_email: user.email,
+          customer_name: user.user_metadata?.full_name || (user.email && !user.email.toLowerCase().endsWith("@screww.in") ? user.email : "Client"),
+          customer_email: user.email && !user.email.toLowerCase().endsWith("@screww.in") ? user.email : null,
           customer_phone: user.user_metadata?.phone || user.phone || null,
         });
 

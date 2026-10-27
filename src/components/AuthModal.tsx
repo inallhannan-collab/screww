@@ -8,8 +8,10 @@ import { supabase } from "@/integrations/supabase/client";
 import { sendOtp, verifyOtp } from "@/services/otpService";
 import { validatePasswordStrength } from "@/pages/Auth";
 import PasswordStrengthMeter from "@/components/PasswordStrengthMeter";
-import { Phone, Mail, Lock, User, ArrowRight, CheckCircle2, ShieldCheck, KeyRound, AlertTriangle, Eye, EyeOff, Sparkles, HardHat, Home } from "lucide-react";
+import { Phone, Mail, Lock, User, ArrowRight, CheckCircle2, ShieldCheck, KeyRound, AlertTriangle, Eye, EyeOff, Sparkles, Home } from "lucide-react";
+import ScrewwIcon from "@/components/ScrewwIcon";
 import { toast } from "sonner";
+import { useNavigate } from "react-router-dom";
 
 export interface AuthModalProps {
   isOpen: boolean;
@@ -21,7 +23,7 @@ export interface AuthModalProps {
   roleHint?: UserRole;
 }
 
-type ModalView = "login-phone" | "login-phone-otp" | "login-password" | "signup-details" | "signup-otp" | "signup-password";
+type ModalView = "login-password" | "signup-details" | "signup-otp" | "signup-password";
 
 export const AuthModal: React.FC<AuthModalProps> = ({
   isOpen,
@@ -32,15 +34,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   initialMode = "login",
   roleHint,
 }) => {
+  const navigate = useNavigate();
   const { signIn, setAuthenticatedUser } = useAuth();
 
   // Navigation / View State within Modal
-  const [view, setView] = useState<ModalView>(initialMode === "signup" ? "signup-details" : "login-phone");
+  const [view, setView] = useState<ModalView>(initialMode === "signup" ? "signup-details" : "login-password");
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Common Fields
+  const [signupMethod, setSignupMethod] = useState<"phone" | "email">("phone");
   const [mobilePhone, setMobilePhone] = useState("");
+  const [email, setEmail] = useState("");
+  const [verifiedEmailOtp, setVerifiedEmailOtp] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [fullName, setFullName] = useState("");
@@ -55,8 +61,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   // Reset state when modal opens or closes
   useEffect(() => {
     if (isOpen) {
-      setView(initialMode === "signup" ? "signup-details" : "login-phone");
+      setView(initialMode === "signup" ? "signup-details" : "login-password");
       setErrorMsg(null);
+      setSignupMethod("phone");
+      setEmail("");
+      setVerifiedEmailOtp("");
       setEnteredOtp(["", "", "", "", "", ""]);
       setPassword("");
       setConfirmPassword("");
@@ -67,7 +76,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   // Timer countdown
   useEffect(() => {
     let interval: NodeJS.Timeout;
-    if ((view === "login-phone-otp" || view === "signup-otp") && otpTimer > 0) {
+    if (view === "signup-otp" && otpTimer > 0) {
       interval = setInterval(() => setOtpTimer((t) => t - 1), 1000);
     }
     return () => clearInterval(interval);
@@ -78,119 +87,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     onClose();
   };
 
-  // ─────────────────────────────────────────────────────────────────────────────
-  // 1. LOGIN VIA PHONE OTP
-  // ─────────────────────────────────────────────────────────────────────────────
-  const handleSendLoginOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    const cleanDigits = mobilePhone.replace(/\D/g, "").slice(-10);
-    if (cleanDigits.length !== 10) {
-      toast.error("Please enter a valid 10-digit mobile number.");
-      return;
-    }
 
-    setIsLoading(true);
-
-    try {
-      // Check if user exists in profiles
-      const { data: matchedProfiles } = await supabase
-        .from("profiles")
-        .select("id, phone")
-        .or(`phone.eq.${cleanDigits},phone.eq.+91${cleanDigits},email.eq.${cleanDigits}@screww.in`)
-        .limit(1);
-
-      if (!matchedProfiles || matchedProfiles.length === 0) {
-        setIsLoading(false);
-        setErrorMsg(`No account registered with +91 ${cleanDigits}. Please switch to Sign Up to create your account.`);
-        return;
-      }
-
-      const res = await sendOtp(cleanDigits);
-      setIsLoading(false);
-
-      if (res.success) {
-        setOtpTimer(60);
-        setEnteredOtp(["", "", "", "", "", ""]);
-        setView("login-phone-otp");
-        toast.success(`Verification code sent to +91 ${cleanDigits}`);
-      } else {
-        toast.error(res.message || "Failed to send SMS OTP.");
-      }
-    } catch (err: any) {
-      setIsLoading(false);
-      toast.error(err.message || "Network error sending OTP.");
-    }
-  };
-
-  const handleVerifyLoginOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    const cleanDigits = mobilePhone.replace(/\D/g, "").slice(-10);
-    const code = enteredOtp.join("");
-
-    if (code.length !== 6) {
-      setErrorMsg("Please enter the complete 6-digit code.");
-      return;
-    }
-
-    setIsLoading(true);
-
-    try {
-      const result = verifyOtp(cleanDigits, code);
-      if (!result.success) {
-        setIsLoading(false);
-        setErrorMsg(result.message);
-        return;
-      }
-
-      // Find user profile
-      const { data: matchedProfiles } = await supabase
-        .from("profiles")
-        .select("id, full_name, email, phone")
-        .or(`phone.eq.${cleanDigits},phone.eq.+91${cleanDigits},email.eq.${cleanDigits}@screww.in`)
-        .order("created_at", { ascending: false });
-
-      const profileUser = matchedProfiles && matchedProfiles.length > 0 ? matchedProfiles[0] : null;
-
-      if (!profileUser) {
-        setIsLoading(false);
-        setErrorMsg(`No profile found. Please complete signup.`);
-        return;
-      }
-
-      // Check if contractor
-      const candidateIds = matchedProfiles?.map((p) => p.id) || [profileUser.id];
-      const { data: contractorProfiles } = await supabase
-        .from("contractor_profiles")
-        .select("id, user_id")
-        .in("user_id", candidateIds)
-        .limit(1);
-
-      const resolvedRole: UserRole = contractorProfiles && contractorProfiles.length > 0 ? "contractor" : "homeowner";
-
-      const customUser = {
-        id: profileUser.id,
-        email: profileUser.email || `${cleanDigits}@screww.in`,
-        user_metadata: {
-          full_name: profileUser.full_name,
-          phone: cleanDigits,
-          role: resolvedRole,
-        },
-        aud: "authenticated",
-        created_at: new Date().toISOString(),
-      };
-
-      setAuthenticatedUser(customUser, resolvedRole);
-      setIsLoading(false);
-      toast.success("Welcome back! Signed in successfully.");
-      handleClose();
-      onSuccess?.();
-    } catch (err: any) {
-      setIsLoading(false);
-      toast.error("Error verifying login code. Please try again.");
-    }
-  };
 
   // ─────────────────────────────────────────────────────────────────────────────
   // 2. LOGIN VIA PASSWORD
@@ -245,8 +142,26 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       toast.success("Signed in successfully!");
       handleClose();
       onSuccess?.();
+
+      // Check if user is a contractor who has not completed onboarding
+      try {
+        const { data: { user: authedUser } } = await supabase.auth.getUser();
+        if (authedUser?.id) {
+          const { data: cp } = await supabase
+            .from("contractor_profiles")
+            .select("onboarding_completed")
+            .eq("user_id", authedUser.id)
+            .maybeSingle();
+
+          if (cp && cp.onboarding_completed !== true) {
+            localStorage.setItem(`screww_onboarding_completed_${authedUser.id}`, "false");
+            navigate("/onboarding");
+          }
+        }
+      } catch {}
     }
   };
+
 
   // ─────────────────────────────────────────────────────────────────────────────
   // 3. SIGNUP FLOW (Details -> OTP -> Password)
@@ -260,40 +175,83 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       return;
     }
 
-    const cleanPhone = mobilePhone.replace(/\D/g, "").slice(-10);
-    if (cleanPhone.length !== 10) {
-      toast.error("Please enter a valid 10-digit mobile number.");
+    if (signupMethod === "phone") {
+      const cleanPhone = mobilePhone.replace(/\D/g, "").slice(-10);
+      if (cleanPhone.length !== 10) {
+        toast.error("Please enter a valid 10-digit mobile number.");
+        return;
+      }
+
+      setIsLoading(true);
+
+      try {
+        // Check if phone already registered in profiles
+        const { data: existing } = await supabase
+          .from("profiles")
+          .select("id")
+          .or(`phone.eq.${cleanPhone},phone.eq.+91${cleanPhone},email.eq.${cleanPhone}@screww.in`)
+          .limit(1);
+
+        if (existing && existing.length > 0) {
+          setIsLoading(false);
+          setErrorMsg("An account with this mobile number already exists. Please log in.");
+          return;
+        }
+
+        const res = await sendOtp(cleanPhone);
+        setIsLoading(false);
+
+        if (!res.success) {
+          toast.error(res.message || "Failed to send SMS OTP.");
+          return;
+        }
+
+        setOtpTimer(60);
+        setEnteredOtp(["", "", "", "", "", ""]);
+        setView("signup-otp");
+        toast.success(`Verification code sent to +91 ${cleanPhone}`);
+      } catch (err: any) {
+        setIsLoading(false);
+        toast.error(err.message || "Error sending code.");
+      }
+      return;
+    }
+
+    // Email Signup Flow
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes("@")) {
+      toast.error("Please enter a valid email address.");
       return;
     }
 
     setIsLoading(true);
-
     try {
-      // Check if phone already registered in profiles
       const { data: existing } = await supabase
         .from("profiles")
         .select("id")
-        .or(`phone.eq.${cleanPhone},phone.eq.+91${cleanPhone},email.eq.${cleanPhone}@screww.in`)
-        .limit(1);
+        .ilike("email", cleanEmail)
+        .maybeSingle();
 
-      if (existing && existing.length > 0) {
+      if (existing) {
         setIsLoading(false);
-        setErrorMsg("An account with this mobile number already exists. Please log in.");
+        setErrorMsg("An account with this email address already exists. Please log in.");
         return;
       }
 
-      const res = await sendOtp(cleanPhone);
-      setIsLoading(false);
+      const { data, error } = await supabase.functions.invoke("send-email-otp", {
+        body: { action: "send", email: cleanEmail },
+      });
 
-      if (!res.success) {
-        toast.error(res.message || "Failed to send SMS OTP.");
+      setIsLoading(false);
+      if (error || data?.error) {
+        setErrorMsg(data?.error || error?.message || "Failed to send email verification code.");
         return;
       }
 
       setOtpTimer(60);
       setEnteredOtp(["", "", "", "", "", ""]);
       setView("signup-otp");
-      toast.success(`Verification code sent to +91 ${cleanPhone}`);
+      toast.success(`Verification code sent to ${cleanEmail}`);
     } catch (err: any) {
       setIsLoading(false);
       toast.error(err.message || "Error sending code.");
@@ -303,7 +261,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const handleVerifySignupOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    const cleanPhone = mobilePhone.replace(/\D/g, "").slice(-10);
     const code = enteredOtp.join("");
 
     if (code.length !== 6) {
@@ -311,16 +268,28 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       return;
     }
 
-    setIsLoading(true);
-    const verifyRes = verifyOtp(cleanPhone, code);
-    setIsLoading(false);
+    if (signupMethod === "phone") {
+      const cleanPhone = mobilePhone.replace(/\D/g, "").slice(-10);
+      setIsLoading(true);
+      const verifyRes = verifyOtp(cleanPhone, code);
+      setIsLoading(false);
 
-    if (!verifyRes.success) {
-      setErrorMsg(verifyRes.message);
+      if (!verifyRes.success) {
+        setErrorMsg(verifyRes.message);
+        return;
+      }
+
+      toast.success("Mobile number verified! Now set your password.");
+      setPassword("");
+      setConfirmPassword("");
+      setView("signup-password");
       return;
     }
 
-    toast.success("Mobile number verified! Now set your password.");
+    setVerifiedEmailOtp(code);
+    toast.success("Code confirmed! Now set your password.");
+    setPassword("");
+    setConfirmPassword("");
     setView("signup-password");
   };
 
@@ -350,56 +319,118 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setIsLoading(true);
 
     try {
-      const cleanPhone = mobilePhone.replace(/\D/g, "").slice(-10);
-      const authEmail = `${cleanPhone}@screww.in`;
-      const metadata = {
-        full_name: fullName.trim(),
-        role: selectedRole || "homeowner",
-        phone: cleanPhone,
-      };
+      if (signupMethod === "phone") {
+        const cleanPhone = mobilePhone.replace(/\D/g, "").slice(-10);
+        const authEmail = `${cleanPhone}@screww.in`;
+        const metadata = {
+          full_name: fullName.trim(),
+          role: selectedRole || "homeowner",
+          phone: cleanPhone,
+        };
 
-      const { data: authData, error: signUpError } = await (supabase.auth as any).signUp({
-        email: authEmail,
-        password,
-        options: { data: metadata },
-      });
+        const { data: authData, error: signUpError } = await (supabase.auth as any).signUp({
+          email: authEmail,
+          password,
+          options: { data: metadata },
+        });
 
-      if (signUpError && !signUpError.message?.includes("already registered")) {
-        console.warn("Sign up warning:", signUpError);
+        if (signUpError && !signUpError.message?.includes("already registered")) {
+          console.warn("Sign up warning:", signUpError);
+        }
+
+        const userId = authData?.user?.id || crypto.randomUUID();
+        await supabase.from("profiles").upsert({
+          id: userId,
+          full_name: fullName.trim(),
+          phone: cleanPhone,
+          email: authEmail,
+        });
+
+        if (selectedRole === "contractor") {
+          await supabase.from("contractor_profiles").upsert({
+            user_id: userId,
+            business_name: fullName.trim(),
+            onboarding_completed: false,
+            approval_status: "approved",
+          } as any, { onConflict: "user_id" });
+          localStorage.setItem(`screww_onboarding_completed_${userId}`, "false");
+          localStorage.setItem(`screww_verified_phone_${userId}`, cleanPhone);
+        }
+
+        const customUser = {
+          id: userId,
+          email: authEmail,
+          user_metadata: metadata,
+          aud: "authenticated",
+          created_at: new Date().toISOString(),
+        };
+
+        setAuthenticatedUser(customUser, selectedRole);
+        setIsLoading(false);
+        toast.success("Account created successfully!");
+        handleClose();
+        if (selectedRole === "contractor") {
+          navigate("/onboarding");
+        } else {
+          onSuccess?.();
+        }
+      } else {
+        const cleanEmail = email.trim().toLowerCase();
+        const metadata = {
+          full_name: fullName.trim(),
+          role: selectedRole || "homeowner",
+        };
+
+        const { data, error } = await supabase.functions.invoke("send-email-otp", {
+          body: { action: "verify", email: cleanEmail, otp: verifiedEmailOtp, password, metadata },
+        });
+
+        if (error || data?.error) {
+          setIsLoading(false);
+          setErrorMsg(data?.error || error?.message || "Verification failed. Please check code or try again.");
+          return;
+        }
+
+        const { data: signInData, error: signInErr } = await (supabase.auth as any).signInWithPassword({
+          email: cleanEmail,
+          password,
+        });
+
+        const userId = signInData?.user?.id || crypto.randomUUID();
+        await supabase.from("profiles").upsert({
+          id: userId,
+          full_name: fullName.trim(),
+          email: cleanEmail,
+        });
+
+        if (selectedRole === "contractor") {
+          await supabase.from("contractor_profiles").upsert({
+            user_id: userId,
+            business_name: fullName.trim(),
+            onboarding_completed: false,
+            approval_status: "approved",
+          } as any, { onConflict: "user_id" });
+          localStorage.setItem(`screww_onboarding_completed_${userId}`, "false");
+        }
+
+        const customUser = {
+          id: userId,
+          email: cleanEmail,
+          user_metadata: metadata,
+          aud: "authenticated",
+          created_at: new Date().toISOString(),
+        };
+
+        setAuthenticatedUser(customUser, selectedRole);
+        setIsLoading(false);
+        toast.success("Account created successfully!");
+        handleClose();
+        if (selectedRole === "contractor") {
+          navigate("/onboarding");
+        } else {
+          onSuccess?.();
+        }
       }
-
-      const userId = authData?.user?.id || crypto.randomUUID();
-      await supabase.from("profiles").upsert({
-        id: userId,
-        full_name: fullName.trim(),
-        phone: cleanPhone,
-        email: authEmail,
-      });
-
-      if (selectedRole === "contractor") {
-        await supabase.from("contractor_profiles").upsert({
-          user_id: userId,
-          business_name: fullName.trim(),
-          onboarding_completed: false,
-          approval_status: "approved",
-        } as any, { onConflict: "user_id" });
-        localStorage.setItem(`screww_onboarding_completed_${userId}`, "false");
-        localStorage.setItem(`screww_verified_phone_${userId}`, cleanPhone);
-      }
-
-      const customUser = {
-        id: userId,
-        email: authEmail,
-        user_metadata: metadata,
-        aud: "authenticated",
-        created_at: new Date().toISOString(),
-      };
-
-      setAuthenticatedUser(customUser, selectedRole);
-      setIsLoading(false);
-      toast.success("Account created successfully!");
-      handleClose();
-      onSuccess?.();
     } catch (err: any) {
       setIsLoading(false);
       toast.error(err.message || "Failed to finalize registration.");
@@ -408,40 +439,39 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && handleClose()}>
-      <DialogContent className="sm:max-w-[440px] p-0 overflow-hidden bg-white border border-border/80 rounded-2xl shadow-2xl">
-        {/* Header Banner */}
-        <div className="bg-gradient-to-r from-primary/10 via-primary/5 to-transparent p-6 pb-4 border-b border-border/50">
-          <div className="flex items-center justify-between mb-2">
-            <div className="flex items-center gap-2">
-              <img src="/screww-logo-original.png" alt="SCREWW" className="h-7 w-auto object-contain" />
-              <span className="font-display font-black text-sm tracking-wider text-black">SCREWW</span>
-            </div>
+      <DialogContent className="sm:max-w-[400px] p-0 overflow-hidden bg-white border border-gray-200 rounded-2xl shadow-xl">
+        {/* Header */}
+        <div className="p-6 pb-4 border-b border-gray-100">
+          <div className="flex items-center gap-2 mb-2">
+            <img src="/screww-logo-original.png" alt="SCREWW" className="h-6 w-auto object-contain" />
+            <span className="font-display font-black text-sm tracking-wider text-black">SCREWW</span>
           </div>
-          <DialogTitle className="text-xl font-bold font-display text-foreground">
-            {title || (view.startsWith("signup") ? "Create Your Account" : "Sign In to Continue")}
+          <DialogTitle className="text-lg font-bold font-display text-gray-900">
+            {title || (view.startsWith("signup") ? "Create Account" : "Sign In")}
           </DialogTitle>
-          <DialogDescription className="text-xs text-muted-foreground mt-1 leading-relaxed">
+          <DialogDescription className="text-xs text-gray-500 mt-0.5">
             {description || (
               view.startsWith("signup")
-                ? "Sign up in 30 seconds. Your form details are saved and ready to submit."
-                : "Sign in with your mobile number. Your form details remain saved!"
+                ? "Sign up to post your project and receive contractor quotes."
+                : "Sign in with your password to continue."
             )}
           </DialogDescription>
         </div>
 
         <div className="p-6 pt-4">
           {/* Top Toggle: Sign In vs Sign Up */}
-          <div className="flex bg-muted/60 p-1 rounded-xl mb-5 text-xs font-semibold border border-border/50">
+          <div className="grid grid-cols-2 bg-gray-100 p-1 rounded-xl mb-4 text-xs font-semibold">
             <button
               type="button"
               onClick={() => {
                 setErrorMsg(null);
-                setView("login-phone");
+                setView("login-password");
               }}
-              className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1.5 transition-all ${!view.startsWith("signup")
-                  ? "bg-white text-foreground shadow-xs font-bold"
-                  : "text-muted-foreground hover:text-foreground"
-                }`}
+              className={`py-1.5 rounded-lg text-center transition-all cursor-pointer ${
+                !view.startsWith("signup")
+                  ? "bg-white text-gray-900 shadow-xs font-bold"
+                  : "text-gray-500 hover:text-gray-900"
+              }`}
             >
               Sign In
             </button>
@@ -451,220 +481,48 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 setErrorMsg(null);
                 setView("signup-details");
               }}
-              className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1.5 transition-all ${view.startsWith("signup")
-                  ? "bg-white text-foreground shadow-xs font-bold"
-                  : "text-muted-foreground hover:text-foreground"
-                }`}
+              className={`py-1.5 rounded-lg text-center transition-all cursor-pointer ${
+                view.startsWith("signup")
+                  ? "bg-white text-gray-900 shadow-xs font-bold"
+                  : "text-gray-500 hover:text-gray-900"
+              }`}
             >
-              Sign Up (New User)
+              Sign Up
             </button>
           </div>
 
-          {/* Prominent Red Error / Alert Box */}
+          {/* Clean Inline Error Alert */}
           {errorMsg && (
-            <div className="p-3.5 mb-4 rounded-xl bg-red-50 border-2 border-red-300 text-red-700 text-xs space-y-2 animate-in fade-in shadow-xs">
-              <div className="flex items-center gap-2 font-bold text-xs text-red-700">
-                <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
-                Alert
-              </div>
-              <p className="text-red-700 font-medium leading-relaxed">{errorMsg}</p>
-              {errorMsg.includes("already exists") && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="destructive"
-                  onClick={() => {
-                    setErrorMsg(null);
-                    setView("login-phone");
-                  }}
-                  className="w-full text-xs font-bold h-8 bg-red-600 hover:bg-red-700 text-white"
-                >
-                  Click here to Log In
-                </Button>
-              )}
-              {errorMsg.includes("No account") && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    setErrorMsg(null);
-                    setView("signup-details");
-                  }}
-                  className="w-full text-xs font-bold h-8 border-red-300 text-red-700 hover:bg-red-100"
-                >
-                  Click here to Sign Up
-                </Button>
-              )}
-              {errorMsg.includes("Incorrect password") && (
-                <div className="flex flex-col gap-1.5 pt-1">
-                  <Button
+            <div className="p-3 mb-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-start gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-red-500 mt-0.5" />
+              <div className="flex-1">
+                <p className="font-medium leading-snug">{errorMsg}</p>
+                {errorMsg.includes("already exists") && (
+                  <button
                     type="button"
-                    size="sm"
-                    variant="outline"
                     onClick={() => {
                       setErrorMsg(null);
-                      setView("login-phone");
+                      setView("login-password");
                     }}
-                    className="w-full text-xs font-bold h-8 border-red-300 text-red-700 hover:bg-red-100 bg-white"
+                    className="mt-1 font-bold text-red-700 underline block cursor-pointer"
                   >
-                    Log In with Mobile OTP Instead
-                  </Button>
+                    Switch to Sign In →
+                  </button>
+                )}
+                {errorMsg.includes("No account") && (
                   <button
                     type="button"
                     onClick={() => {
-                      onClose();
-                      window.location.href = "/auth?forgot=true";
+                      setErrorMsg(null);
+                      setView("signup-details");
                     }}
-                    className="text-[11px] font-bold text-red-700 hover:underline text-center pt-0.5"
+                    className="mt-1 font-bold text-red-700 underline block cursor-pointer"
                   >
-                    Or reset password via Forgot Password →
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* ───────────────────────────────────────────────────────────────────────── */}
-          {/* VIEW: LOGIN PHONE */}
-          {/* ───────────────────────────────────────────────────────────────────────── */}
-          {view === "login-phone" && (
-            <form onSubmit={handleSendLoginOtp} className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="modalLoginPhone" className="text-xs font-semibold">
-                  Mobile Number <span className="text-red-500 font-bold">*</span>
-                </Label>
-                <div className="flex gap-2">
-                  <span className="h-10 px-3 bg-muted rounded-md flex items-center text-xs font-semibold text-gray-600 border border-input">
-                    +91
-                  </span>
-                  <div className="relative flex-1">
-                    <Phone className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-                    <Input
-                      id="modalLoginPhone"
-                      type="tel"
-                      placeholder="Enter 10-digit mobile"
-                      className="pl-10 h-10 text-sm font-medium"
-                      value={mobilePhone}
-                      onChange={(e) => {
-                        setMobilePhone(e.target.value.replace(/\D/g, "").slice(0, 10));
-                        setErrorMsg(null);
-                      }}
-                      required
-                      autoFocus
-                    />
-                  </div>
-                </div>
-                <p className="text-[11px] text-muted-foreground">We'll send a 6-digit SMS verification code to sign you in.</p>
-              </div>
-
-              <Button
-                type="submit"
-                className="w-full bg-primary text-primary-foreground hover:bg-primary/90 font-bold h-10 shadow-sm"
-                disabled={isLoading || mobilePhone.replace(/\D/g, "").length !== 10}
-              >
-                {isLoading ? "Sending Code..." : "Send Verification Code"}
-                <ArrowRight className="ml-2 h-4 w-4" />
-              </Button>
-
-              <div className="pt-2 text-center">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setErrorMsg(null);
-                    setView("login-password");
-                  }}
-                  className="text-xs text-muted-foreground hover:text-foreground underline font-medium"
-                >
-                  Or sign in with password instead
-                </button>
-              </div>
-            </form>
-          )}
-
-          {/* ───────────────────────────────────────────────────────────────────────── */}
-          {/* VIEW: LOGIN OTP */}
-          {/* ───────────────────────────────────────────────────────────────────────── */}
-          {view === "login-phone-otp" && (
-            <form onSubmit={handleVerifyLoginOtp} className="space-y-4">
-              <div className="p-2.5 rounded-lg bg-primary/5 border border-primary/15 flex items-center justify-between text-xs">
-                <span className="text-muted-foreground">
-                  OTP sent to <strong className="text-foreground">+91 {mobilePhone}</strong>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setErrorMsg(null);
-                    setView("login-phone");
-                  }}
-                  className="text-primary font-bold hover:underline"
-                >
-                  Change
-                </button>
-              </div>
-
-              <div className="space-y-2">
-                <Label className="block text-xs font-semibold text-center">Enter 6-Digit Code</Label>
-                <div className="flex justify-between gap-1.5 max-w-[280px] mx-auto py-1">
-                  {enteredOtp.map((digit, idx) => (
-                    <input
-                      key={idx}
-                      id={`modal-otp-input-${idx}`}
-                      type="text"
-                      maxLength={1}
-                      pattern="\d*"
-                      value={digit}
-                      onChange={(e) => {
-                        const val = e.target.value.replace(/\D/g, "");
-                        const nextOtp = [...enteredOtp];
-                        nextOtp[idx] = val;
-                        setEnteredOtp(nextOtp);
-                        setErrorMsg(null);
-                        if (val && idx < 5) {
-                          document.getElementById(`modal-otp-input-${idx + 1}`)?.focus();
-                        }
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Backspace" && !enteredOtp[idx] && idx > 0) {
-                          document.getElementById(`modal-otp-input-${idx - 1}`)?.focus();
-                        }
-                      }}
-                      className="w-10 h-12 text-center text-lg font-bold rounded-lg border-2 border-border focus:border-primary focus:ring-1 focus:ring-primary/20 bg-background text-foreground outline-none"
-                    />
-                  ))}
-                </div>
-              </div>
-
-              <Button
-                type="submit"
-                className="w-full bg-primary text-primary-foreground hover:bg-primary/90 font-bold h-10 shadow-sm"
-                disabled={isLoading || enteredOtp.join("").length !== 6}
-              >
-                {isLoading ? "Verifying..." : "Verify & Sign In"}
-                <ArrowRight className="ml-2 h-4 w-4" />
-              </Button>
-
-              <div className="flex items-center justify-between text-xs text-muted-foreground pt-1">
-                {otpTimer > 0 ? (
-                  <span>Resend in {otpTimer}s</span>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleSendLoginOtp}
-                    className="text-primary font-bold hover:underline"
-                  >
-                    Resend Code
+                    Switch to Sign Up →
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => setView("login-password")}
-                  className="hover:underline"
-                >
-                  Use password
-                </button>
               </div>
-            </form>
+            </div>
           )}
 
           {/* ───────────────────────────────────────────────────────────────────────── */}
@@ -672,16 +530,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           {/* ───────────────────────────────────────────────────────────────────────── */}
           {view === "login-password" && (
             <form onSubmit={handlePasswordLogin} className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="modalPasswordIdentifier" className="text-xs font-semibold">
-                  Mobile Number or Email <span className="text-red-500 font-bold">*</span>
+              <div className="space-y-1.5">
+                <Label htmlFor="modalPasswordIdentifier" className="text-xs font-semibold text-gray-700">
+                  Mobile Number or Email <span className="text-red-500">*</span>
                 </Label>
                 <div className="relative">
-                  <User className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+                  <User className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
                   <Input
                     id="modalPasswordIdentifier"
                     placeholder="Mobile or email"
-                    className="pl-10 h-10 text-sm"
+                    className="pl-10 h-10 text-sm border-gray-200 rounded-xl focus-visible:ring-black"
                     value={mobilePhone}
                     onChange={(e) => {
                       setMobilePhone(e.target.value);
@@ -692,28 +550,39 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="modalPasswordInput" className="text-xs font-semibold">
-                  Password <span className="text-red-500 font-bold">*</span>
-                </Label>
+              <div className="space-y-1.5">
+                <div className="flex justify-between items-center">
+                  <Label htmlFor="modalPasswordInput" className="text-xs font-semibold text-gray-700">
+                    Password <span className="text-red-500">*</span>
+                  </Label>
+                  <a
+                    href="/auth"
+                    onClick={() => handleClose()}
+                    className="text-xs text-gray-600 hover:text-black underline font-medium"
+                  >
+                    Forgot Password?
+                  </a>
+                </div>
                 <div className="relative">
-                  <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+                  <Lock className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
                   <Input
                     id="modalPasswordInput"
+                    name="loginPassword"
                     type={showPassword ? "text" : "password"}
                     placeholder="Enter password"
-                    className="pl-10 pr-10 h-10 text-sm"
+                    className="pl-10 pr-10 h-10 text-sm border-gray-200 rounded-xl focus-visible:ring-black"
                     value={password}
                     onChange={(e) => {
                       setPassword(e.target.value);
                       setErrorMsg(null);
                     }}
+                    autoComplete="current-password"
                     required
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-3 text-muted-foreground hover:text-foreground"
+                    className="absolute right-3 top-3 text-gray-400 hover:text-gray-700"
                     tabIndex={-1}
                   >
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -723,27 +592,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
               <Button
                 type="submit"
-                className="w-full bg-primary text-primary-foreground hover:bg-primary/90 font-bold h-10 shadow-sm"
+                className="w-full bg-black text-white hover:bg-neutral-800 font-bold h-10 rounded-xl shadow-xs cursor-pointer"
                 disabled={isLoading}
               >
                 {isLoading ? "Signing in..." : "Sign In"}
                 <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
-
-              <div className="pt-2 text-center">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setErrorMsg(null);
-                    setView("login-phone");
-                  }}
-                  className="text-xs text-muted-foreground hover:text-foreground underline font-medium"
-                >
-                  Or sign in with SMS OTP instead
-                </button>
-              </div>
             </form>
           )}
+
 
           {/* ───────────────────────────────────────────────────────────────────────── */}
           {/* VIEW: SIGNUP DETAILS */}
@@ -755,53 +612,39 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedRole("homeowner")}
-                  className={`p-2.5 rounded-xl border text-left transition-all flex items-center gap-2 ${selectedRole === "homeowner"
-                      ? "border-primary bg-primary/10 text-foreground font-bold"
-                      : "border-border text-muted-foreground hover:bg-muted/40"
-                    }`}
+                  className={`p-2.5 rounded-xl border text-center transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                    selectedRole === "homeowner"
+                      ? "border-black bg-black text-white font-bold shadow-xs"
+                      : "border-gray-200 text-gray-700 hover:border-gray-300 bg-white"
+                  }`}
                 >
-                  <Home className="h-4 w-4 text-primary shrink-0" />
-                  <div>
-                    <p className="text-xs leading-none">Homeowner</p>
-                    <p className="text-[10px] text-muted-foreground mt-0.5">Post projects</p>
-                  </div>
+                  <Home className="h-4 w-4 shrink-0" />
+                  <span className="text-xs font-semibold">Homeowner</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setSelectedRole("contractor")}
-                  className={`p-2.5 rounded-xl border text-left transition-all flex items-center gap-2 ${selectedRole === "contractor"
-                      ? "border-primary bg-primary/10 text-foreground font-bold"
-                      : "border-border text-muted-foreground hover:bg-muted/40"
-                    }`}
+                  className={`p-2.5 rounded-xl border text-center transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                    selectedRole === "contractor"
+                      ? "border-black bg-black text-white font-bold shadow-xs"
+                      : "border-gray-200 text-gray-700 hover:border-gray-300 bg-white"
+                  }`}
                 >
-                  <HardHat className="h-4 w-4 text-primary shrink-0" />
-                  <div>
-                    <p className="text-xs leading-none">Contractor / Trade</p>
-                    <p className="text-[10px] text-muted-foreground mt-0.5">Builders, Electricians, Plumbers, Interior Designers, Planners & all trades</p>
-                  </div>
+                  <ScrewwIcon className={`h-4 w-4 shrink-0 ${selectedRole === "contractor" ? "text-white" : ""}`} />
+                  <span className="text-xs font-semibold">Contractor</span>
                 </button>
               </div>
 
-              {selectedRole === "contractor" && (
-                <div className="p-2.5 rounded-xl bg-gray-100 border border-gray-200 text-gray-700 text-xs flex items-start gap-2 animate-in fade-in">
-                  <AlertTriangle className="h-4 w-4 shrink-0 text-gray-500 mt-0.5" />
-                  <div className="leading-relaxed">
-                    <span className="font-bold text-gray-900">Note: </span>
-                    <span>Only contractors with their own dedicated work teams are allowed to sign up. Individual workers are not eligible for onboarding at this stage.</span>
-                  </div>
-                </div>
-              )}
-
-              <div className="space-y-2">
-                <Label htmlFor="modalSignupName" className="text-xs font-semibold">
-                  Full Name <span className="text-red-500 font-bold">*</span>
+              <div className="space-y-1.5">
+                <Label htmlFor="modalSignupName" className="text-xs font-semibold text-gray-700">
+                  Full Name <span className="text-red-500">*</span>
                 </Label>
                 <div className="relative">
-                  <User className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+                  <User className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
                   <Input
                     id="modalSignupName"
                     placeholder="Your full name"
-                    className="pl-10 h-10 text-sm"
+                    className="pl-10 h-10 text-sm border-gray-200 rounded-xl focus-visible:ring-black"
                     value={fullName}
                     onChange={(e) => {
                       setFullName(e.target.value);
@@ -812,38 +655,102 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="modalSignupPhone" className="text-xs font-semibold">
-                  Mobile Number <span className="text-red-500 font-bold">*</span>
-                </Label>
-                <div className="flex gap-2">
-                  <span className="h-10 px-3 bg-muted rounded-md flex items-center text-xs font-semibold text-gray-600 border border-input">
-                    +91
-                  </span>
-                  <div className="relative flex-1">
-                    <Phone className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+              {/* Method Toggle: Mobile SMS vs Email */}
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold text-gray-700">Sign Up Using</Label>
+                <div className="flex bg-gray-100 p-1 rounded-xl text-xs font-semibold border border-gray-200">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSignupMethod("phone");
+                      setErrorMsg(null);
+                    }}
+                    className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      signupMethod === "phone"
+                        ? "bg-white text-gray-900 shadow-xs font-bold"
+                        : "text-gray-500 hover:text-gray-900"
+                    }`}
+                  >
+                    <Phone className="h-3.5 w-3.5" /> Mobile Number
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSignupMethod("email");
+                      setErrorMsg(null);
+                    }}
+                    className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      signupMethod === "email"
+                        ? "bg-white text-gray-900 shadow-xs font-bold"
+                        : "text-gray-500 hover:text-gray-900"
+                    }`}
+                  >
+                    <Mail className="h-3.5 w-3.5" /> Email Address
+                  </button>
+                </div>
+              </div>
+
+              {signupMethod === "phone" ? (
+                <div className="space-y-1.5">
+                  <Label htmlFor="modalSignupPhone" className="text-xs font-semibold text-gray-700">
+                    Mobile Number <span className="text-red-500">*</span>
+                  </Label>
+                  <div className="flex gap-2">
+                    <span className="h-10 px-3 bg-gray-100 rounded-xl flex items-center text-xs font-semibold text-gray-600 border border-gray-200">
+                      +91
+                    </span>
+                    <div className="relative flex-1">
+                      <Phone className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
+                      <Input
+                        id="modalSignupPhone"
+                        type="tel"
+                        placeholder="10-digit mobile"
+                        className="pl-10 h-10 text-sm border-gray-200 rounded-xl focus-visible:ring-black"
+                        value={mobilePhone}
+                        onChange={(e) => {
+                          setMobilePhone(e.target.value.replace(/\D/g, "").slice(0, 10));
+                          setErrorMsg(null);
+                        }}
+                        required
+                      />
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  <Label htmlFor="modalSignupEmail" className="text-xs font-semibold text-gray-700">
+                    Email Address <span className="text-red-500">*</span>
+                  </Label>
+                  <div className="relative">
+                    <Mail className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
                     <Input
-                      id="modalSignupPhone"
-                      type="tel"
-                      placeholder="10-digit mobile"
-                      className="pl-10 h-10 text-sm"
-                      value={mobilePhone}
+                      id="modalSignupEmail"
+                      type="email"
+                      placeholder="Enter your email"
+                      className="pl-10 h-10 text-sm border-gray-200 rounded-xl focus-visible:ring-black"
+                      value={email}
                       onChange={(e) => {
-                        setMobilePhone(e.target.value.replace(/\D/g, "").slice(0, 10));
+                        setEmail(e.target.value);
                         setErrorMsg(null);
                       }}
                       required
                     />
                   </div>
                 </div>
-              </div>
+              )}
 
               <Button
                 type="submit"
-                className="w-full bg-primary text-primary-foreground hover:bg-primary/90 font-bold h-10 shadow-sm"
-                disabled={isLoading || !fullName.trim() || mobilePhone.replace(/\D/g, "").length !== 10}
+                className="w-full bg-black text-white hover:bg-neutral-800 font-bold h-10 rounded-xl shadow-xs cursor-pointer"
+                disabled={
+                  isLoading ||
+                  !fullName.trim() ||
+                  (signupMethod === "phone"
+                    ? mobilePhone.replace(/\D/g, "").length !== 10
+                    : (!email.trim() || !email.includes("@")))
+                }
               >
-                {isLoading ? "Sending Code..." : "Send Verification Code"}
+                {isLoading ? "Sending Code..." : "Continue"}
                 <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </form>
@@ -854,21 +761,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           {/* ───────────────────────────────────────────────────────────────────────── */}
           {view === "signup-otp" && (
             <form onSubmit={handleVerifySignupOtp} className="space-y-4">
-              <div className="p-2.5 rounded-lg bg-primary/5 border border-primary/15 flex items-center justify-between text-xs">
-                <span className="text-muted-foreground">
-                  Code sent to <strong className="text-foreground">+91 {mobilePhone}</strong>
+              <div className="p-2.5 rounded-xl bg-gray-50 border border-gray-200 flex items-center justify-between text-xs">
+                <span className="text-gray-600">
+                  Code sent to <strong className="text-gray-900">{signupMethod === "phone" ? `+91 ${mobilePhone}` : email}</strong>
                 </span>
                 <button
                   type="button"
                   onClick={() => setView("signup-details")}
-                  className="text-primary font-bold hover:underline"
+                  className="text-black font-semibold hover:underline cursor-pointer"
                 >
                   Edit
                 </button>
               </div>
 
               <div className="space-y-2">
-                <Label className="block text-xs font-semibold text-center">Enter 6-Digit Code</Label>
+                <Label className="block text-xs font-semibold text-center text-gray-700">Enter 6-Digit Code</Label>
                 <div className="flex justify-between gap-1.5 max-w-[280px] mx-auto py-1">
                   {enteredOtp.map((digit, idx) => (
                     <input
@@ -893,7 +800,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           document.getElementById(`modal-signup-otp-${idx - 1}`)?.focus();
                         }
                       }}
-                      className="w-10 h-12 text-center text-lg font-bold rounded-lg border-2 border-border focus:border-primary focus:ring-1 focus:ring-primary/20 bg-background text-foreground outline-none"
+                      className="w-10 h-12 text-center text-lg font-bold rounded-xl border border-gray-300 focus:border-black focus:ring-1 focus:ring-black bg-white text-gray-900 outline-none"
                     />
                   ))}
                 </div>
@@ -901,21 +808,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
               <Button
                 type="submit"
-                className="w-full bg-primary text-primary-foreground hover:bg-primary/90 font-bold h-10 shadow-sm"
+                className="w-full bg-black text-white hover:bg-neutral-800 font-bold h-10 rounded-xl shadow-xs cursor-pointer"
                 disabled={isLoading || enteredOtp.join("").length !== 6}
               >
-                {isLoading ? "Verifying..." : "Verify Code & Set Password"}
+                {isLoading ? "Verifying..." : "Verify Code"}
                 <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
 
-              <div className="text-center text-xs text-muted-foreground pt-1">
+              <div className="text-center text-xs text-gray-500 pt-1">
                 {otpTimer > 0 ? (
                   <span>Resend code in {otpTimer}s</span>
                 ) : (
                   <button
                     type="button"
                     onClick={handleSendSignupOtp}
-                    className="text-primary font-bold hover:underline"
+                    className="text-black font-semibold hover:underline cursor-pointer"
                   >
                     Resend Code
                   </button>
@@ -929,35 +836,37 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           {/* ───────────────────────────────────────────────────────────────────────── */}
           {view === "signup-password" && (
             <form onSubmit={handleCompleteSignup} className="space-y-4">
-              <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-between text-xs">
-                <span className="text-emerald-800 font-semibold flex items-center gap-1.5">
-                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                  +91 {mobilePhone} Verified
+              <div className="p-2.5 rounded-xl bg-gray-50 border border-gray-200 flex items-center justify-between text-xs">
+                <span className="text-gray-900 font-semibold flex items-center gap-1.5">
+                  <CheckCircle2 className="h-3.5 w-3.5 text-black" />
+                  {signupMethod === "phone" ? `+91 ${mobilePhone}` : email}
                 </span>
-                <span className="capitalize font-medium text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full text-[10px]">
+                <span className="capitalize font-medium text-gray-700 bg-white border border-gray-200 px-2 py-0.5 rounded-md text-[10px]">
                   {selectedRole}
                 </span>
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="modalCreatePassword" className="text-xs font-semibold">
-                  Create Password <span className="text-red-500 font-bold">*</span>
+                <Label htmlFor="modalCreatePassword" className="text-xs font-semibold text-gray-700">
+                  Create Password <span className="text-red-500">*</span>
                 </Label>
                 <div className="relative">
-                  <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+                  <Lock className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
                   <Input
                     id="modalCreatePassword"
+                    name="signupPassword"
                     type={showPassword ? "text" : "password"}
-                    placeholder="Min 8 chars, mixed letters & numbers"
-                    className="pl-10 pr-10 h-10 text-sm"
+                    placeholder="Password (min. 8 characters)"
+                    className="pl-10 pr-10 h-10 text-sm border-gray-200 rounded-xl focus-visible:ring-black"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
+                    autoComplete="new-password"
                     required
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-3 text-muted-foreground hover:text-foreground"
+                    className="absolute right-3 top-3 text-gray-400 hover:text-gray-700"
                     tabIndex={-1}
                   >
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -967,41 +876,41 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="modalConfirmPassword" className="text-xs font-semibold">
-                  Confirm Password <span className="text-red-500 font-bold">*</span>
+                <Label htmlFor="modalConfirmPassword" className="text-xs font-semibold text-gray-700">
+                  Confirm Password <span className="text-red-500">*</span>
                 </Label>
                 <div className="relative">
-                  <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+                  <Lock className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
                   <Input
                     id="modalConfirmPassword"
+                    name="signupConfirmPassword"
                     type={showConfirmPassword ? "text" : "password"}
-                    placeholder="Re-enter password"
-                    className={`pl-10 pr-10 h-10 text-sm ${confirmPassword && password !== confirmPassword ? "border-destructive" : ""
-                      }`}
+                    placeholder="Confirm password"
+                    className={`pl-10 pr-10 h-10 text-sm border-gray-200 rounded-xl focus-visible:ring-black ${
+                      confirmPassword && password !== confirmPassword ? "border-red-400" : ""
+                    }`}
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
+                    autoComplete="new-password"
                     required
                   />
                   <button
                     type="button"
                     onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                    className="absolute right-3 top-3 text-muted-foreground hover:text-foreground"
+                    className="absolute right-3 top-3 text-gray-400 hover:text-gray-700"
                     tabIndex={-1}
                   >
                     {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
                 {confirmPassword && password !== confirmPassword && (
-                  <p className="text-[11px] text-destructive font-medium">Passwords do not match.</p>
-                )}
-                {confirmPassword && password === confirmPassword && (
-                  <p className="text-[11px] text-green-600 font-medium">✓ Passwords match</p>
+                  <p className="text-[11px] text-red-600 font-medium">Passwords do not match.</p>
                 )}
               </div>
 
               <Button
                 type="submit"
-                className="w-full bg-primary text-primary-foreground hover:bg-primary/90 font-bold h-10 shadow-sm"
+                className="w-full bg-black text-white hover:bg-neutral-800 font-bold h-10 rounded-xl shadow-xs cursor-pointer"
                 disabled={isLoading}
               >
                 {isLoading ? "Creating Account..." : "Complete & Continue"}
@@ -1009,22 +918,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </Button>
             </form>
           )}
-
-          <div className="mt-4 pt-3 border-t border-border/40 text-center space-y-1">
-            <span className="text-[11px] text-muted-foreground flex items-center justify-center gap-1.5">
-              <ShieldCheck className="h-3.5 w-3.5 text-primary" />
-              Your filled details on the page remain safe and intact
-            </span>
-            <div className="pt-0.5">
-              <a
-                href="/auth?mode=login"
-                onClick={() => handleClose()}
-                className="text-[11px] text-muted-foreground hover:text-foreground underline transition-colors"
-              >
-                Prefer full screen? Open full sign in page →
-              </a>
-            </div>
-          </div>
         </div>
       </DialogContent>
     </Dialog>

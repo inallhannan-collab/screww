@@ -9,6 +9,8 @@ import { Star, Loader2, CheckCircle, MessageSquare, LogIn, Edit, AlertCircle } f
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { useAuth, isValidUUID } from "@/hooks/useAuth";
+import { createNotification } from "@/services/notificationService";
+import { toSentenceCase, autoCapitalizeFirstLetter } from "@/lib/textFormatters";
 
 interface WriteReviewModalProps {
   isOpen: boolean;
@@ -49,12 +51,12 @@ const WriteReviewModal = ({
   const [isContractorAccount, setIsContractorAccount] = useState(false);
 
   const isContractorUser = Boolean(
-    role === "contractor" ||
-    user?.user_metadata?.role === "contractor" ||
-    user?.user_metadata?.account_type === "contractor" ||
-    localStorage.getItem("screww_cached_role") === "contractor" ||
-    (user?.id && localStorage.getItem(`screww_contractor_profile_${user.id}`)) ||
-    localStorage.getItem("screww_contractor_profile")
+    user && (
+      role === "contractor" ||
+      user?.user_metadata?.role === "contractor" ||
+      user?.user_metadata?.account_type === "contractor" ||
+      Boolean(localStorage.getItem(`screww_contractor_profile_${user.id}`))
+    )
   );
 
   const isSelf = Boolean(
@@ -156,6 +158,21 @@ const WriteReviewModal = ({
         }
       }
 
+      // Verify that reviews can only be submitted for verified, completed projects
+      if (projectRequestId) {
+        const { data: prData } = await supabase
+          .from("project_requests")
+          .select("status")
+          .eq("id", projectRequestId)
+          .maybeSingle();
+
+        if (prData && prData.status !== "completed") {
+          toast.error("Reviews can only be submitted for verified, mutually completed projects.");
+          setIsSubmitting(false);
+          return;
+        }
+      }
+
       // Check if user already reviewed this contractor previously
       const { data: existingReviews } = await supabase
         .from("contractor_reviews")
@@ -168,11 +185,12 @@ const WriteReviewModal = ({
 
       if (targetReviewId) {
         // User can rate at most once: always update the existing review
+        const cleanFeedback = toSentenceCase(feedback.trim());
         const { error } = await supabase
           .from("contractor_reviews")
           .update({
             rating,
-            feedback: feedback.trim(),
+            feedback: cleanFeedback,
           })
           .eq("id", targetReviewId);
 
@@ -187,18 +205,63 @@ const WriteReviewModal = ({
           }
         }
 
+        // Notify contractor of updated review
+        try {
+          const clientName = activeUser?.user_metadata?.full_name || activeUser?.email?.split("@")[0] || "A client";
+          await createNotification({
+            userId: contractorUserId || contractorId,
+            type: "review_updated",
+            title: `Review Updated (${rating} Star${rating > 1 ? "s" : ""})`,
+            message: `${clientName} updated their review: "${cleanFeedback.slice(0, 80)}${cleanFeedback.length > 80 ? "..." : ""}"`,
+            link: "/contractor-dashboard?tab=reviews",
+            data: {
+              contractorId,
+              contractorUserId,
+              homeownerId,
+              rating,
+              reviewId: targetReviewId,
+              action: "update"
+            }
+          });
+        } catch (e) {
+          console.warn("Could not send review update notification:", e);
+        }
+
         toast.success("Your review has been updated successfully!");
       } else {
+        const cleanFeedback = toSentenceCase(feedback.trim());
         // Insert single new review
         const { error } = await supabase.from("contractor_reviews").insert({
           contractor_id: contractorId,
           homeowner_id: homeownerId,
           rating,
-          feedback: feedback.trim(),
+          feedback: cleanFeedback,
           project_request_id: projectRequestId || null,
         });
 
         if (error) throw error;
+
+        // Notify contractor of new review
+        try {
+          const clientName = activeUser?.user_metadata?.full_name || activeUser?.email?.split("@")[0] || "A client";
+          await createNotification({
+            userId: contractorUserId || contractorId,
+            type: "review",
+            title: `New ${rating}-Star Review Received`,
+            message: `${clientName} left a ${rating}-star review: "${feedback.trim().slice(0, 80)}${feedback.trim().length > 80 ? "..." : ""}"`,
+            link: "/contractor-dashboard?tab=reviews",
+            data: {
+              contractorId,
+              contractorUserId,
+              homeownerId,
+              rating,
+              action: "new"
+            }
+          });
+        } catch (e) {
+          console.warn("Could not send new review notification:", e);
+        }
+
         toast.success("Review and rating submitted successfully!");
       }
 
@@ -281,12 +344,12 @@ const WriteReviewModal = ({
         </DialogHeader>
 
         {isSelf ? (
-          <div className="py-6 text-center space-y-3 bg-amber-50 rounded-xl border border-amber-200 p-4">
-            <AlertCircle className="h-8 w-8 text-amber-600 mx-auto" />
-            <p className="text-sm font-bold text-amber-900">
+          <div className="py-6 text-center space-y-3 bg-neutral-100 rounded-xl border border-neutral-300 p-4">
+            <AlertCircle className="h-8 w-8 text-neutral-800 mx-auto" />
+            <p className="text-sm font-bold text-neutral-950">
               You cannot review your own profile.
             </p>
-            <p className="text-xs text-amber-700">
+            <p className="text-xs text-neutral-600">
               Reviews can only be submitted by clients and customers.
             </p>
             <Button type="button" variant="outline" onClick={onClose} className="mt-2">
@@ -391,7 +454,8 @@ const WriteReviewModal = ({
                 placeholder="Describe project quality, timeliness, communication, and professionalism..."
                 className="text-xs resize-none"
                 value={feedback}
-                onChange={(e) => setFeedback(e.target.value)}
+                onChange={(e) => setFeedback(autoCapitalizeFirstLetter(e.target.value))}
+                onBlur={() => setFeedback(toSentenceCase(feedback.trim()))}
                 required
               />
             </div>

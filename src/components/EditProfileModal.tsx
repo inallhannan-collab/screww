@@ -7,6 +7,7 @@ import { User, MapPin, Loader2, Phone, Mail, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth, isValidUUID } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
+import { toTitleCase, autoCapitalizeFirstLetter } from "@/lib/textFormatters";
 
 interface EditProfileModalProps {
   isOpen: boolean;
@@ -98,8 +99,8 @@ const EditProfileModal = ({ isOpen, onClose }: EditProfileModalProps) => {
 
     setIsSaving(true);
     try {
-      const cleanName = name.trim();
-      const cleanLocation = location.trim();
+      const cleanName = toTitleCase(name.trim());
+      const cleanLocation = toTitleCase(location.trim());
 
       // 1. Update Supabase Auth user metadata
       try {
@@ -142,14 +143,15 @@ const EditProfileModal = ({ isOpen, onClose }: EditProfileModalProps) => {
           console.warn("Error updating profiles table:", profileError);
         }
 
-        // If contractor, also update areas_served in contractor_profiles
+        // If contractor, also update business_name & areas_served in contractor_profiles
         if (role === "contractor") {
           await supabase
             .from("contractor_profiles")
             .update({
+              business_name: cleanName,
               areas_served: [cleanLocation],
             })
-            .eq("id", effectiveUserId);
+            .or(`id.eq.${effectiveUserId},user_id.eq.${effectiveUserId}`);
         }
       }
 
@@ -166,7 +168,7 @@ const EditProfileModal = ({ isOpen, onClose }: EditProfileModalProps) => {
           parsed.location = cleanLocation;
           localStorage.setItem("screww_custom_user", JSON.stringify(parsed));
         }
-      } catch (e) {}
+      } catch (e) { }
 
       if (user) {
         const updatedUser = {
@@ -198,8 +200,8 @@ const EditProfileModal = ({ isOpen, onClose }: EditProfileModalProps) => {
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="sm:max-w-[440px] rounded-3xl p-0 overflow-hidden border-none shadow-2xl">
-        <div className="bg-[#17253d] p-6 text-white relative">
-          <div className="flex items-center gap-2 text-xs font-bold text-amber-400 uppercase tracking-widest mb-1">
+        <div className="bg-black p-6 text-white relative">
+          <div className="flex items-center gap-2 text-xs font-bold text-neutral-400 uppercase tracking-widest mb-1">
             <User className="h-4 w-4" /> User Account
           </div>
           <DialogTitle className="text-2xl font-display font-extrabold text-white">
@@ -212,25 +214,37 @@ const EditProfileModal = ({ isOpen, onClose }: EditProfileModalProps) => {
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
           {/* Account Identifier Card */}
-          <div className="p-3 bg-gray-50 dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl flex items-center justify-between text-xs">
-            <div className="flex items-center gap-2 text-muted-foreground">
-              {formattedPhone ? (
-                <>
-                  <Phone className="h-3.5 w-3.5 text-emerald-600" />
+          <div className="p-3 bg-gray-50 dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl space-y-2 text-xs">
+            {formattedPhone && (
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-muted-foreground">
+                  <Phone className="h-3.5 w-3.5 text-neutral-800" />
                   <span className="font-semibold text-gray-800 dark:text-gray-200">{formattedPhone}</span>
-                </>
-              ) : user?.email && !isSyntheticEmail ? (
-                <>
-                  <Mail className="h-3.5 w-3.5 text-blue-600" />
+                </div>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-neutral-100 text-neutral-800 border border-neutral-300 flex items-center gap-1">
+                  <CheckCircle2 className="h-3 w-3 text-neutral-800" /> Linked
+                </span>
+              </div>
+            )}
+            {user?.email && !isSyntheticEmail && (
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-muted-foreground">
+                  <Mail className="h-3.5 w-3.5 text-neutral-800" />
                   <span className="font-semibold text-gray-800 dark:text-gray-200 truncate max-w-[200px]">{user.email}</span>
-                </>
-              ) : (
-                <span>Account Verified</span>
-              )}
-            </div>
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 flex items-center gap-1">
-              <CheckCircle2 className="h-3 w-3" /> Active
-            </span>
+                </div>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-neutral-100 text-neutral-800 border border-neutral-300 flex items-center gap-1">
+                  <CheckCircle2 className="h-3 w-3 text-neutral-800" /> Verified
+                </span>
+              </div>
+            )}
+            {!formattedPhone && (!user?.email || isSyntheticEmail) && (
+              <div className="flex items-center justify-between">
+                <span className="text-muted-foreground">Account Verified</span>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-neutral-100 text-neutral-800 border border-neutral-300 flex items-center gap-1">
+                  <CheckCircle2 className="h-3 w-3 text-neutral-800" /> Active
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Full Name */}
@@ -242,7 +256,8 @@ const EditProfileModal = ({ isOpen, onClose }: EditProfileModalProps) => {
               type="text"
               placeholder="e.g. Rahul Sharma"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => setName(autoCapitalizeFirstLetter(e.target.value))}
+              onBlur={() => setName(toTitleCase(name.trim()))}
               className="h-11 rounded-xl font-medium border-border/80"
               disabled={isLoading || isSaving}
               required
@@ -258,7 +273,8 @@ const EditProfileModal = ({ isOpen, onClose }: EditProfileModalProps) => {
               type="text"
               placeholder="e.g. Visakhapatnam, Andhra Pradesh"
               value={location}
-              onChange={(e) => setLocation(e.target.value)}
+              onChange={(e) => setLocation(autoCapitalizeFirstLetter(e.target.value))}
+              onBlur={() => setLocation(toTitleCase(location.trim()))}
               className="h-11 rounded-xl font-medium border-border/80"
               disabled={isLoading || isSaving}
               required
@@ -273,11 +289,10 @@ const EditProfileModal = ({ isOpen, onClose }: EditProfileModalProps) => {
                     key={city}
                     type="button"
                     onClick={() => setLocation(city)}
-                    className={`text-[11px] px-2.5 py-1 rounded-lg border transition-all ${
-                      location.toLowerCase().includes(city.toLowerCase())
-                        ? "bg-primary text-primary-foreground border-primary font-bold shadow-xs"
-                        : "bg-gray-100 dark:bg-zinc-800 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-zinc-700 hover:bg-gray-200 font-medium"
-                    }`}
+                    className={`text-[11px] px-2.5 py-1 rounded-lg border transition-all ${location.toLowerCase().includes(city.toLowerCase())
+                      ? "bg-primary text-primary-foreground border-primary font-bold shadow-xs"
+                      : "bg-gray-100 dark:bg-zinc-800 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-zinc-700 hover:bg-gray-200 font-medium"
+                      }`}
                   >
                     {city}
                   </button>

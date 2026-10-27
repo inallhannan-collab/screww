@@ -2,10 +2,9 @@ import React, { useState, useEffect, useRef } from "react";
 import {
   Image as ImageIcon,
   FileText,
-  Sparkles,
   ArrowLeftRight,
   Send,
-  Heart,
+  ThumbsUp,
   MessageSquare,
   Share2,
   Trash2,
@@ -18,7 +17,9 @@ import {
   MoreVertical,
   Check,
   Eye,
-  Film
+  Film,
+  ChevronDown,
+  ChevronUp
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -32,6 +33,14 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/hooks/useAuth";
+import { createNotification } from "@/services/notificationService";
+import { isGenericContractorName } from "@/lib/contractorUtils";
+import {
+  broadcastFeedInteraction,
+  subscribeToLiveFeedInteractions,
+} from "@/services/feedRealtimeService";
+import { RealtimeTimeAgo, formatRealtimeTimeAgo } from "@/lib/timeUtils";
 
 export type PostMediaType = "image" | "video" | "document" | "before_after";
 
@@ -79,6 +88,7 @@ interface ContractorPostsFeedProps {
   initialBio?: string;
   currentUserName?: string;
   currentUserAvatar?: string;
+  initialLimit?: number;
 }
 
 export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
@@ -92,12 +102,15 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
   initialBio = "",
   currentUserName = "Visitor",
   currentUserAvatar,
+  initialLimit,
 }) => {
+  const { user } = useAuth();
   const storageKey = `screww_contractor_posts_${contractorId}`;
 
   // Posts state
   const [posts, setPosts] = useState<ContractorPost[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isExpandedAll, setIsExpandedAll] = useState(false);
 
   // Composer state
   const [content, setContent] = useState("");
@@ -145,7 +158,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
         const lastPurgeTime = lastPurgeStr ? new Date(lastPurgeStr).getTime() : 0;
 
         savedPosts = savedPosts.filter((p) => {
-          if (!p || !p.id || p.id.startsWith("seed_post_")) return false;
+          if (!p || !p.id || p.id.startsWith("seed_post_") || p.id.startsWith("feed-") || p.id.startsWith("post_builder_boyina") || p.id.startsWith("post_sample_")) return false;
           if (lastPurgeTime > 0 && p.createdAt) {
             const t = new Date(p.createdAt).getTime();
             if (t > 0 && t < lastPurgeTime) return false;
@@ -153,26 +166,56 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
           return true;
         });
 
-        // 2. Try fetching from Supabase reference_contacts
-        if (savedPosts.length === 0 && contractorId) {
+        // 2. Fetch from Supabase reference_contacts ALWAYS and merge with local posts
+        if (contractorId) {
           try {
             const { data } = await supabase
               .from("contractor_profiles")
-              .select("reference_contacts")
-              .eq("id", contractorId)
+              .select("id, user_id, reference_contacts")
+              .or(`id.eq.${contractorId},user_id.eq.${contractorId}`)
               .maybeSingle();
 
+            if (data?.user_id && data.user_id !== contractorId) {
+              const userLocal = localStorage.getItem(`screww_contractor_posts_${data.user_id}`);
+              if (userLocal) {
+                try {
+                  const parsed = JSON.parse(userLocal);
+                  if (Array.isArray(parsed)) {
+                    savedPosts = [...savedPosts, ...parsed];
+                  }
+                } catch {}
+              }
+            }
+
             if (data?.reference_contacts && typeof data.reference_contacts === "object") {
-              const remotePosts = (data.reference_contacts as any)?.social_posts;
+              const refs = data.reference_contacts as any;
+              const remotePosts =
+                (Array.isArray(refs?.social_posts) && refs.social_posts.length > 0 ? refs.social_posts : null) ||
+                (Array.isArray((data as any)?.posts) && (data as any).posts.length > 0 ? (data as any).posts : null) ||
+                (Array.isArray((data as any)?.portfolio_posts) ? (data as any).portfolio_posts : []);
+
               if (Array.isArray(remotePosts) && remotePosts.length > 0) {
-                savedPosts = remotePosts.filter((p: ContractorPost) => {
-                  if (!p || !p.id || p.id.startsWith("seed_post_")) return false;
+                const filteredRemote = remotePosts.filter((p: ContractorPost) => {
+                  if (!p || !p.id || p.id.startsWith("seed_post_") || p.id.startsWith("feed-") || p.id.startsWith("post_builder_boyina") || p.id.startsWith("post_sample_")) return false;
                   if (lastPurgeTime > 0 && p.createdAt) {
                     const t = new Date(p.createdAt).getTime();
                     if (t > 0 && t < lastPurgeTime) return false;
                   }
                   return true;
                 });
+
+                // Map remote posts (which have cloud likes and comments)
+                const postMap = new Map<string, ContractorPost>();
+                filteredRemote.forEach((rp: ContractorPost) => postMap.set(rp.id, rp));
+
+                // If local has posts not yet in remote, keep them
+                savedPosts.forEach((lp: ContractorPost) => {
+                  if (!postMap.has(lp.id)) {
+                    postMap.set(lp.id, lp);
+                  }
+                });
+
+                savedPosts = Array.from(postMap.values());
               }
             }
           } catch (err) {
@@ -196,14 +239,84 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
 
     loadPosts();
 
+    const onPostsUpdated = () => {
+      loadPosts();
+    };
+    window.addEventListener("screww_contractor_posts_updated", onPostsUpdated);
+    window.addEventListener("storage", onPostsUpdated);
+
     const onPurgeEvent = () => {
       setPosts([]);
       localStorage.removeItem(storageKey);
     };
     window.addEventListener("screww_data_purged", onPurgeEvent);
 
+    // Realtime live interaction subscription across all tabs & online users
+    const unsubscribeLive = subscribeToLiveFeedInteractions((interaction) => {
+      setPosts((prev) =>
+        prev.map((p) => {
+          if (p.id === interaction.postId) {
+            const nextLikes = interaction.likesCount !== undefined ? interaction.likesCount : p.likesCount;
+            let nextComments = p.comments;
+            if (Array.isArray(interaction.comments)) {
+              const cMap = new Map<string, PostComment>();
+              p.comments.forEach((c) => cMap.set(c.id, c));
+              interaction.comments.forEach((c: any) => {
+                cMap.set(String(c.id), {
+                  id: String(c.id),
+                  authorName: c.authorName || "Client",
+                  authorAvatar: c.authorAvatar,
+                  text: c.text,
+                  createdAt: c.createdAt || new Date().toISOString(),
+                });
+              });
+              nextComments = Array.from(cMap.values());
+            } else if (interaction.newComment) {
+              const nc = interaction.newComment;
+              const newC: PostComment = {
+                id: String(nc.id),
+                authorName: nc.authorName || "Client",
+                text: nc.text,
+                createdAt: nc.createdAt || new Date().toISOString(),
+              };
+              if (!p.comments.some((c) => c.id === newC.id)) {
+                nextComments = [newC, ...p.comments];
+              }
+            }
+            return {
+              ...p,
+              likesCount: nextLikes,
+              comments: nextComments,
+            };
+          }
+          return p;
+        })
+      );
+    });
+
+    // Realtime subscription for contractor profile updates
+    const channel = supabase
+      .channel(`contractor_feed_${contractorId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "contractor_profiles",
+          filter: `id=eq.${contractorId}`,
+        },
+        () => {
+          loadPosts();
+        }
+      )
+      .subscribe();
+
     return () => {
+      unsubscribeLive();
+      window.removeEventListener("screww_contractor_posts_updated", onPostsUpdated);
+      window.removeEventListener("storage", onPostsUpdated);
       window.removeEventListener("screww_data_purged", onPurgeEvent);
+      supabase.removeChannel(channel);
     };
   }, [contractorId, storageKey]);
 
@@ -216,7 +329,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
       // Sync to Supabase in background
       const { data: currentDoc } = await supabase
         .from("contractor_profiles")
-        .select("reference_contacts")
+        .select("id, user_id, reference_contacts")
         .eq("id", contractorId)
         .maybeSingle();
 
@@ -224,15 +337,33 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
         ? currentDoc.reference_contacts
         : {};
 
-      await supabase
-        .from("contractor_profiles")
-        .update({
-          reference_contacts: {
-            ...(existingRef as any),
-            social_posts: updatedPosts as any,
-          } as any,
-        })
-        .eq("id", contractorId);
+      const newRef = {
+        ...(existingRef as any),
+        social_posts: updatedPosts as any,
+      };
+
+      const targetUserId = currentDoc?.user_id || contractorId;
+      let saved = false;
+      if (targetUserId) {
+        try {
+          const { error: rpcErr } = await (supabase.rpc as any)("save_contractor_profile_direct", {
+            p_user_id: targetUserId,
+            p_reference_contacts: newRef,
+          });
+          if (!rpcErr) saved = true;
+        } catch (rpcErr) {
+          console.warn("RPC direct save failed, falling back to update:", rpcErr);
+        }
+      }
+
+      if (!saved) {
+        await supabase
+          .from("contractor_profiles")
+          .update({
+            reference_contacts: newRef as any,
+          })
+          .eq("id", contractorId);
+      }
     } catch (e) {
       console.warn("Failed syncing posts to cloud, persisted locally:", e);
     }
@@ -376,6 +507,22 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
       setAfterImage(null);
       setActiveUploadType("none");
 
+      // Notify contractor that post is published (no AI symbol)
+      const recipientUserId = user?.id || contractorId;
+      if (recipientUserId) {
+        createNotification({
+          userId: recipientUserId,
+          type: "post_created",
+          title: "Post Published",
+          message: "Your post has been successfully published to your feed.",
+          link: `/contractor/${contractorId}?tab=posts`,
+          data: {
+            postId: newPost.id,
+            contractorId,
+          },
+        }).catch((e) => console.warn("Failed to create post notification:", e));
+      }
+
       toast.success("Post published to your feed!");
     } catch (err) {
       console.error("Error creating post:", err);
@@ -387,9 +534,13 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
 
   // ── Post Interactions ──
   const handleToggleLike = (postId: string) => {
+    let justLiked = false;
+    let postContent = "";
     const updated = posts.map((p) => {
       if (p.id === postId) {
         const liked = !p.likedByMe;
+        justLiked = liked;
+        postContent = p.content || "project update";
         return {
           ...p,
           likedByMe: liked,
@@ -399,15 +550,46 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
       return p;
     });
     persistPosts(updated);
+    window.dispatchEvent(new Event("screww_contractor_posts_updated"));
+
+    // Broadcast live interaction to all open tabs and active users in real-time
+    const targetPost = updated.find((p) => p.id === postId);
+    if (targetPost) {
+      broadcastFeedInteraction({
+        postId,
+        likesCount: targetPost.likesCount,
+        senderId: user?.id,
+      });
+    }
+
+    if (justLiked && !isOwnProfile && user?.id !== contractorId) {
+      const notifDedupeKey = `screww_like_notif_${user?.id || "anon"}_${postId}`;
+      if (!sessionStorage.getItem(notifDedupeKey)) {
+        sessionStorage.setItem(notifDedupeKey, "true");
+        createNotification({
+          userId: contractorId,
+          type: "post_like",
+          title: "Someone liked your post",
+          message: `Someone liked your post "${postContent.slice(0, 45)}..."`,
+          link: `/contractor/${contractorId}?tab=posts`,
+          data: { postId, likerId: user?.id, contractorId },
+        }).catch(() => {});
+      }
+    }
   };
 
   const handleAddComment = (postId: string) => {
     const text = (commentInputs[postId] || "").trim();
     if (!text) return;
 
+    const author =
+      currentUserName ||
+      user?.user_metadata?.full_name ||
+      (user?.email ? user.email.split("@")[0] : "Client");
+
     const newComment: PostComment = {
       id: `comment_${Date.now()}`,
-      authorName: currentUserName || "Client",
+      authorName: author,
       authorAvatar: currentUserAvatar,
       text,
       createdAt: new Date().toISOString(),
@@ -424,8 +606,45 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
     });
 
     persistPosts(updated);
+    window.dispatchEvent(new Event("screww_contractor_posts_updated"));
+
+    // Broadcast live comment interaction to all open tabs and active users in real-time
+    const targetPost = updated.find((p) => p.id === postId);
+    if (targetPost) {
+      broadcastFeedInteraction({
+        postId,
+        comments: targetPost.comments as any,
+        newComment: {
+          id: newComment.id,
+          authorName: newComment.authorName,
+          text: newComment.text,
+          createdAt: newComment.createdAt,
+          timeAgo: "Just now",
+        },
+        commentsCount: targetPost.comments.length,
+        senderId: user?.id,
+      });
+    }
+
     setCommentInputs((prev) => ({ ...prev, [postId]: "" }));
     toast.success("Comment added!");
+
+    // Send comment notification to contractor if commenter is not the contractor
+    if (!isOwnProfile && user?.id !== contractorId) {
+      createNotification({
+        userId: contractorId,
+        type: "post_comment",
+        title: "New comment on your post",
+        message: `${author} commented: "${text.slice(0, 45)}..."`,
+        link: `/contractor/${contractorId}?tab=posts`,
+        data: {
+          postId,
+          commenterName: author,
+          commenterId: user?.id,
+          contractorId,
+        },
+      }).catch(() => {});
+    }
   };
 
   const handleShare = async (post: ContractorPost) => {
@@ -476,10 +695,10 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
     <div className="space-y-6">
       {/* ── CREATE POST COMPOSER (Exclusive for the Contractor) ── */}
       {isOwnProfile && (
-        <div className="bg-white rounded-2xl border border-gray-200/90 p-5 shadow-xs transition-all hover:border-gray-300">
+        <div className="bg-white rounded-lg border border-gray-200/90 p-5 shadow-xs transition-all hover:border-gray-300">
           <div className="flex items-center gap-3 pb-3 border-b border-gray-100">
-            <div className="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center font-bold text-base shrink-0 overflow-hidden shadow-2xs">
-              {contractorAvatar ? (
+            <div className="w-10 h-10 rounded-md bg-slate-900 text-white flex items-center justify-center font-bold text-base shrink-0 overflow-hidden shadow-2xs">
+              {contractorAvatar && !contractorAvatar.includes("contr_1") && !contractorAvatar.includes("placeholder") && !contractorAvatar.includes("/posts/") && !contractorAvatar.includes("/portfolio/") ? (
                 <img src={contractorAvatar} alt={contractorName} className="w-full h-full object-cover" />
               ) : (
                 <span>{(contractorName || "C").charAt(0).toUpperCase()}</span>
@@ -493,7 +712,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
                 {isVerified ? "Posting as Verified Pro" : "Posting as Professional"} • {trade}
               </p>
             </div>
-            <Badge variant="outline" className="text-[10px] bg-emerald-50 text-emerald-800 border-emerald-200 font-semibold hidden sm:inline-flex">
+            <Badge variant="outline" className="text-[10px] bg-neutral-100 text-neutral-800 border-neutral-200 dark:bg-neutral-800 dark:text-neutral-200 font-semibold hidden sm:inline-flex">
               Pro Feed
             </Badge>
           </div>
@@ -505,7 +724,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
               value={content}
               onChange={(e) => setContent(e.target.value)}
               placeholder="Share an update, showcase your work, or post project media..."
-              className="w-full text-sm placeholder:text-gray-400 border-0 focus:ring-0 resize-none outline-none leading-relaxed text-gray-900 p-1"
+              className="w-full text-sm placeholder:text-gray-400 rounded-xl border border-gray-200 bg-gray-50/50 hover:bg-white focus:bg-white focus:border-gray-400 focus:ring-1 focus:ring-black/10 resize-none outline-none leading-relaxed text-gray-900 p-3.5 sm:p-4 transition-all"
             />
           </div>
 
@@ -524,7 +743,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
                       </div>
                     ) : (
                       <div className="w-32 h-24 p-2.5 flex flex-col justify-between">
-                        <FileText className="h-6 w-6 text-blue-600" />
+                        <FileText className="h-6 w-6 text-gray-700" />
                         <div>
                           <p className="text-[10px] font-bold text-gray-800 truncate">{m.name}</p>
                           <p className="text-[9px] text-gray-400">{m.size}</p>
@@ -547,10 +766,10 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
 
           {/* Before & After Composer View */}
           {activeUploadType === "before_after" && (
-            <div className="p-4 rounded-xl bg-amber-50/50 border border-amber-200/80 mb-3 space-y-3">
+            <div className="p-4 rounded-xl bg-neutral-50 dark:bg-neutral-900/50 border border-neutral-200 dark:border-neutral-800 mb-3 space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-amber-900 flex items-center gap-1.5">
-                  <ArrowLeftRight className="h-3.5 w-3.5 text-amber-600" /> Before & After Transformation
+                <span className="text-xs font-bold text-neutral-900 dark:text-neutral-100 flex items-center gap-1.5">
+                  <ArrowLeftRight className="h-3.5 w-3.5 text-neutral-600 dark:text-neutral-400" /> Before & After Transformation
                 </span>
                 <button
                   type="button"
@@ -569,15 +788,15 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
                 {/* Before Slot */}
                 <div
                   onClick={() => beforeInputRef.current?.click()}
-                  className="border-2 border-dashed border-amber-300 rounded-xl p-3 text-center cursor-pointer hover:bg-amber-100/50 transition-colors relative min-h-[120px] flex flex-col items-center justify-center"
+                  className="border-2 border-dashed border-neutral-300 dark:border-neutral-700 rounded-xl p-3 text-center cursor-pointer hover:bg-neutral-100/60 dark:hover:bg-neutral-800/60 transition-colors relative min-h-[120px] flex flex-col items-center justify-center"
                 >
                   {beforeImage ? (
                     <img src={beforeImage} alt="Before preview" className="w-full h-28 object-cover rounded-lg" />
                   ) : (
                     <>
-                      <ImageIcon className="h-6 w-6 text-amber-600 mb-1" />
-                      <span className="text-xs font-bold text-amber-900">Upload "Before" Photo</span>
-                      <span className="text-[10px] text-amber-700">Click to choose image</span>
+                      <ImageIcon className="h-6 w-6 text-neutral-500 mb-1" />
+                      <span className="text-xs font-bold text-neutral-900 dark:text-neutral-100">Upload "Before" Photo</span>
+                      <span className="text-[10px] text-neutral-500">Click to choose image</span>
                     </>
                   )}
                   <span className="absolute top-2 left-2 bg-black/70 text-white text-[9px] font-black uppercase px-2 py-0.5 rounded">
@@ -588,18 +807,18 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
                 {/* After Slot */}
                 <div
                   onClick={() => afterInputRef.current?.click()}
-                  className="border-2 border-dashed border-emerald-300 rounded-xl p-3 text-center cursor-pointer hover:bg-emerald-50 transition-colors relative min-h-[120px] flex flex-col items-center justify-center"
+                  className="border-2 border-dashed border-neutral-300 dark:border-neutral-700 rounded-xl p-3 text-center cursor-pointer hover:bg-neutral-100/60 dark:hover:bg-neutral-800/60 transition-colors relative min-h-[120px] flex flex-col items-center justify-center"
                 >
                   {afterImage ? (
                     <img src={afterImage} alt="After preview" className="w-full h-28 object-cover rounded-lg" />
                   ) : (
                     <>
-                      <CheckCircle className="h-6 w-6 text-emerald-600 mb-1" />
-                      <span className="text-xs font-bold text-emerald-900">Upload "After" Photo</span>
-                      <span className="text-[10px] text-emerald-700">Click to choose image</span>
+                      <CheckCircle className="h-6 w-6 text-neutral-500 mb-1" />
+                      <span className="text-xs font-bold text-neutral-900 dark:text-neutral-100">Upload "After" Photo</span>
+                      <span className="text-[10px] text-neutral-500">Click to choose image</span>
                     </>
                   )}
-                  <span className="absolute top-2 left-2 bg-emerald-600 text-white text-[9px] font-black uppercase px-2 py-0.5 rounded">
+                  <span className="absolute top-2 left-2 bg-neutral-900 text-white text-[9px] font-black uppercase px-2 py-0.5 rounded">
                     After
                   </span>
                 </div>
@@ -647,7 +866,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
                 onClick={() => mediaInputRef.current?.click()}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-100 transition-colors"
               >
-                <ImageIcon className="h-4 w-4 text-emerald-600" />
+                <ImageIcon className="h-4 w-4 text-neutral-700" />
                 <span>Photo/Video</span>
               </button>
 
@@ -657,7 +876,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
                 onClick={() => docInputRef.current?.click()}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-gray-700 hover:bg-gray-100 transition-colors"
               >
-                <FileText className="h-4 w-4 text-blue-600" />
+                <FileText className="h-4 w-4 text-neutral-700" />
                 <span>Document</span>
               </button>
 
@@ -667,11 +886,11 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
                 onClick={() => setActiveUploadType("before_after")}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                   activeUploadType === "before_after"
-                    ? "bg-amber-100 text-amber-900 border border-amber-300"
+                    ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 shadow-xs"
                     : "text-gray-700 hover:bg-gray-100"
                 }`}
               >
-                <ArrowLeftRight className="h-4 w-4 text-amber-600" />
+                <ArrowLeftRight className="h-4 w-4" />
                 <span>Before & After</span>
               </button>
             </div>
@@ -680,7 +899,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
               type="button"
               disabled={isPublishing || (!content.trim() && pendingMedia.length === 0 && !beforeImage)}
               onClick={handleCreatePost}
-              className="bg-black hover:bg-neutral-800 text-white font-bold text-xs h-9 px-5 rounded-xl shadow-xs transition-colors"
+              className="bg-black hover:bg-neutral-800 text-white font-bold text-xs h-9 px-5 rounded-md shadow-xs transition-colors"
             >
               {isPublishing ? (
                 <>
@@ -703,7 +922,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
           <span className="text-xs font-medium">Loading posts feed...</span>
         </div>
       ) : posts.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-dashed border-gray-200 p-12 text-center space-y-3">
+        <div className="bg-white rounded-lg border border-dashed border-gray-200 p-12 text-center space-y-3">
           <div className="w-12 h-12 rounded-full bg-gray-100 flex items-center justify-center mx-auto text-gray-400">
             <ImageIcon className="h-6 w-6" />
           </div>
@@ -716,29 +935,49 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
         </div>
       ) : (
         <div className="space-y-5">
-          {posts.map((post) => {
+          {posts.slice(0, (initialLimit && !isExpandedAll) ? initialLimit : posts.length).map((post) => {
             const isCommentsOpen = Boolean(expandedComments[post.id]);
             const formattedTime = formatTimeAgo(post.createdAt);
 
             return (
               <article
                 key={post.id}
-                className="bg-white rounded-2xl border border-gray-200/80 p-5 sm:p-6 shadow-xs hover:shadow-sm transition-all space-y-4"
+                className="bg-white rounded-lg border border-gray-200/80 p-4 sm:p-6 shadow-xs hover:shadow-sm transition-all space-y-4"
               >
                 {/* 1. Header: Author, Profession, Timestamp & Delete */}
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-11 h-11 rounded-xl bg-slate-900 text-white flex items-center justify-center font-bold text-base shrink-0 overflow-hidden shadow-2xs">
-                      {post.contractorAvatar ? (
-                        <img src={post.contractorAvatar} alt={post.contractorName} className="w-full h-full object-cover" />
+                    <div className="w-11 h-11 rounded-md bg-slate-900 text-white flex items-center justify-center font-bold text-base shrink-0 overflow-hidden shadow-2xs">
+                    {(() => {
+                      const av = (contractorAvatar || post.contractorAvatar)?.trim().toLowerCase();
+                      const isAvValid = Boolean(
+                        av &&
+                        !av.includes("placeholder") &&
+                        !av.includes("contr_1") &&
+                        !av.includes("hero-clean-bg") &&
+                        !av.includes("/posts/") &&
+                        !av.includes("/portfolio/") &&
+                        !post.media?.some((m) => {
+                          const mUrl = (m?.url || m?.afterUrl || "").trim().toLowerCase();
+                          return mUrl && (mUrl === av || av.includes(mUrl) || mUrl.includes(av));
+                        })
+                      );
+
+                      return isAvValid ? (
+                        <img src={contractorAvatar || post.contractorAvatar!} alt={post.contractorName} className="w-full h-full object-cover" />
                       ) : (
-                        <span>{(post.contractorName || "C").charAt(0).toUpperCase()}</span>
-                      )}
+                        <span>{(post.contractorName || contractorName || "C").charAt(0).toUpperCase()}</span>
+                      );
+                    })()}
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="text-sm font-bold text-gray-900 hover:text-gray-700 transition-colors">
-                          {post.contractorName}
+                          {(() => {
+                            if (contractorName && !isGenericContractorName(contractorName)) return contractorName.trim();
+                            if (post.contractorName && !isGenericContractorName(post.contractorName)) return post.contractorName.trim();
+                            return contractorName || post.contractorName || "Contractor";
+                          })()}
                         </span>
                         {Boolean(isVerified && (post.isVerified ?? true)) && (
                           <span className="inline-flex items-center justify-center shrink-0" title="Verified Contractor">
@@ -747,11 +986,12 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
                         )}
                       </div>
                       <div className="flex items-center gap-2 text-[11px] text-gray-500 font-medium">
-                        <span className="text-gray-700 font-semibold">{post.trade}</span>
+                        {/* Always show the contractor's CURRENT trade from profile prop, never from post snapshot (which may be stale) */}
+                        <span className="text-gray-700 font-semibold">{trade}</span>
                         <span>•</span>
                         <span className="flex items-center gap-1">
                           <Clock className="h-3 w-3 text-gray-400" />
-                          {formattedTime}
+                          <RealtimeTimeAgo date={post.createdAt} className="text-gray-500 font-medium" />
                         </span>
                       </div>
                     </div>
@@ -771,7 +1011,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
 
                 {/* 2. Post Content Text */}
                 {post.content && (
-                  <p className="text-sm text-gray-800 leading-relaxed whitespace-pre-line font-normal">
+                  <p className="text-sm text-gray-800 leading-relaxed whitespace-pre-line font-normal break-words">
                     {post.content}
                   </p>
                 )}
@@ -788,10 +1028,10 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
                           >
                             <div className="flex items-center justify-between px-1">
                               <span className="text-[11px] font-bold text-gray-900 flex items-center gap-1.5 uppercase tracking-wider">
-                                <ArrowLeftRight className="h-3.5 w-3.5 text-amber-500" /> Project Transformation
+                                <ArrowLeftRight className="h-3.5 w-3.5 text-neutral-600" /> Project Transformation
                               </span>
-                              <Badge variant="outline" className="text-[10px] font-semibold bg-white flex items-center gap-1">
-                                <ArrowLeftRight className="h-3 w-3 text-amber-600" /> Before vs After
+                              <Badge variant="outline" className="text-[10px] font-semibold bg-white flex items-center gap-1 border-gray-200 text-gray-700">
+                                <ArrowLeftRight className="h-3 w-3 text-neutral-600" /> Before vs After
                               </Badge>
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -819,7 +1059,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
                                   alt="After work"
                                   className="w-full h-full object-cover group-hover:scale-102 transition-transform duration-300"
                                 />
-                                <span className="absolute top-2.5 left-2.5 bg-emerald-600 text-white text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-md shadow-xs">
+                                <span className="absolute top-2.5 left-2.5 bg-neutral-900 text-white text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-md shadow-xs">
                                   After (Completed)
                                 </span>
                               </div>
@@ -929,11 +1169,11 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
                       onClick={() => handleToggleLike(post.id)}
                       className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors ${
                         post.likedByMe
-                          ? "text-red-600 bg-red-50 hover:bg-red-100"
+                          ? "text-neutral-950 font-bold bg-neutral-100 hover:bg-neutral-200"
                           : "text-gray-600 hover:bg-gray-100"
                       }`}
                     >
-                      <Heart className={`h-4 w-4 ${post.likedByMe ? "fill-red-600 text-red-600" : ""}`} />
+                      <ThumbsUp className={`h-4 w-4 ${post.likedByMe ? "fill-neutral-950 stroke-neutral-950 text-neutral-950" : ""}`} />
                       <span>{post.likesCount > 0 ? `${post.likesCount} Like${post.likesCount > 1 ? "s" : ""}` : "Like"}</span>
                     </button>
 
@@ -978,7 +1218,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
                           <div key={c.id} className="p-3 rounded-xl bg-gray-50 border border-gray-100 text-xs space-y-1">
                             <div className="flex items-center justify-between">
                               <span className="font-bold text-gray-900">{c.authorName}</span>
-                              <span className="text-[10px] text-gray-400">{formatTimeAgo(c.createdAt)}</span>
+                              <RealtimeTimeAgo date={c.createdAt} className="text-[10px] text-gray-400 font-medium" />
                             </div>
                             <p className="text-gray-700 leading-relaxed">{c.text}</p>
                           </div>
@@ -1013,7 +1253,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
                         size="sm"
                         onClick={() => handleAddComment(post.id)}
                         disabled={!(commentInputs[post.id] || "").trim()}
-                        className="bg-black hover:bg-neutral-800 text-white font-bold text-xs h-8 px-3.5 rounded-xl shadow-xs"
+                        className="bg-black hover:bg-neutral-800 text-white font-bold text-xs h-8 px-3.5 rounded-md shadow-xs"
                       >
                         Reply
                       </Button>
@@ -1023,6 +1263,25 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
               </article>
             );
           })}
+
+          {initialLimit && posts.length > initialLimit && (
+            <div className="pt-2 text-center">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setIsExpandedAll(!isExpandedAll)}
+                className="text-xs font-bold text-gray-700 hover:text-black border-gray-200 hover:bg-gray-50 rounded-md h-9 px-4 cursor-pointer inline-flex items-center gap-1.5 shadow-2xs"
+              >
+                <span>{isExpandedAll ? "Show Less" : `Show More (${posts.length - initialLimit} more)`}</span>
+                {isExpandedAll ? (
+                  <ChevronUp className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                )}
+              </Button>
+            </div>
+          )}
         </div>
       )}
 
@@ -1081,19 +1340,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
 
 // ── Helper: Format Relative Time ──
 function formatTimeAgo(isoString: string): string {
-  try {
-    const diff = Math.floor((Date.now() - new Date(isoString).getTime()) / 1000);
-    if (diff < 60) return "Just now";
-    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-    if (diff < 604800) return `${Math.floor(diff / 86400)}d ago`;
-    return new Date(isoString).toLocaleDateString("en-IN", {
-      month: "short",
-      day: "numeric",
-    });
-  } catch {
-    return "Recently";
-  }
+  return formatRealtimeTimeAgo(isoString);
 }
 
 export default ContractorPostsFeed;

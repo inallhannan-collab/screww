@@ -12,7 +12,7 @@ const STAGES = [
   { key: "pending", label: "Request Sent", description: "Inquiry sent to pro" },
   { key: "accepted", label: "Responded", description: "Pro responded" },
   { key: "in_progress", label: "In Discussion", description: "Scoping & terms" },
-  { key: "completed", label: "Job Completed", description: "Job finished" },
+  { key: "completed", label: "Project Completed", description: "Project finished" },
 ];
 
 export const getStageIndex = (status: string): number => {
@@ -23,6 +23,10 @@ export const getStageIndex = (status: string): number => {
     case "responded":
       return 1;
     case "in_progress":
+      return 2;
+    case "completion_requested":
+      return 2;
+    case "concern_raised":
       return 2;
     case "completed":
     case "fulfilled":
@@ -38,6 +42,8 @@ export const getStageIndex = (status: string): number => {
 const StatusTracker = ({ status, className }: StatusTrackerProps) => {
   const currentIndex = getStageIndex(status);
   const isRejected = currentIndex === -1;
+  const isCompletionRequested = status === "completion_requested";
+  const isConcernRaised = status === "concern_raised";
 
   if (isRejected) {
     return (
@@ -55,9 +61,21 @@ const StatusTracker = ({ status, className }: StatusTrackerProps) => {
     <div className={cn("w-full space-y-2 py-2", className)}>
       <div className="flex items-center justify-between text-xs font-bold text-muted-foreground mb-1">
         <span>Status Progress</span>
-        <span className="text-primary capitalize">
-          {currentIndex === 3 ? "Closed & Verified" : `Stage ${currentIndex + 1} of 4: ${STAGES[currentIndex]?.label}`}
-        </span>
+        {isCompletionRequested ? (
+          <span className="text-neutral-900 font-bold flex items-center gap-1">
+            <span className="h-2 w-2 rounded-full bg-neutral-900 animate-pulse" />
+            Completion Requested (Reviewing)
+          </span>
+        ) : isConcernRaised ? (
+          <span className="text-red-600 font-bold flex items-center gap-1">
+            <span className="h-2 w-2 rounded-full bg-red-500 animate-pulse" />
+            Concern Raised
+          </span>
+        ) : (
+          <span className="text-primary capitalize">
+            {currentIndex === 3 ? "Mutually Verified & Closed" : `Stage ${currentIndex + 1} of 4: ${STAGES[currentIndex]?.label}`}
+          </span>
+        )}
       </div>
       
       {/* Progress Bar Container */}

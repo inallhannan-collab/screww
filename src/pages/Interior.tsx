@@ -39,16 +39,36 @@ const Interior = () => {
       const { data, error } = await supabase
         .from("contractor_profiles")
         .select(`
-          *,
+          id,
+          user_id,
+          business_name,
+          category,
+          city,
+          areas_served,
+          years_experience,
+          is_verified,
+          approval_status,
+          banner_url,
+          pricing_min,
+          pricing_max,
+          bio,
+          reference_contacts,
+          created_at,
+          updated_at,
           profiles (phone, avatar_url, full_name),
           contractor_portfolio (image_url),
           contractor_reviews (rating),
           project_requests (id, status)
         `)
-        .eq("approval_status", "approved");
+        .eq("approval_status", "approved")
+        .order("created_at", { ascending: false })
+        .limit(60);
 
-      if (error) throw error;
-      return data;
+      if (error) {
+        console.error("Interior designers fetch error:", error);
+        return [];
+      }
+      return data || [];
     },
   });
 
@@ -79,7 +99,7 @@ const Interior = () => {
 
       const minPrice = rawMin;
       const maxPrice = rawMax;
-      const image = c.contractor_portfolio?.[0]?.image_url || "/screww/15.png";
+      const image = c.contractor_portfolio?.[0]?.image_url || "/screww/15.webp";
 
       const customPricingUnit = (typeof c.reference_contacts === "object" && !Array.isArray(c.reference_contacts))
         ? (c.reference_contacts as any)?.pricing_unit
@@ -157,6 +177,8 @@ const Interior = () => {
       const rB = b.rating === "New" ? 0 : parseFloat(b.rating);
       return rB - rA;
     }
+    if (sortBy === "location-asc") return (a.location || "").localeCompare(b.location || "");
+    if (sortBy === "location-desc") return (b.location || "").localeCompare(a.location || "");
     if (sortBy === "experience") return b.yearsExpNum - a.yearsExpNum;
     if (sortBy === "projects") return b.jobsCompleted - a.jobsCompleted;
     return 0;
@@ -188,7 +210,7 @@ const Interior = () => {
       <section
         className="relative z-40 overflow-visible py-12 md:py-16 text-white"
         style={{
-          backgroundImage: "url('/screww/15.png')",
+          backgroundImage: "url('/screww/15.webp')",
           backgroundSize: "cover",
           backgroundPosition: "center 30%",
           backgroundRepeat: "no-repeat",
@@ -389,6 +411,8 @@ const Interior = () => {
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="top-rated">Top Rated</SelectItem>
+                      <SelectItem value="location-asc">Location (A to Z)</SelectItem>
+                      <SelectItem value="location-desc">Location (Z to A)</SelectItem>
                       <SelectItem value="experience">Experience</SelectItem>
                       <SelectItem value="projects">Most Projects</SelectItem>
                     </SelectContent>
@@ -397,7 +421,7 @@ const Interior = () => {
               </div>
 
               {isLoading ? (
-                <Loading message="Finding verified interior designers..." className="py-20" />
+                <Loading message="Loading..." className="py-20" />
               ) : filtered.length === 0 ? (
                 <div className="bg-white rounded-xl p-12 text-center border border-gray-200">
                   <Palette className="h-12 w-12 text-muted-foreground/30 mx-auto mb-3" />

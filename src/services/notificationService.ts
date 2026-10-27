@@ -1,9 +1,10 @@
 import { supabase } from "@/integrations/supabase/client";
+import { getNowIST } from "@/lib/timeUtils";
 
 export interface AppNotification {
   id: string;
   user_id: string;
-  type: "proposal_accepted" | "project_status_update" | "quote_update" | "profile_view" | "new_request" | "new_inquiry" | "job_interest" | "general";
+  type: "proposal_accepted" | "project_status_update" | "quote_update" | "profile_view" | "new_request" | "new_inquiry" | "job_interest" | "like" | "post_like" | "post_comment" | "general" | "review" | "review_updated" | "post_created";
   title: string;
   message: string;
   link?: string;
@@ -28,11 +29,39 @@ const LOCAL_NOTIFICATIONS_KEY = "screww_app_notifications";
 const LOCAL_PROFILE_VIEWS_KEY = "screww_profile_views";
 const LAST_VIEW_KEY = "screww_last_view_logged";
 
+import { isValidUUID } from "@/hooks/useAuth";
+
 // Helper for local storage notifications fallback & offline caching
 const getLocalNotifications = (): AppNotification[] => {
   try {
     const raw = localStorage.getItem(LOCAL_NOTIFICATIONS_KEY);
-    return raw ? JSON.parse(raw) : [];
+    if (!raw) return [];
+    const list: AppNotification[] = JSON.parse(raw);
+    const cleaned = list
+      .filter(n => {
+        if (n.id.startsWith("welcome_") || n.title?.includes("Notifications Ready")) {
+          return false;
+        }
+        if (n.type === "job_interest" && n.data?.contractorId && (n.user_id === n.data.contractorId || (n.data.targets && n.data.targets.includes(n.data.contractorId) && n.user_id === n.data.contractorId))) {
+          return false;
+        }
+        return true;
+      })
+      .map(n => {
+        if ((n.type === "like" || n.type === "post_like") && n.message) {
+          return {
+            ...n,
+            message: n.message.replace(/^.+?\s+liked your post/i, "Someone liked your post"),
+          };
+        }
+        return n;
+      });
+
+    const cleanedStr = JSON.stringify(cleaned);
+    if (cleanedStr !== raw) {
+      localStorage.setItem(LOCAL_NOTIFICATIONS_KEY, cleanedStr);
+    }
+    return cleaned;
   } catch {
     return [];
   }
@@ -51,6 +80,57 @@ const saveLocalNotification = (notif: AppNotification) => {
   } catch (e) {
     console.warn("Could not cache notification locally", e);
   }
+};
+
+const NOTIFICATION_BROADCAST_CHANNEL = "screww_notifications_channel";
+const NOTIFICATION_SUPABASE_CHANNEL = "screww_live_notifications_v1";
+
+let localBroadcastChannel: BroadcastChannel | null = null;
+try {
+  if (typeof window !== "undefined" && typeof BroadcastChannel !== "undefined") {
+    localBroadcastChannel = new BroadcastChannel(NOTIFICATION_BROADCAST_CHANNEL);
+  }
+} catch (e) {}
+
+let globalNotificationChannel: any = null;
+const getNotificationChannel = () => {
+  if (!globalNotificationChannel) {
+    globalNotificationChannel = supabase.channel(NOTIFICATION_SUPABASE_CHANNEL, {
+      config: {
+        broadcast: { ack: false, self: false },
+      },
+    });
+    globalNotificationChannel.subscribe();
+  }
+  return globalNotificationChannel;
+};
+
+const dispatchNotificationEvent = (detail?: any) => {
+  // 1. Current tab event
+  try {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("screww:notification_updated", { detail }));
+    }
+  } catch (e) {}
+
+  // 2. Instant cross-tab broadcast (same machine)
+  try {
+    if (localBroadcastChannel && detail) {
+      localBroadcastChannel.postMessage(detail);
+    }
+  } catch (e) {}
+
+  // 3. Instant global Supabase Realtime broadcast (across network/internet)
+  try {
+    if (detail && !detail.action) {
+      const channel = getNotificationChannel();
+      channel.send({
+        type: "broadcast",
+        event: "notification",
+        payload: detail,
+      }).catch(() => {});
+    }
+  } catch (e) {}
 };
 
 const getLocalViews = (): ProfileViewRecord[] => {
@@ -72,8 +152,58 @@ const saveLocalView = (view: ProfileViewRecord) => {
   }
 };
 
+const READ_SET_KEY = "screww_read_notifications_v3";
+
+const getReadIdentifiers = (): Set<string> => {
+  try {
+    const raw = localStorage.getItem(READ_SET_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      // Clean up: only keep valid notification IDs (starts with "notif_")
+      const cleaned = parsed.filter(id => typeof id === "string" && !id.startsWith("post_") && !id.startsWith("like_"));
+      return new Set(cleaned);
+    }
+    return new Set();
+  } catch {
+    return new Set();
+  }
+};
+
+const saveReadIdentifier = (...identifiers: (string | undefined | null)[]) => {
+  try {
+    const set = getReadIdentifiers();
+    identifiers.forEach((id) => {
+      // Strictly only save notification IDs or base prefixes, NEVER post IDs
+      if (id && typeof id === "string" && !id.startsWith("post_") && !id.startsWith("like_")) {
+        set.add(id);
+      }
+    });
+    localStorage.setItem(READ_SET_KEY, JSON.stringify(Array.from(set).slice(-500)));
+  } catch {}
+};
+
 /**
- * Creates and dispatches a notification to a specific user
+ * Strips all emojis, pictographs, tick marks, and checkmark symbols from notification text
+ */
+export function stripEmojisAndSymbols(text: string): string {
+  if (!text) return "";
+  return text
+    // Remove all Unicode emojis and extended pictographs
+    .replace(/\p{Extended_Pictographic}/gu, "")
+    // Remove Unicode emojis, dingbats, misc symbols, transport, emoticons
+    .replace(/[\u{1F300}-\u{1F9FF}\u{1FA00}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{1F600}-\u{1F64F}\u{1F680}-\u{1F6FF}\u{2B50}\u{200D}\u{FE0F}]/gu, "")
+    // Remove tick marks, checks, cross marks and symbol variants
+    .replace(/[✓✔☑️√✗✘✅❌❎➕➖]/g, "")
+    // Remove corrupted leading question marks like "? " or "?? "
+    .replace(/^(\?{1,3}\s*)+/, "")
+    // Clean spaces
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+/**
+ * Creates and dispatches a notification strictly to the recipient
  */
 export async function createNotification(params: {
   userId: string;
@@ -83,37 +213,105 @@ export async function createNotification(params: {
   link?: string;
   data?: Record<string, any>;
 }): Promise<AppNotification> {
+  let cleanTitle = stripEmojisAndSymbols(params.title);
+  let cleanMessage = stripEmojisAndSymbols(params.message);
+
+  // Keep notifications short and sweet
+  if (cleanTitle.length > 32) cleanTitle = cleanTitle.slice(0, 30) + "...";
+  if (cleanMessage.length > 60) cleanMessage = cleanMessage.slice(0, 58) + "...";
+
+  const targetIds = new Set<string>();
+  if (params.userId) targetIds.add(params.userId);
+  if (params.data?.target_user_id) targetIds.add(params.data.target_user_id);
+  if (params.data?.contractorId) targetIds.add(params.data.contractorId);
+  if (params.data?.contractorUserId) targetIds.add(params.data.contractorUserId);
+
+  // Also check local storage for contractor profile mappings
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith("screww_contractor_profile_")) {
+        const uid = k.replace("screww_contractor_profile_", "");
+        const raw = localStorage.getItem(k);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed?.id && (targetIds.has(parsed.id) || targetIds.has(uid))) {
+            targetIds.add(parsed.id);
+            targetIds.add(uid);
+          }
+        }
+      }
+    }
+  } catch (e) {}
+
+  // If recipient userId is a contractor profile ID, resolve their auth user_id (and vice versa)
+  if (params.userId && isValidUUID(params.userId)) {
+    try {
+      const { data: prof } = await supabase
+        .from("contractor_profiles")
+        .select("id, user_id")
+        .or(`id.eq.${params.userId},user_id.eq.${params.userId}`)
+        .maybeSingle();
+      if (prof?.id && prof.id === params.userId && prof?.user_id) targetIds.add(prof.user_id);
+      if (prof?.user_id && prof.user_id === params.userId && prof?.id) targetIds.add(prof.id);
+    } catch (e) {}
+  }
+
   const newNotif: AppNotification = {
     id: "notif_" + Math.random().toString(36).substring(2) + "_" + Date.now(),
     user_id: params.userId,
     type: params.type,
-    title: params.title,
-    message: params.message,
+    title: cleanTitle,
+    message: cleanMessage,
     link: params.link || "",
-    data: params.data || {},
+    data: {
+      ...(params.data || {}),
+      targets: Array.from(targetIds)
+    },
     is_read: false,
-    created_at: new Date().toISOString()
+    created_at: getNowIST()
   };
 
+  // Cache locally strictly under recipient target IDs
   saveLocalNotification(newNotif);
 
-  try {
-    const { data, error } = await supabase
-      .from("notifications" as any)
-      .insert({
-        user_id: params.userId,
-        type: params.type,
-        title: params.title,
-        message: params.message,
-        link: params.link || "",
-        data: params.data || {},
-        is_read: false
-      } as any)
-      .select()
-      .maybeSingle();
+  targetIds.forEach(id => {
+    if (id !== params.userId) {
+      saveLocalNotification({
+        ...newNotif,
+        id: `${newNotif.id}_${id}`,
+        user_id: id
+      });
+    }
+  });
 
-    if (!error && data) {
-      return data as unknown as AppNotification;
+  dispatchNotificationEvent(newNotif);
+
+  // Insert into Supabase notifications table for all valid target IDs (both user_id and profile_id)
+  try {
+    const uniqueValidIds = Array.from(targetIds).filter((id) => isValidUUID(id));
+    if (uniqueValidIds.length > 0) {
+      for (const tId of uniqueValidIds) {
+        try {
+          await supabase
+            .from("notifications" as any)
+            .insert({
+              user_id: tId,
+              type: params.type,
+              title: params.title,
+              message: params.message,
+              link: params.link || "",
+              data: {
+                ...(params.data || {}),
+                targets: Array.from(targetIds),
+                target_user_id: tId,
+              },
+              is_read: false,
+            } as any);
+        } catch (singleErr) {
+          console.warn("Single target notification insert fallback:", singleErr);
+        }
+      }
     }
   } catch (err) {
     console.warn("Supabase notification insert fallback:", err);
@@ -123,50 +321,149 @@ export async function createNotification(params: {
 }
 
 /**
- * Fetches all notifications for a user (DB + local cache merged)
+ * Fetches all notifications for a user (DB + local cache merged + contractor profile aliases)
  */
 export async function fetchUserNotifications(userId: string): Promise<AppNotification[]> {
   if (!userId) return [];
+
+  const targetIds = new Set<string>([userId]);
+
+  // Check local storage for contractor profile mappings
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith("screww_contractor_profile_")) {
+        const uid = k.replace("screww_contractor_profile_", "");
+        if (uid === userId) {
+          const raw = localStorage.getItem(k);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed?.id) targetIds.add(parsed.id);
+          }
+        }
+      }
+    }
+  } catch (e) {}
+
+  // Resolve contractor profile id if this user is a contractor
+  if (isValidUUID(userId)) {
+    try {
+      const { data: prof } = await supabase
+        .from("contractor_profiles")
+        .select("id, user_id")
+        .or(`id.eq.${userId},user_id.eq.${userId}`)
+        .maybeSingle();
+      if (prof?.id) targetIds.add(prof.id);
+      if (prof?.user_id) targetIds.add(prof.user_id);
+    } catch (e) {}
+  }
+
+  const idsArray = Array.from(targetIds);
 
   let dbNotifs: AppNotification[] = [];
   try {
     const { data, error } = await supabase
       .from("notifications" as any)
       .select("*")
-      .eq("user_id", userId)
+      .in("user_id", idsArray)
       .order("created_at", { ascending: false });
 
     if (!error && data) {
-      dbNotifs = data as unknown as AppNotification[];
+      dbNotifs = (data as unknown as AppNotification[]).filter(n => {
+        if (n.type === "job_interest" && n.data?.contractorId && targetIds.has(n.data.contractorId)) {
+          return false;
+        }
+        return true;
+      });
     }
   } catch (err) {
     console.warn("Fetching remote notifications fallback:", err);
   }
 
-  const localNotifs = getLocalNotifications().filter(n => n.user_id === userId);
-  
-  // Merge and deduplicate by ID
+  const localNotifs = getLocalNotifications().filter(n => {
+    // A contractor who expressed interest must NEVER receive the job_interest notification
+    if (n.type === "job_interest" && n.data?.contractorId && targetIds.has(n.data.contractorId)) {
+      return false;
+    }
+    if (targetIds.has(n.user_id)) return true;
+    if (n.data?.targets && Array.isArray(n.data.targets)) {
+      return n.data.targets.some((t: string) => targetIds.has(t));
+    }
+    return false;
+  });
+
+  const readIdentifiers = getReadIdentifiers();
+
+  // Merge and deduplicate strictly by unique notification ID (never by postId)
   const map = new Map<string, AppNotification>();
-  localNotifs.forEach(n => map.set(n.id, n));
-  dbNotifs.forEach(n => map.set(n.id, n));
+  const addDeduped = (n: AppNotification) => {
+    if (!n || !n.id) return;
 
-  const merged = Array.from(map.values()).sort(
-    (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-  );
+    // Semantic deduplication key: only deduplicate the EXACT SAME notification (ignoring target user suffix if any)
+    const baseId = n.id.includes("_") ? n.id.split("_").slice(0, 3).join("_") : n.id;
+    const dedupKey = baseId;
 
-  return merged;
+    const isMarkedRead =
+      Boolean(n.is_read) ||
+      readIdentifiers.has(n.id) ||
+      readIdentifiers.has(baseId);
+
+    if (map.has(dedupKey)) {
+      const existing = map.get(dedupKey)!;
+      if (isMarkedRead) {
+        existing.is_read = true;
+      }
+      return;
+    }
+
+    map.set(dedupKey, {
+      ...n,
+      is_read: Boolean(isMarkedRead),
+    });
+  };
+
+  dbNotifs.forEach(addDeduped);
+  localNotifs.forEach(addDeduped);
+
+  // Return clean list of actual notifications without any default/dummy starter notifications, stripping all emojis & symbols
+  const cleanList = Array.from(map.values())
+    .filter(n => !n.id.startsWith("welcome_") && !n.title?.includes("Notifications Ready"))
+    .map(n => {
+      let msg = stripEmojisAndSymbols(n.message);
+      if ((n.type === "like" || n.type === "post_like") && msg) {
+        msg = msg.replace(/^.+?\s+liked your post/i, "Someone liked your post");
+      }
+      return {
+        ...n,
+        title: stripEmojisAndSymbols(n.title),
+        message: msg,
+      };
+    })
+    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+
+  return cleanList;
 }
 
 /**
  * Mark a single notification as read
  */
 export async function markNotificationAsRead(id: string): Promise<void> {
+  const basePrefix = id.includes("_") ? id.split("_").slice(0, 2).join("_") : id;
+
+  // Strictly only save notification ID or base prefix (never touch other post notifications)
+  saveReadIdentifier(id, basePrefix);
+
   const localList = getLocalNotifications();
-  const found = localList.find(n => n.id === id);
-  if (found) {
-    found.is_read = true;
-    localStorage.setItem(LOCAL_NOTIFICATIONS_KEY, JSON.stringify(localList));
-  }
+  const updatedList = localList.map(n => {
+    const isSameId = n.id === id || n.id.startsWith(basePrefix);
+    if (isSameId) {
+      return { ...n, is_read: true };
+    }
+    return n;
+  });
+
+  localStorage.setItem(LOCAL_NOTIFICATIONS_KEY, JSON.stringify(updatedList));
+  dispatchNotificationEvent({ id, action: "read" });
 
   try {
     await supabase
@@ -183,10 +480,14 @@ export async function markNotificationAsRead(id: string): Promise<void> {
  */
 export async function markAllNotificationsAsRead(userId: string): Promise<void> {
   const localList = getLocalNotifications().map(n => {
-    if (n.user_id === userId) return { ...n, is_read: true };
-    return n;
+    saveReadIdentifier(
+      n.id,
+      n.id.includes("_") ? n.id.split("_").slice(0, 2).join("_") : n.id
+    );
+    return { ...n, is_read: true };
   });
   localStorage.setItem(LOCAL_NOTIFICATIONS_KEY, JSON.stringify(localList));
+  dispatchNotificationEvent({ userId, action: "all_read" });
 
   try {
     await supabase
@@ -195,6 +496,43 @@ export async function markAllNotificationsAsRead(userId: string): Promise<void> 
       .eq("user_id", userId);
   } catch (e) {
     console.warn("Mark all read DB fallback", e);
+  }
+}
+
+/**
+ * Delete a single notification
+ */
+export async function deleteNotification(id: string): Promise<void> {
+  saveReadIdentifier(id);
+  const localList = getLocalNotifications().filter(n => n.id !== id);
+  localStorage.setItem(LOCAL_NOTIFICATIONS_KEY, JSON.stringify(localList));
+  dispatchNotificationEvent({ id, action: "deleted" });
+
+  try {
+    await supabase
+      .from("notifications" as any)
+      .delete()
+      .eq("id", id);
+  } catch (e) {
+    console.warn("Delete notification DB fallback", e);
+  }
+}
+
+/**
+ * Clear all notifications for a user
+ */
+export async function clearAllNotifications(userId: string): Promise<void> {
+  const localList = getLocalNotifications().filter(n => n.user_id !== userId);
+  localStorage.setItem(LOCAL_NOTIFICATIONS_KEY, JSON.stringify(localList));
+  dispatchNotificationEvent({ userId, action: "cleared_all" });
+
+  try {
+    await supabase
+      .from("notifications" as any)
+      .delete()
+      .eq("user_id", userId);
+  } catch (e) {
+    console.warn("Clear all notifications DB fallback", e);
   }
 }
 
@@ -239,7 +577,7 @@ export async function trackProfileView(params: {
     viewer_name: params.viewerName || (params.viewerRole === "homeowner" ? "Homeowner (Verified Client)" : "Interested Client"),
     viewer_role: params.viewerRole || "homeowner",
     viewer_location: params.viewerLocation || "Local Area",
-    created_at: new Date().toISOString()
+    created_at: getNowIST()
   };
 
   saveLocalView(viewRecord);
@@ -269,7 +607,7 @@ export async function trackProfileView(params: {
     await createNotification({
       userId: params.targetUserId,
       type: "profile_view",
-      title: "👀 New Profile View!",
+      title: "New Profile View",
       message: `${viewerDisplay} from ${viewRecord.viewer_location || 'your city'} just viewed your ${params.targetType} profile page.`,
       link: params.targetType === "contractor" ? "/dashboard?tab=analytics" : "/supplier-dashboard?tab=analytics",
       data: {
@@ -310,34 +648,9 @@ export async function getProfileAnalytics(targetId: string, targetUserId?: strin
   localViews.forEach(v => viewMap.set(v.id, v));
   dbViews.forEach(v => viewMap.set(v.id, v));
 
-  let allViews = Array.from(viewMap.values()).sort(
-    (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-  );
-
-  // If no views recorded yet, seed realistic introductory baseline data so analytics is immediately engaging
-  if (allViews.length === 0) {
-    const cities = ["Mumbai", "Bengaluru", "Delhi NCR", "Hyderabad", "Pune", "Chennai"];
-    const roles = ["homeowner", "homeowner", "contractor", "homeowner"];
-    const names = ["Rahul S. (Homeowner)", "Priya Mehta", "Karan Builders", "Amit Sharma", "Ananya Verma", "Sunil K."];
-    
-    const seededViews: ProfileViewRecord[] = [];
-    const now = Date.now();
-    for (let i = 0; i < 14; i++) {
-      const daysAgo = Math.floor(i / 2);
-      const viewTime = new Date(now - daysAgo * 86400000 - (i % 3) * 3600000).toISOString();
-      seededViews.push({
-        id: `seed_view_${i}_${targetId}`,
-        target_id: targetId,
-        target_type: "contractor",
-        target_user_id: targetUserId,
-        viewer_name: names[i % names.length],
-        viewer_role: roles[i % roles.length],
-        viewer_location: cities[i % cities.length],
-        created_at: viewTime
-      });
-    }
-    allViews = seededViews;
-  }
+  let allViews = Array.from(viewMap.values())
+    .filter(v => v && v.id && !v.id.startsWith("seed_view_"))
+    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
   // Calculate stats for past 7 days chart
   const days: { [key: string]: number } = {};
@@ -373,7 +686,7 @@ export async function getProfileAnalytics(targetId: string, targetUserId?: strin
   return {
     totalViews,
     past7DaysViews,
-    viewsTrend: "+28%",
+    viewsTrend: past7DaysViews > 0 ? `+${past7DaysViews}` : "0%",
     chartData,
     recentViewers: allViews.slice(0, 15)
   };

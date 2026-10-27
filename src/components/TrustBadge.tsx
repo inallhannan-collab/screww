@@ -27,7 +27,7 @@ export const getTrustTier = (
     return {
       tier: "top_rated",
       label: "Top Rated",
-      color: "bg-amber-500/15 text-amber-600 border-amber-500/30 font-bold",
+      color: "bg-neutral-900 text-white border-neutral-800 font-bold",
       icon: Star,
     };
   }
@@ -36,7 +36,7 @@ export const getTrustTier = (
     return {
       tier: "verified",
       label: "Verified Pro",
-      color: "bg-emerald-500/15 text-emerald-600 border-emerald-500/30 font-bold",
+      color: "bg-neutral-800 text-white border-neutral-700 font-bold",
       icon: ShieldCheck,
     };
   }
@@ -44,7 +44,7 @@ export const getTrustTier = (
   return {
     tier: "basic",
     label: "Basic Member",
-    color: "bg-slate-500/10 text-slate-600 border-slate-500/20 font-medium",
+    color: "bg-neutral-100 text-neutral-800 border-neutral-300 font-medium",
     icon: Shield,
   };
 };
@@ -61,10 +61,10 @@ const TrustBadge = ({
 }: TrustBadgeProps) => {
   const resolved = tier
     ? tier === "top_rated"
-      ? { tier: "top_rated" as TrustTier, label: "Top Rated", color: "bg-amber-500/15 text-amber-600 border-amber-500/30 font-bold", icon: Star }
+      ? { tier: "top_rated" as TrustTier, label: "Top Rated", color: "bg-neutral-900 text-white border-neutral-800 font-bold", icon: Star }
       : tier === "verified"
-      ? { tier: "verified" as TrustTier, label: "Verified Pro", color: "bg-emerald-500/15 text-emerald-600 border-emerald-500/30 font-bold", icon: ShieldCheck }
-      : { tier: "basic" as TrustTier, label: "Basic Member", color: "bg-slate-500/10 text-slate-600 border-slate-500/20 font-medium", icon: Shield }
+      ? { tier: "verified" as TrustTier, label: "Verified Pro", color: "bg-neutral-800 text-white border-neutral-700 font-bold", icon: ShieldCheck }
+      : { tier: "basic" as TrustTier, label: "Basic Member", color: "bg-neutral-100 text-neutral-800 border-neutral-300 font-medium", icon: Shield }
     : getTrustTier(isVerified, rating, jobsCount, score);
 
   const Icon = resolved.icon;

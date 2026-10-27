@@ -12,7 +12,7 @@ const Loading = ({ message = "Loading...", className = "" }: LoadingProps) => {
       <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-primary/10 mb-4 shadow-sm border border-primary/20">
         <Loader2 className="h-8 w-8 text-primary animate-spin" />
       </div>
-      <p className="text-muted-foreground font-medium animate-pulse tracking-wide text-sm">{message}</p>
+      <p className="text-muted-foreground font-medium animate-pulse tracking-wide text-sm">Loading...</p>
     </div>
   );
 };

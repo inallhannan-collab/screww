@@ -58,22 +58,28 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [session, setSession] = useState<Session | null>(null);
   const [role, setRole] = useState<UserRole>(() => {
     try {
-      const cached = localStorage.getItem("screww_cached_role");
-      if (cached) return cached as UserRole;
+      // If user is not authenticated, role is strictly null to prevent client-side role spoofing
       const stored = localStorage.getItem("screww_custom_user");
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        return parsed?.role || parsed?.user_metadata?.role || null;
-      }
+      if (!stored) return null;
+      const parsed = JSON.parse(stored);
+      if (!parsed?.id || !isValidUUID(parsed.id)) return null;
+
+      const cached = localStorage.getItem("screww_cached_role");
+      // Never trust unverified cached elevated roles (admin/contractor) from localStorage
+      if (cached === "admin") return null;
+      if (cached === "homeowner") return "homeowner";
+
+      const r = parsed?.role || parsed?.user_metadata?.role;
+      if (r === "admin") return null;
+      return r === "homeowner" ? "homeowner" : null;
     } catch {}
     return null;
   });
   const [loading, setLoading] = useState(() => {
     try {
       const stored = localStorage.getItem("screww_custom_user");
-      const cachedRole = localStorage.getItem("screww_cached_role");
-      // If we already have cached session/user, render immediately without blocking!
-      return !(stored || cachedRole);
+      // If we already have stored custom user session, render immediately without blocking!
+      return !stored;
     } catch {
       return true;
     }
@@ -105,8 +111,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         localStorage.removeItem("oauth_signup_role");
       }
 
-      const currentUserEmail = (await supabase.auth.getUser()).data.user?.email || "";
-      if (currentUserEmail.startsWith("admin@") || currentUserEmail === "admin@screww.in") {
+      const currentUserEmail = (await supabase.auth.getUser()).data.user?.email?.trim().toLowerCase() || "";
+      const AUTHORIZED_ADMIN_EMAILS = ["teamscreww@gmail.com", "admin@screww.in", "support@screww.in"];
+      if (AUTHORIZED_ADMIN_EMAILS.includes(currentUserEmail)) {
         setRole("admin");
         localStorage.setItem("screww_cached_role", "admin");
         return "admin";
@@ -217,9 +224,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                   if (matchedProfiles && matchedProfiles.length > 0) {
                     const realProfile = matchedProfiles[0];
                     parsed.id = realProfile.id;
-                    if (realProfile.email) parsed.email = realProfile.email;
+                    if (!parsed.email || (!parsed.email.endsWith("@screww.in") && realProfile.email)) {
+                      parsed.email = realProfile.email;
+                    }
+                    if (!parsed.user_metadata) parsed.user_metadata = {};
+                    parsed.user_metadata.phone = cleanPhone;
+                    parsed.phone = cleanPhone;
                     if (realProfile.full_name) {
-                      if (!parsed.user_metadata) parsed.user_metadata = {};
                       parsed.user_metadata.full_name = realProfile.full_name;
                     }
                     localStorage.setItem("screww_custom_user", JSON.stringify(parsed));
@@ -443,8 +454,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const resetPassword = async (emailOrPhone: string, type: "email" | "phone") => {
     if (type === "email") {
+      const resetRedirect = `${window.location.origin}/auth?mode=reset-password`;
       const { error } = await (supabase.auth as any).resetPasswordForEmail(emailOrPhone, {
-        redirectTo: window.location.origin + "/auth",
+        redirectTo: resetRedirect,
       });
       return { error };
     } else {

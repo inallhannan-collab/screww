@@ -51,12 +51,25 @@ const Suppliers = () => {
       const { data, error } = await supabase
         .from("supplier_profiles")
         .select(`
-          *,
+          id,
+          user_id,
+          business_name,
+          bio,
+          location,
+          areas_served,
+          delivery_time,
+          display_photo_url,
+          logo_url,
+          is_verified,
+          approval_status,
+          created_at,
           profiles (avatar_url, phone),
           supplier_reviews (rating),
           supplier_materials(*)
         `)
-        .eq("approval_status", "approved");
+        .eq("approval_status", "approved")
+        .order("created_at", { ascending: false })
+        .limit(60);
       if (error) throw error;
       return data;
     },
@@ -141,10 +154,17 @@ const Suppliers = () => {
               <div className="flex w-full items-center flex-1 border-t sm:border-t-0 pt-2 sm:pt-0">
                 <MapPin className="ml-3 h-5 w-5 text-muted-foreground shrink-0" />
                 <Select value={city} onValueChange={setCity}>
-                  <SelectTrigger className="border-0 bg-transparent focus:ring-0 focus:ring-offset-0 w-full shadow-none text-foreground font-medium">
+                  <SelectTrigger className="border-0 bg-transparent focus:ring-0 focus:ring-offset-0 w-full shadow-none text-foreground font-medium cursor-pointer">
                     <SelectValue placeholder="City / Location..." />
                   </SelectTrigger>
-                  <SelectContent>
+                  <SelectContent
+                    position="popper"
+                    side="bottom"
+                    avoidCollisions={false}
+                    sideOffset={6}
+                    align="start"
+                    className="max-h-60 sm:max-h-72 w-[var(--radix-select-trigger-width)] min-w-[220px] sm:w-56 overflow-y-auto bg-white border border-gray-200 shadow-xl rounded-xl z-50"
+                  >
                     <SelectItem value="All Cities">All Cities</SelectItem>
                     {indianCities.map((c) => (
                       <SelectItem key={c} value={c}>{c}</SelectItem>
@@ -158,7 +178,7 @@ const Suppliers = () => {
       </section>
 
       {/* Sticky Filter Bar */}
-      <div className="sticky top-0 z-30 bg-background/95 backdrop-blur-md border-b border-border/60 py-3 shadow-xs">
+      <div className="sticky top-16 z-30 bg-background/95 backdrop-blur-md border-b border-border/60 py-3 shadow-xs">
         <div className="container flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-1 text-xs font-bold text-muted-foreground uppercase tracking-wider shrink-0 mr-1">
             <Filter className="h-3.5 w-3.5 text-primary" /> Filter:
@@ -212,7 +232,7 @@ const Suppliers = () => {
       {/* Listings */}
       <div className="container py-8">
         {isLoading ? (
-          <Loading message="Loading verified material suppliers..." className="py-20" />
+          <Loading message="Loading..." className="py-20" />
         ) : filtered.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 text-center">
             <Package className="h-12 w-12 text-muted-foreground/30 mb-4" />

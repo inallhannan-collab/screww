@@ -150,16 +150,52 @@ BEGIN
     'approved'
   )
   ON CONFLICT (user_id) DO UPDATE SET
-    business_name = COALESCE(EXCLUDED.business_name, public.contractor_profiles.business_name),
+    business_name = CASE 
+      WHEN EXCLUDED.business_name IS NOT NULL AND EXCLUDED.business_name != 'Professional Contractor' AND EXCLUDED.business_name != '' 
+      THEN EXCLUDED.business_name 
+      ELSE public.contractor_profiles.business_name 
+    END,
     category = COALESCE(EXCLUDED.category, public.contractor_profiles.category),
-    bio = COALESCE(EXCLUDED.bio, public.contractor_profiles.bio),
-    years_experience = COALESCE(EXCLUDED.years_experience, public.contractor_profiles.years_experience),
-    pricing_min = COALESCE(EXCLUDED.pricing_min, public.contractor_profiles.pricing_min),
-    pricing_max = COALESCE(EXCLUDED.pricing_max, public.contractor_profiles.pricing_max),
-    areas_served = COALESCE(EXCLUDED.areas_served, public.contractor_profiles.areas_served),
-    banner_url = COALESCE(EXCLUDED.banner_url, public.contractor_profiles.banner_url),
-    portfolio_images = COALESCE(EXCLUDED.portfolio_images, public.contractor_profiles.portfolio_images),
-    reference_contacts = COALESCE(EXCLUDED.reference_contacts, public.contractor_profiles.reference_contacts),
+    bio = CASE 
+      WHEN EXCLUDED.bio IS NOT NULL AND EXCLUDED.bio != '' 
+      THEN EXCLUDED.bio 
+      ELSE public.contractor_profiles.bio 
+    END,
+    years_experience = CASE 
+      WHEN EXCLUDED.years_experience > 0 
+      THEN EXCLUDED.years_experience 
+      ELSE public.contractor_profiles.years_experience 
+    END,
+    pricing_min = CASE 
+      WHEN EXCLUDED.pricing_min > 0 
+      THEN EXCLUDED.pricing_min 
+      ELSE public.contractor_profiles.pricing_min 
+    END,
+    pricing_max = CASE 
+      WHEN EXCLUDED.pricing_max > 0 
+      THEN EXCLUDED.pricing_max 
+      ELSE public.contractor_profiles.pricing_max 
+    END,
+    areas_served = CASE 
+      WHEN cardinality(EXCLUDED.areas_served) > 0 
+      THEN EXCLUDED.areas_served 
+      ELSE public.contractor_profiles.areas_served 
+    END,
+    banner_url = CASE 
+      WHEN EXCLUDED.banner_url IS NOT NULL AND EXCLUDED.banner_url != '' 
+      THEN EXCLUDED.banner_url 
+      ELSE public.contractor_profiles.banner_url 
+    END,
+    portfolio_images = CASE 
+      WHEN cardinality(EXCLUDED.portfolio_images) > 0 
+      THEN EXCLUDED.portfolio_images 
+      ELSE public.contractor_profiles.portfolio_images 
+    END,
+    reference_contacts = CASE 
+      WHEN EXCLUDED.reference_contacts IS NOT NULL AND EXCLUDED.reference_contacts != '{}'::jsonb 
+      THEN COALESCE(public.contractor_profiles.reference_contacts, '{}'::jsonb) || EXCLUDED.reference_contacts 
+      ELSE public.contractor_profiles.reference_contacts 
+    END,
     onboarding_completed = COALESCE(EXCLUDED.onboarding_completed, public.contractor_profiles.onboarding_completed),
     updated_at = now();
 

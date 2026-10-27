@@ -56,12 +56,10 @@ export const articleCategories = [
   "Roofing", "Plumbing", "Electrical", "Interior Finishing"
 ];
 
-export const indianCities = [
-  "Vizag",
-  "Hyderabad",
-  "Gurugram",
-  "Bengaluru",
-  "Pune"
-];
+export { ALL_INDIAN_CITY_NAMES as indianCities } from "./indianLocations";
 
 export const testimonials = [];
+
+export const POPULAR_LANGUAGES = [
+  "Telugu", "English", "Hindi", "Tamil", "Kannada", "Malayalam", "Odia", "Bengali", "Marathi"
+];

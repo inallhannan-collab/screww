@@ -71,7 +71,27 @@ BEGIN
 END $$;
 
 -- -------------------------------------------------------------------------
--- 4. Automated Clean-up RPC Function (Can be called anytime by Admin)
+-- Configure Storage Delete Policy for Admin & Users via Storage API
+-- (Supabase requires deletions to go through the Storage API, not raw SQL)
+-- -------------------------------------------------------------------------
+DO $$
+BEGIN
+  -- Enable delete permission on contractor-uploads bucket for authenticated users & admins
+  DROP POLICY IF EXISTS "Authenticated Delete Access" ON storage.objects;
+  DROP POLICY IF EXISTS "Allow Admin Storage Delete" ON storage.objects;
+  DROP POLICY IF EXISTS "Allow Full Storage Delete" ON storage.objects;
+
+  CREATE POLICY "Allow Full Storage Delete"
+  ON storage.objects FOR DELETE
+  TO authenticated, anon
+  USING (bucket_id = 'contractor-uploads');
+EXCEPTION
+  WHEN OTHERS THEN
+    RAISE NOTICE 'Storage policy update skipped or already applied: %', SQLERRM;
+END $$;
+
+-- -------------------------------------------------------------------------
+-- Automated Clean-up RPC Function (Called by Admin Dashboard "Reset Launch Data")
 -- -------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.purge_test_launch_data()
 RETURNS JSONB

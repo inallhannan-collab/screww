@@ -21,23 +21,10 @@ export const SignupTermsView: React.FC<SignupTermsViewProps> = ({
   standalone = false,
 }) => {
   const [agreedTerms, setAgreedTerms] = useState(false);
-  const [agreedIndependent, setAgreedIndependent] = useState(false);
-  const [agreedNoSupervision, setAgreedNoSupervision] = useState(false);
-  const [agreedRisks, setAgreedRisks] = useState(false);
-
-  const allChecked = agreedTerms && agreedIndependent && agreedNoSupervision && agreedRisks;
-
-  const handleToggleSelectAll = () => {
-    const nextVal = !allChecked;
-    setAgreedTerms(nextVal);
-    setAgreedIndependent(nextVal);
-    setAgreedNoSupervision(nextVal);
-    setAgreedRisks(nextVal);
-  };
 
   const handleContinueClick = () => {
-    if (!allChecked) {
-      toast.error("Please agree to all 4 declarations below before continuing.");
+    if (!agreedTerms) {
+      toast.error("Please accept the terms and conditions before continuing.");
       return;
     }
     if (onAccept) {
@@ -49,27 +36,33 @@ export const SignupTermsView: React.FC<SignupTermsViewProps> = ({
     <div className="space-y-5">
       {/* Back button & Title */}
       <div>
-        <button
-          type="button"
-          onClick={onBack}
-          className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground mb-3 transition-colors"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" /> Back to details
-        </button>
+        {!standalone && onBack && (
+          <button
+            type="button"
+            onClick={onBack}
+            className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground mb-3 transition-colors"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" /> Back to details
+          </button>
+        )}
 
         <div className="flex items-center gap-2 mb-1">
           <span className="text-[11px] font-bold uppercase tracking-wider text-primary flex items-center gap-1">
             <Shield className="h-3.5 w-3.5 text-primary" /> Legal Agreement
           </span>
           <span className="text-gray-300">•</span>
-          <span className="text-[11px] text-muted-foreground font-medium">Mandatory Review</span>
+          <span className="text-[11px] text-muted-foreground font-medium">
+            {standalone ? "Platform Policies" : "Mandatory Review"}
+          </span>
         </div>
 
         <h2 className="font-display text-2xl font-black text-gray-900 tracking-tight">
           SCREWW Terms & Conditions
         </h2>
         <p className="text-xs text-muted-foreground mt-1">
-          Please review the User & Homeowner Terms & Conditions before proceeding with account verification.
+          {standalone
+            ? "Official User & Homeowner Terms & Conditions for the SCREWW Platform."
+            : "Please review the User & Homeowner Terms & Conditions before proceeding with account verification."}
         </p>
       </div>
 
@@ -340,101 +333,68 @@ export const SignupTermsView: React.FC<SignupTermsViewProps> = ({
         </div>
       </div>
 
-      {/* USER ACCEPTANCE SECTION */}
-      <div className="rounded-2xl border border-gray-200 bg-slate-50/70 p-4 sm:p-5 space-y-3.5">
-        <div className="flex items-center justify-between border-b pb-2.5">
-          <h4 className="text-xs font-black uppercase tracking-wider text-gray-900">
-            User Acceptance Declarations
-          </h4>
-          <button
-            type="button"
-            onClick={handleToggleSelectAll}
-            className="text-[11px] font-bold text-primary hover:underline cursor-pointer"
-          >
-            {allChecked ? "Deselect All" : "Select All 4"}
-          </button>
-        </div>
+      {/* USER ACCEPTANCE SECTION & ACTION BUTTONS (Only shown during sign-up flow) */}
+      {!standalone ? (
+        <>
+          <div className="rounded-2xl border border-gray-200 bg-slate-50/70 p-4 sm:p-5">
+            <label className="flex items-start gap-3 cursor-pointer group">
+              <Checkbox
+                checked={agreedTerms}
+                onCheckedChange={(val) => setAgreedTerms(Boolean(val))}
+                className="mt-0.5"
+              />
+              <span className="text-xs text-gray-700 group-hover:text-gray-900 leading-snug">
+                I have read all the terms and conditions and agree to the <strong>SCREWW User Terms & Conditions</strong>.
+              </span>
+            </label>
+          </div>
 
-        <div className="space-y-3">
-          {/* Declaration 1 */}
-          <label className="flex items-start gap-3 cursor-pointer group">
-            <Checkbox
-              checked={agreedTerms}
-              onCheckedChange={(val) => setAgreedTerms(Boolean(val))}
-              className="mt-0.5"
-            />
-            <span className="text-xs text-gray-700 group-hover:text-gray-900 leading-snug">
-              I have read and agree to the <strong>SCREWW User Terms & Conditions</strong>.
-            </span>
-          </label>
+          <div className="flex flex-col sm:flex-row items-center gap-3 pt-2">
+            {onBack && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={onBack}
+                disabled={isLoading}
+                className="w-full sm:w-auto h-11 px-5 rounded-xl font-bold text-xs"
+              >
+                <ArrowLeft className="mr-1.5 h-4 w-4" /> Back
+              </Button>
+            )}
 
-          {/* Declaration 2 */}
-          <label className="flex items-start gap-3 cursor-pointer group">
-            <Checkbox
-              checked={agreedIndependent}
-              onCheckedChange={(val) => setAgreedIndependent(Boolean(val))}
-              className="mt-0.5"
-            />
-            <span className="text-xs text-gray-700 group-hover:text-gray-900 leading-snug">
-              I understand that Contractors listed on SCREWW are <strong>independent professionals</strong> unless expressly stated otherwise.
-            </span>
-          </label>
-
-          {/* Declaration 3 */}
-          <label className="flex items-start gap-3 cursor-pointer group">
-            <Checkbox
-              checked={agreedNoSupervision}
-              onCheckedChange={(val) => setAgreedNoSupervision(Boolean(val))}
-              className="mt-0.5"
-            />
-            <span className="text-xs text-gray-700 group-hover:text-gray-900 leading-snug">
-              I understand that SCREWW does not supervise or control construction sites or construction work.
-            </span>
-          </label>
-
-          {/* Declaration 4 */}
-          <label className="flex items-start gap-3 cursor-pointer group">
-            <Checkbox
-              checked={agreedRisks}
-              onCheckedChange={(val) => setAgreedRisks(Boolean(val))}
-              className="mt-0.5"
-            />
-            <span className="text-xs text-gray-700 group-hover:text-gray-900 leading-snug">
-              I understand that construction activities involve risks and that I should enter into an appropriate <strong>written agreement</strong> with the Contractor.
-            </span>
-          </label>
-        </div>
-      </div>
-
-      {/* Action Buttons */}
-      <div className="flex flex-col sm:flex-row items-center gap-3 pt-2">
-        {onBack && (
-          <Button
-            type="button"
-            variant="outline"
-            onClick={onBack}
-            disabled={isLoading}
-            className="w-full sm:w-auto h-11 px-5 rounded-xl font-bold text-xs"
-          >
-            <ArrowLeft className="mr-1.5 h-4 w-4" /> Back
-          </Button>
-        )}
-
-        <Button
-          type="button"
-          onClick={handleContinueClick}
-          disabled={isLoading || !allChecked}
-          className="w-full sm:flex-1 h-11 rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 font-black text-xs shadow-md disabled:opacity-50 transition-all flex items-center justify-center gap-2"
-        >
-          {isLoading ? (
-            "Sending verification code..."
-          ) : (
-            <>
-              [I AGREE & CONTINUE] <ArrowRight className="h-4 w-4" />
-            </>
+            <Button
+              type="button"
+              onClick={handleContinueClick}
+              disabled={isLoading || !agreedTerms}
+              className="w-full sm:flex-1 h-11 rounded-xl bg-[#2b2b2b] text-white hover:bg-[#1a1a1a] font-bold text-xs shadow-md disabled:opacity-50 transition-all flex items-center justify-center gap-2"
+            >
+              {isLoading ? (
+                "Sending verification code..."
+              ) : (
+                <>
+                  [I AGREE & CONTINUE] <ArrowRight className="h-4 w-4" />
+                </>
+              )}
+            </Button>
+          </div>
+        </>
+      ) : (
+        /* Standalone / Menu reference view footer */
+        <div className="pt-4 border-t flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-gray-500">
+          <span>Official platform policy document. Last updated: October 2026.</span>
+          {onBack && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onBack}
+              className="text-xs font-semibold h-9 px-4 rounded-xl"
+            >
+              <ArrowLeft className="h-3.5 w-3.5 mr-1.5" /> Back to Previous Page
+            </Button>
           )}
-        </Button>
-      </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -38,15 +38,15 @@ const PricingModal = ({ isOpen, onClose }: PricingModalProps) => {
               </div>
               <ul className="text-xs text-muted-foreground space-y-2">
                 <li className="flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                  <CheckCircle2 className="h-4 w-4 text-neutral-900 shrink-0" />
                   Verified phone & PIN code brief
                 </li>
                 <li className="flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                  <CheckCircle2 className="h-4 w-4 text-neutral-900 shrink-0" />
                   Exclusive lead (shared with max 3 pros)
                 </li>
                 <li className="flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                  <CheckCircle2 className="h-4 w-4 text-neutral-900 shrink-0" />
                   1-Tap WhatsApp & SMS alerts
                 </li>
               </ul>
@@ -60,15 +60,15 @@ const PricingModal = ({ isOpen, onClose }: PricingModalProps) => {
               </div>
               <ul className="text-xs text-muted-foreground space-y-2">
                 <li className="flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                  <CheckCircle2 className="h-4 w-4 text-neutral-900 shrink-0" />
                   Direct homeowner directory inquiries
                 </li>
                 <li className="flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                  <CheckCircle2 className="h-4 w-4 text-neutral-900 shrink-0" />
                   Free portfolio & badge listing
                 </li>
                 <li className="flex items-center gap-2">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                  <CheckCircle2 className="h-4 w-4 text-neutral-900 shrink-0" />
                   Keep 100% of your job earnings
                 </li>
               </ul>
@@ -76,11 +76,11 @@ const PricingModal = ({ isOpen, onClose }: PricingModalProps) => {
           </div>
 
           {/* Refund Guarantee Box */}
-          <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/30 p-4 flex items-start gap-3">
-            <ShieldCheck className="h-6 w-6 text-emerald-600 shrink-0 mt-0.5" />
+          <div className="rounded-2xl bg-neutral-100 border border-neutral-300 p-4 flex items-start gap-3">
+            <ShieldCheck className="h-6 w-6 text-neutral-900 shrink-0 mt-0.5" />
             <div className="space-y-1 text-xs">
-              <h5 className="font-extrabold text-emerald-900">100% Lead Verification Guarantee</h5>
-              <p className="text-emerald-700 leading-relaxed">
+              <h5 className="font-extrabold text-neutral-950">100% Lead Verification Guarantee</h5>
+              <p className="text-neutral-700 leading-relaxed">
                 If a lead contains an unreachable phone number or wrong PIN code location, flag it within 48 hours for an instant 100% credit refund.
               </p>
             </div>

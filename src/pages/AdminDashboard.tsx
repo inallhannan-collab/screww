@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -15,10 +16,26 @@ import Layout from "@/components/Layout";
 import {
   Users, ShieldCheck, ShieldAlert, UserX, CheckCircle2, XCircle,
   Search, AlertTriangle, Activity, Eye, Ban, Unlock, Wrench, RefreshCcw, Package, ExternalLink,
-  MapPin, FileText, Phone, Mail, Calendar, Shield, Info, Edit, LogOut, Headphones, Trash2
+  MapPin, FileText, Phone, Mail, Calendar, Shield, Info, Edit, LogOut, Headphones, Trash2, Bug
 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { purgeAllStorageBuckets } from "@/lib/storageCleanup";
+import {
+  fetchAllSupportTickets,
+  updateSupportTicket,
+  deleteSupportTicket,
+  SupportTicket,
+  SUPPORT_TICKETS_UPDATED_EVENT,
+} from "@/services/supportTicketService";
+import {
+  fetchAllBugReports,
+  getAllBugReports,
+  updateBugReport,
+  deleteBugReport,
+  BugReport,
+  BUG_REPORTS_UPDATED_EVENT,
+} from "@/services/bugReportService";
 
 interface Profile {
   id: string;
@@ -74,6 +91,14 @@ interface UserRole {
   role: string;
 }
 
+const maskAadhaar = (aadhar?: string | null): string => {
+  if (!aadhar) return "";
+  const cleaned = aadhar.replace(/[\s-]/g, "");
+  if (cleaned.length < 4) return "XXXX-XXXX-XXXX";
+  const last4 = cleaned.slice(-4);
+  return `XXXX-XXXX-${last4}`;
+};
+
 const AdminDashboard = () => {
   const { user, role, loading, signOut } = useAuth();
   const navigate = useNavigate();
@@ -94,7 +119,7 @@ const AdminDashboard = () => {
   const [selectedUserForModal, setSelectedUserForModal] = useState<any | null>(null);
   const [isChangingRole, setIsChangingRole] = useState(false);
   const [isFetching, setIsFetching] = useState(false);
-  const [supportTickets, setSupportTickets] = useState<any[]>(() => {
+  const [supportTickets, setSupportTickets] = useState<SupportTicket[]>(() => {
     try {
       const saved = localStorage.getItem("screww_support_tickets");
       return saved ? JSON.parse(saved) : [];
@@ -102,19 +127,135 @@ const AdminDashboard = () => {
       return [];
     }
   });
+  const [ticketStatusFilter, setTicketStatusFilter] = useState("all");
+  const [ticketSearchTerm, setTicketSearchTerm] = useState("");
+  const [ticketReplyTexts, setTicketReplyTexts] = useState<Record<string, string>>({});
 
-  const updateTicketStatus = (ticketId: string, newStatus: string, adminReply?: string) => {
-    setSupportTickets((prev) => {
-      const updated = prev.map((t) =>
-        t.id === ticketId
-          ? { ...t, status: newStatus, admin_reply: adminReply || t.admin_reply, updated_at: new Date().toISOString() }
-          : t
-      );
-      localStorage.setItem("screww_support_tickets", JSON.stringify(updated));
-      return updated;
+  const updateTicketStatus = async (ticketId: string, newStatus: string, adminReply?: string) => {
+    await updateSupportTicket(ticketId, {
+      status: newStatus as any,
+      adminReply,
     });
     toast.success(`Ticket ${ticketId} updated to ${newStatus}`);
+    const refreshed = await fetchAllSupportTickets();
+    setSupportTickets(refreshed);
   };
+
+  const handleSaveTicketReply = async (ticketId: string) => {
+    const reply = ticketReplyTexts[ticketId]?.trim();
+    if (!reply) {
+      toast.error("Please enter a reply before saving");
+      return;
+    }
+    await updateSupportTicket(ticketId, { adminReply: reply });
+    toast.success("Admin reply saved to support ticket");
+    const refreshed = await fetchAllSupportTickets();
+    setSupportTickets(refreshed);
+  };
+
+  const handleDeleteTicket = async (ticketId: string) => {
+    if (window.confirm(`Are you sure you want to delete ticket ${ticketId}?`)) {
+      await deleteSupportTicket(ticketId);
+      toast.success("Ticket deleted");
+      const refreshed = await fetchAllSupportTickets();
+      setSupportTickets(refreshed);
+    }
+  };
+
+  // Bug Reports State & Handlers
+  const [bugReports, setBugReports] = useState<BugReport[]>(() => getAllBugReports());
+  const [bugStatusFilter, setBugStatusFilter] = useState<string>("all");
+  const [bugSeverityFilter, setBugSeverityFilter] = useState<string>("all");
+  const [bugSearchTerm, setBugSearchTerm] = useState<string>("");
+  const [adminReplyTexts, setAdminReplyTexts] = useState<Record<string, string>>({});
+
+  const loadAllTicketsAndBugs = async () => {
+    try {
+      const [tickets, bugs] = await Promise.all([
+        fetchAllSupportTickets(),
+        fetchAllBugReports(),
+      ]);
+      setSupportTickets(tickets);
+      setBugReports(bugs);
+    } catch (err) {
+      console.warn("Could not load support tickets or bug reports from Supabase:", err);
+    }
+  };
+
+  useEffect(() => {
+    loadAllTicketsAndBugs();
+
+    const handleDataUpdate = () => {
+      loadAllTicketsAndBugs();
+    };
+
+    window.addEventListener(SUPPORT_TICKETS_UPDATED_EVENT, handleDataUpdate);
+    window.addEventListener(BUG_REPORTS_UPDATED_EVENT, handleDataUpdate);
+    window.addEventListener("storage", handleDataUpdate);
+    return () => {
+      window.removeEventListener(SUPPORT_TICKETS_UPDATED_EVENT, handleDataUpdate);
+      window.removeEventListener(BUG_REPORTS_UPDATED_EVENT, handleDataUpdate);
+      window.removeEventListener("storage", handleDataUpdate);
+    };
+  }, []);
+
+  const handleUpdateBugStatus = async (bugId: string, status: BugReport["status"]) => {
+    await updateBugReport(bugId, { status });
+    toast.success(`Bug report ${bugId} updated to ${status}`);
+    const refreshed = await fetchAllBugReports();
+    setBugReports(refreshed);
+  };
+
+  const handleSaveBugNote = async (bugId: string) => {
+    const note = adminReplyTexts[bugId]?.trim();
+    if (!note) {
+      toast.error("Please enter a note or reply before saving");
+      return;
+    }
+    await updateBugReport(bugId, { admin_notes: note });
+    toast.success("Admin reply saved to bug report");
+    const refreshed = await fetchAllBugReports();
+    setBugReports(refreshed);
+  };
+
+  const handleDeleteBugReport = async (bugId: string) => {
+    if (window.confirm(`Are you sure you want to delete bug report ${bugId}?`)) {
+      await deleteBugReport(bugId);
+      toast.success("Bug report deleted");
+      const refreshed = await fetchAllBugReports();
+      setBugReports(refreshed);
+    }
+  };
+
+  const filteredTickets = supportTickets.filter((t) => {
+    const matchesStatus = ticketStatusFilter === "all" || t.status === ticketStatusFilter;
+    const q = ticketSearchTerm.toLowerCase().trim();
+    const matchesSearch =
+      !q ||
+      (t.id && t.id.toLowerCase().includes(q)) ||
+      (t.subject && t.subject.toLowerCase().includes(q)) ||
+      (t.message && t.message.toLowerCase().includes(q)) ||
+      (t.category && t.category.toLowerCase().includes(q)) ||
+      (t.user_name && t.user_name.toLowerCase().includes(q)) ||
+      (t.user_email && t.user_email.toLowerCase().includes(q)) ||
+      (t.user_phone && t.user_phone.toLowerCase().includes(q));
+    return matchesStatus && matchesSearch;
+  });
+
+  const filteredBugs = bugReports.filter((bug) => {
+    const matchesStatus = bugStatusFilter === "all" || bug.status === bugStatusFilter;
+    const matchesSeverity = bugSeverityFilter === "all" || bug.severity === bugSeverityFilter;
+    const q = bugSearchTerm.toLowerCase().trim();
+    const matchesSearch =
+      !q ||
+      bug.title.toLowerCase().includes(q) ||
+      bug.description.toLowerCase().includes(q) ||
+      bug.feature_area.toLowerCase().includes(q) ||
+      (bug.user_name && bug.user_name.toLowerCase().includes(q)) ||
+      (bug.user_email && bug.user_email.toLowerCase().includes(q)) ||
+      bug.id.toLowerCase().includes(q);
+    return matchesStatus && matchesSeverity && matchesSearch;
+  });
 
   const changeUserRole = async (userId: string, newRole: string) => {
     setIsChangingRole(true);
@@ -135,13 +276,26 @@ const AdminDashboard = () => {
     }
   };
 
+  const AUTHORIZED_ADMIN_EMAILS = [
+    "teamscreww@gmail.com",
+    "admin@screww.in",
+    "support@screww.in",
+  ];
+
+  const isAuthorizedAdmin = (email?: string | null, userRole?: string | null) => {
+    if (userRole === "admin") return true;
+    if (!email) return false;
+    const cleanEmail = email.trim().toLowerCase();
+    return AUTHORIZED_ADMIN_EMAILS.includes(cleanEmail);
+  };
+
   useEffect(() => {
     if (!loading) {
       if (!user) {
         navigate("/auth?mode=login");
       } else if (role !== null && role !== "admin") {
-        const isAdminEmail = user.email?.startsWith("admin@") || user.email?.includes("admin") || user.user_metadata?.role === "admin";
-        if (!isAdminEmail) {
+        const hasAdminAccess = isAuthorizedAdmin(user.email, role);
+        if (!hasAdminAccess) {
           navigate("/");
           toast.error("Access denied. Admin only.");
         }
@@ -150,8 +304,8 @@ const AdminDashboard = () => {
   }, [user, loading, role, navigate]);
 
   useEffect(() => {
-    const isAdmin = role === "admin" || user?.email?.startsWith("admin@") || user?.user_metadata?.role === "admin";
-    if (isAdmin) {
+    const hasAdminAccess = isAuthorizedAdmin(user?.email, role);
+    if (hasAdminAccess) {
       fetchData();
     }
   }, [role, user]);
@@ -159,10 +313,10 @@ const AdminDashboard = () => {
   const fetchData = async () => {
     setIsFetching(true);
     const [profilesRes, contractorsRes, logsRes, rolesRes] = await Promise.all([
-      supabase.from("profiles").select("*"),
-      supabase.from("contractor_profiles").select("*"),
-      supabase.from("suspicious_activity_log").select("*").order("created_at", { ascending: false }),
-      supabase.from("user_roles").select("*"),
+      supabase.from("profiles").select("*").limit(200),
+      supabase.from("contractor_profiles").select("*").limit(200),
+      supabase.from("suspicious_activity_log").select("*").order("created_at", { ascending: false }).limit(200),
+      supabase.from("user_roles").select("*").limit(200),
     ]);
 
     if (profilesRes.error) console.error("Error fetching profiles:", profilesRes.error);
@@ -272,10 +426,18 @@ const AdminDashboard = () => {
       }
       keysToRemove.forEach((k) => localStorage.removeItem(k));
 
-      // 1. Call RPC if configured
+      // 1. Purge all uploaded files from Supabase storage buckets (avatars, portfolio, banners, docs)
+      try {
+        const storageResult = await purgeAllStorageBuckets(["contractor-uploads", "avatars", "portfolio"]);
+        console.log("Storage purge completed:", storageResult);
+      } catch (storageErr) {
+        console.warn("Storage purge warning:", storageErr);
+      }
+
+      // 2. Call RPC if configured (purges candidate tables and storage.objects)
       const { data, error } = await supabase.rpc("purge_test_launch_data");
 
-      // 2. Direct database cleanup fallback
+      // 3. Direct database cleanup fallback
       try {
         await supabase.from("contractor_portfolio").delete().neq("id", "00000000-0000-0000-0000-000000000000");
         await supabase.from("contractor_reviews").delete().neq("id", "00000000-0000-0000-0000-000000000000");
@@ -285,7 +447,7 @@ const AdminDashboard = () => {
       if (error) {
         toast.info("Please execute clean_launch_data.sql in Supabase SQL editor: " + error.message, { duration: 8000 });
       } else {
-        toast.success("All test data & contractor posts have been cleanly purged for launch!");
+        toast.success("All test data, contractor posts & Supabase storage media have been cleanly purged for launch!");
       }
 
       queryClient.invalidateQueries({ queryKey: ["contractors-list"] });
@@ -344,14 +506,14 @@ const AdminDashboard = () => {
           <DialogContent className="max-w-md">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2 text-destructive">
-                <AlertTriangle className="h-5 w-5" /> Purge All Test Data for Launch?
+                <AlertTriangle className="h-5 w-5" /> Purge All Test Data & Storage for Launch?
               </DialogTitle>
               <DialogDescription className="space-y-2 pt-2 text-xs leading-relaxed">
                 <p>
-                  This action will permanently delete all test contractors, test suppliers, test customer reviews, test portfolios, and non-admin test profiles from the database.
+                  This action will permanently delete all test contractors, test suppliers, test customer reviews, test portfolios, uploaded photos and media from Supabase storage, and non-admin test profiles from the database.
                 </p>
                 <p className="font-semibold text-foreground">
-                  The platform will start fresh, clean, and real for official launch.
+                  The platform and Supabase storage will start completely fresh and clean for official launch.
                 </p>
               </DialogDescription>
             </DialogHeader>
@@ -366,7 +528,7 @@ const AdminDashboard = () => {
                 disabled={isPurging}
                 className="font-bold"
               >
-                {isPurging ? "Purging data..." : "Yes, Purge Test Data"}
+                {isPurging ? "Purging data & storage..." : "Yes, Purge Test Data & Storage"}
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -395,7 +557,7 @@ const AdminDashboard = () => {
         </div>
 
         <Tabs value={activeTab} onValueChange={setActiveTab}>
-          <TabsList className="grid w-full grid-cols-5">
+          <TabsList className="grid w-full grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 h-auto p-1 gap-1">
             <TabsTrigger value="overview">Overview</TabsTrigger>
             <TabsTrigger value="approvals">
               Contractors {pendingContractors.length > 0 && <Badge className="ml-1.5 h-5 min-w-5 px-1 bg-accent text-accent-foreground text-[10px]">{pendingContractors.length}</Badge>}
@@ -408,6 +570,15 @@ const AdminDashboard = () => {
               Support {supportTickets.filter(t => t.status === "open").length > 0 && (
                 <Badge className="ml-1.5 h-5 min-w-5 px-1 bg-blue-600 text-white text-[10px]">
                   {supportTickets.filter(t => t.status === "open").length}
+                </Badge>
+              )}
+            </TabsTrigger>
+            <TabsTrigger value="bugs" className="flex items-center gap-1.5">
+              <Bug className="h-3.5 w-3.5 text-rose-500" />
+              <span>Bugs</span>
+              {bugReports.filter(b => b.status === "open").length > 0 && (
+                <Badge className="ml-1.5 h-5 min-w-5 px-1 bg-rose-600 text-white text-[10px] font-bold">
+                  {bugReports.filter(b => b.status === "open").length}
                 </Badge>
               )}
             </TabsTrigger>
@@ -519,7 +690,7 @@ const AdminDashboard = () => {
                           <span>•</span>
                           <span>{c.city || "All Areas"}</span>
                           {(c as any).phone && <><span>•</span><span>{(c as any).phone}</span></>}
-                          {c.aadhar_number && <><span>•</span><span className="font-mono text-foreground font-semibold">Aadhar: {c.aadhar_number}</span></>}
+                          {c.aadhar_number && <><span>•</span><span className="font-mono text-foreground font-semibold">Aadhar: {maskAadhaar(c.aadhar_number)}</span></>}
                           {c.years_experience && <><span>•</span><span>{c.years_experience} yrs exp</span></>}
                         </div>
                       </div>
@@ -773,46 +944,98 @@ const AdminDashboard = () => {
           {/* Support Tickets Tab */}
           <TabsContent value="tickets" className="space-y-4">
             <Card>
-              <CardHeader>
-                <div className="flex justify-between items-center">
-                  <div>
-                    <CardTitle className="text-lg font-bold flex items-center gap-2">
-                      <Headphones className="h-5 w-5 text-primary" /> User Support Requests ({supportTickets.length})
-                    </CardTitle>
-                    <CardDescription>
-                      Help tickets and inquiries submitted through the platform.
-                    </CardDescription>
+              <CardHeader className="pb-3 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div>
+                  <CardTitle className="text-lg font-bold flex items-center gap-2">
+                    <Headphones className="h-5 w-5 text-primary" /> User Support Requests & Help Inquiries
+                  </CardTitle>
+                  <CardDescription>
+                    All help tickets, client questions, and dispute submissions from Contact Support and Help Center across the platform.
+                  </CardDescription>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground mr-1">
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-semibold text-[11px]">
+                      Open: {supportTickets.filter((t) => t.status === "open").length}
+                    </span>
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 font-semibold text-[11px]">
+                      In Progress: {supportTickets.filter((t) => t.status === "in_progress").length}
+                    </span>
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-semibold text-[11px]">
+                      Resolved: {supportTickets.filter((t) => t.status === "resolved").length}
+                    </span>
                   </div>
+
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => {
-                      const saved = localStorage.getItem("screww_support_tickets");
-                      setSupportTickets(saved ? JSON.parse(saved) : []);
-                      toast.success("Support tickets refreshed");
+                    onClick={async () => {
+                      await loadAllTicketsAndBugs();
+                      toast.success("Support tickets and bug reports refreshed from database");
                     }}
-                    className="text-xs"
+                    className="text-xs h-8"
                   >
-                    Refresh
+                    <RefreshCcw className="h-3.5 w-3.5 mr-1" /> Refresh
                   </Button>
                 </div>
               </CardHeader>
+
               <CardContent className="space-y-4">
-                {supportTickets.length === 0 ? (
-                  <div className="text-center py-12 text-muted-foreground text-sm">
-                    No support tickets submitted yet. Tickets submitted via Contact Support will show here.
+                {/* Search & Status Filters */}
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 p-3 rounded-xl bg-muted/40 border">
+                  <div className="sm:col-span-8 relative">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                    <Input
+                      placeholder="Search tickets by ID, subject, message, user name, email, or phone..."
+                      value={ticketSearchTerm}
+                      onChange={(e) => setTicketSearchTerm(e.target.value)}
+                      className="pl-9 text-xs h-9 bg-background"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-4">
+                    <Select value={ticketStatusFilter} onValueChange={setTicketStatusFilter}>
+                      <SelectTrigger className="text-xs h-9 bg-background">
+                        <SelectValue placeholder="Status: All" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">All Ticket Statuses</SelectItem>
+                        <SelectItem value="open">🟡 Open Tickets</SelectItem>
+                        <SelectItem value="in_progress">🔵 In Progress</SelectItem>
+                        <SelectItem value="resolved">🟢 Resolved Tickets</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
+                {/* Ticket Cards List */}
+                {filteredTickets.length === 0 ? (
+                  <div className="text-center py-12 border-2 border-dashed rounded-xl space-y-2">
+                    <div className="w-12 h-12 rounded-full bg-blue-50 flex items-center justify-center mx-auto text-primary">
+                      <Headphones className="h-6 w-6" />
+                    </div>
+                    <p className="text-sm font-semibold text-foreground">No support tickets match your filter</p>
+                    <p className="text-xs text-muted-foreground max-w-md mx-auto">
+                      {supportTickets.length === 0
+                        ? "No support tickets submitted yet. All submissions from Contact Support and Help Center will appear here in real time."
+                        : "Try adjusting your search terms or status filter."}
+                    </p>
                   </div>
                 ) : (
-                  supportTickets.map((t) => (
-                    <div key={t.id} className="p-4 rounded-xl border bg-card/60 space-y-3">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-bold text-primary">{t.id}</span>
-                          <Badge variant="outline" className="text-[10px] font-semibold">
+                  filteredTickets.map((t) => (
+                    <div key={t.id} className="p-4 sm:p-5 rounded-xl border bg-card/70 hover:bg-card transition-colors space-y-4 shadow-xs">
+                      {/* Top Header */}
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-border/60">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-xs font-bold text-primary bg-primary/10 px-2 py-0.5 rounded border border-primary/20 flex items-center gap-1">
+                            <Headphones className="h-3 w-3" /> #{t.id}
+                          </span>
+                          <Badge variant="outline" className="text-[10px] font-semibold bg-muted/50">
                             {t.category}
                           </Badge>
                           <Badge
-                            className={`text-[10px] ${
+                            className={`text-[10px] font-bold ${
                               t.status === "resolved"
                                 ? "bg-emerald-600 text-white"
                                 : t.status === "in_progress"
@@ -823,63 +1046,401 @@ const AdminDashboard = () => {
                             {t.status.toUpperCase()}
                           </Badge>
                           {t.urgency === "high" && (
-                            <Badge className="bg-red-600 text-white text-[10px]">URGENT</Badge>
+                            <Badge className="bg-red-600 text-white text-[10px] font-bold">URGENT</Badge>
                           )}
                         </div>
-                        <span className="text-[11px] text-muted-foreground">
+                        <span className="text-xs text-muted-foreground">
                           {new Date(t.created_at).toLocaleString()}
                         </span>
                       </div>
 
+                      {/* Submitter Details */}
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground bg-muted/30 p-2.5 rounded-lg border">
+                        <span className="font-medium text-foreground">
+                          <strong>User:</strong> {t.user_name || "User"}
+                        </span>
+                        {t.user_email && (
+                          <span className="flex items-center gap-1">
+                            <Mail className="h-3 w-3 text-muted-foreground" /> {t.user_email}
+                          </span>
+                        )}
+                        {t.user_phone && (
+                          <span className="flex items-center gap-1">
+                            <Phone className="h-3 w-3 text-muted-foreground" /> {t.user_phone}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Subject and Message */}
                       <div>
-                        <h4 className="font-bold text-sm text-foreground">{t.subject}</h4>
-                        <p className="text-xs text-muted-foreground mt-1 whitespace-pre-wrap">{t.message}</p>
+                        <h4 className="font-bold text-base text-foreground mb-1">{t.subject}</h4>
+                        <p className="text-xs text-foreground/90 whitespace-pre-wrap leading-relaxed bg-muted/15 p-3 rounded-lg border border-dashed">
+                          {t.message}
+                        </p>
                       </div>
 
-                      <div className="flex flex-wrap gap-4 text-xs text-muted-foreground pt-2 border-t">
-                        <span><strong>User:</strong> {t.user_name}</span>
-                        <span><strong>Email:</strong> {t.user_email}</span>
-                        <span><strong>Phone:</strong> {t.user_phone}</span>
-                      </div>
-
+                      {/* Visible Admin Reply Display */}
                       {t.admin_reply && (
-                        <div className="p-2.5 rounded-lg bg-primary/5 border border-primary/20 text-xs">
-                          <strong className="text-primary">Admin Reply:</strong> {t.admin_reply}
+                        <div className="p-3 rounded-lg bg-primary/5 border border-primary/20 space-y-1">
+                          <span className="font-bold text-xs text-primary flex items-center gap-1">
+                            <Shield className="h-3.5 w-3.5" /> Admin Reply (Visible to User in Help History)
+                          </span>
+                          <p className="text-xs text-foreground/90 whitespace-pre-wrap">{t.admin_reply}</p>
                         </div>
                       )}
 
-                      <div className="flex gap-2 pt-1 justify-end">
-                        {t.status !== "in_progress" && t.status !== "resolved" && (
+                      {/* Admin Reply Input Box */}
+                      <div className="space-y-2 pt-2 border-t border-border/60">
+                        <Label className="text-xs font-semibold text-muted-foreground">
+                          {t.admin_reply ? "Update Admin Reply to User:" : "Send / Attach Admin Reply to User:"}
+                        </Label>
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <Textarea
+                            placeholder="Type response or instructions for the user..."
+                            value={
+                              ticketReplyTexts[t.id] !== undefined
+                                ? ticketReplyTexts[t.id]
+                                : t.admin_reply || ""
+                            }
+                            onChange={(e) =>
+                              setTicketReplyTexts((prev) => ({ ...prev, [t.id]: e.target.value }))
+                            }
+                            className="text-xs min-h-[64px] bg-background"
+                          />
                           <Button
                             size="sm"
-                            variant="outline"
-                            onClick={() => updateTicketStatus(t.id, "in_progress")}
-                            className="text-xs h-8"
+                            variant="secondary"
+                            onClick={() => handleSaveTicketReply(t.id)}
+                            className="sm:self-end text-xs font-semibold shrink-0"
                           >
-                            Mark In Progress
+                            Save Reply
                           </Button>
-                        )}
-                        {t.status !== "resolved" ? (
-                          <Button
-                            size="sm"
-                            onClick={() => updateTicketStatus(t.id, "resolved")}
-                            className="text-xs h-8 bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
-                          >
-                            <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Mark Resolved
-                          </Button>
-                        ) : (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => updateTicketStatus(t.id, "open")}
-                            className="text-xs h-8 text-muted-foreground"
-                          >
-                            Reopen
-                          </Button>
-                        )}
+                        </div>
+                      </div>
+
+                      {/* Actions Bar */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-border/60">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => handleDeleteTicket(t.id)}
+                          className="text-xs text-destructive hover:bg-destructive/10 h-8"
+                        >
+                          <Trash2 className="h-3.5 w-3.5 mr-1" /> Delete
+                        </Button>
+
+                        <div className="flex flex-wrap gap-2">
+                          {t.status !== "in_progress" && t.status !== "resolved" && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => updateTicketStatus(t.id, "in_progress")}
+                              className="text-xs h-8 text-blue-600 border-blue-200 hover:bg-blue-50"
+                            >
+                              Mark In Progress
+                            </Button>
+                          )}
+                          {t.status !== "resolved" ? (
+                            <Button
+                              size="sm"
+                              onClick={() => updateTicketStatus(t.id, "resolved")}
+                              className="text-xs h-8 bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Mark Resolved
+                            </Button>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => updateTicketStatus(t.id, "open")}
+                              className="text-xs h-8 text-muted-foreground"
+                            >
+                              Reopen
+                            </Button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   ))
+                )}
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          {/* Bugs Tab */}
+          <TabsContent value="bugs" className="space-y-4">
+            <Card>
+              <CardHeader className="pb-3 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div>
+                  <CardTitle className="text-lg flex items-center gap-2">
+                    <Bug className="h-5 w-5 text-rose-500" /> Bug Reports & Technical Issues
+                  </CardTitle>
+                  <CardDescription>
+                    Review, investigate, respond to, and resolve technical glitches submitted directly by users and contractors.
+                  </CardDescription>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground mr-1">
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 font-semibold text-[11px]">
+                      Open: {bugReports.filter((b) => b.status === "open").length}
+                    </span>
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 font-semibold text-[11px]">
+                      Investigating: {bugReports.filter((b) => b.status === "investigating").length}
+                    </span>
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-semibold text-[11px]">
+                      Resolved: {bugReports.filter((b) => b.status === "resolved").length}
+                    </span>
+                  </div>
+
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setBugReports(getAllBugReports());
+                      toast.success("Bug reports refreshed");
+                    }}
+                    className="text-xs h-8"
+                  >
+                    <RefreshCcw className="h-3.5 w-3.5 mr-1" /> Refresh
+                  </Button>
+                </div>
+              </CardHeader>
+
+              <CardContent className="space-y-4">
+                {/* Search & Filter Controls */}
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 p-3 rounded-xl bg-muted/40 border">
+                  <div className="sm:col-span-6 relative">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                    <Input
+                      placeholder="Search bugs by ID, title, description, user, or area..."
+                      value={bugSearchTerm}
+                      onChange={(e) => setBugSearchTerm(e.target.value)}
+                      className="pl-9 text-xs h-9 bg-background"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-3">
+                    <Select value={bugStatusFilter} onValueChange={setBugStatusFilter}>
+                      <SelectTrigger className="text-xs h-9 bg-background">
+                        <SelectValue placeholder="Status: All" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">All Statuses</SelectItem>
+                        <SelectItem value="open">🔴 Open Only</SelectItem>
+                        <SelectItem value="investigating">🔵 Investigating Only</SelectItem>
+                        <SelectItem value="resolved">🟢 Resolved Only</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="sm:col-span-3">
+                    <Select value={bugSeverityFilter} onValueChange={setBugSeverityFilter}>
+                      <SelectTrigger className="text-xs h-9 bg-background">
+                        <SelectValue placeholder="Severity: All" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">All Severities</SelectItem>
+                        <SelectItem value="critical">Critical (Blocking)</SelectItem>
+                        <SelectItem value="high">High Severity</SelectItem>
+                        <SelectItem value="medium">Medium Severity</SelectItem>
+                        <SelectItem value="low">Low Severity</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
+                {/* Bug Reports Cards */}
+                {filteredBugs.length === 0 ? (
+                  <div className="text-center py-12 border-2 border-dashed rounded-xl space-y-2">
+                    <div className="w-12 h-12 rounded-full bg-rose-50 flex items-center justify-center mx-auto text-rose-500">
+                      <Bug className="h-6 w-6" />
+                    </div>
+                    <p className="text-sm font-semibold text-foreground">No bug reports match your filter</p>
+                    <p className="text-xs text-muted-foreground max-w-md mx-auto">
+                      {bugReports.length === 0
+                        ? "No bug reports have been submitted yet. When users submit glitches from Settings, they will show up here automatically."
+                        : "Try adjusting your search terms or filters above."}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {filteredBugs.map((bug) => {
+                      const severityClass =
+                        bug.severity === "critical"
+                          ? "bg-red-600 text-white"
+                          : bug.severity === "high"
+                          ? "bg-orange-600 text-white"
+                          : bug.severity === "medium"
+                          ? "bg-amber-500 text-white"
+                          : "bg-slate-500 text-white";
+
+                      const statusClass =
+                        bug.status === "resolved"
+                          ? "bg-emerald-100 text-emerald-800 border-emerald-300"
+                          : bug.status === "investigating"
+                          ? "bg-blue-100 text-blue-800 border-blue-300"
+                          : "bg-rose-100 text-rose-800 border-rose-300";
+
+                      return (
+                        <div
+                          key={bug.id}
+                          className="p-4 sm:p-5 rounded-xl border bg-card/70 hover:bg-card transition-colors space-y-4 shadow-xs"
+                        >
+                          {/* Header row */}
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-border/60">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono text-xs font-bold text-rose-600 bg-rose-50 px-2 py-0.5 rounded border border-rose-200 flex items-center gap-1">
+                                <Bug className="h-3 w-3" /> #{bug.id}
+                              </span>
+                              <Badge className={`text-[10px] font-bold uppercase tracking-wider ${severityClass}`}>
+                                {bug.severity}
+                              </Badge>
+                              <Badge variant="outline" className={`text-[10px] font-bold capitalize ${statusClass}`}>
+                                {bug.status}
+                              </Badge>
+                              <Badge variant="outline" className="text-[10px] bg-muted/60 text-muted-foreground">
+                                Area: {bug.feature_area}
+                              </Badge>
+                            </div>
+                            <span className="text-xs text-muted-foreground">
+                              {new Date(bug.created_at).toLocaleString()}
+                            </span>
+                          </div>
+
+                          {/* Submitter Info */}
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground bg-muted/30 p-2.5 rounded-lg border">
+                            <span className="font-medium text-foreground flex items-center gap-1">
+                              <strong>Reported by:</strong> {bug.user_name || "Anonymous User"}
+                              <Badge variant="outline" className="text-[9px] uppercase px-1 py-0 font-bold ml-1">
+                                {bug.user_role || "user"}
+                              </Badge>
+                            </span>
+                            {bug.user_email && (
+                              <span className="flex items-center gap-1">
+                                <Mail className="h-3 w-3 text-muted-foreground" /> {bug.user_email}
+                              </span>
+                            )}
+                            {bug.user_phone && (
+                              <span className="flex items-center gap-1">
+                                <Phone className="h-3 w-3 text-muted-foreground" /> {bug.user_phone}
+                              </span>
+                            )}
+                            {bug.page_url && (
+                              <span className="font-mono text-[11px] text-primary truncate max-w-[280px]">
+                                Page: {bug.page_url}
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Bug Title & Description */}
+                          <div>
+                            <h4 className="font-bold text-base text-foreground mb-1.5">{bug.title}</h4>
+                            <p className="text-xs text-foreground/90 whitespace-pre-wrap leading-relaxed bg-muted/15 p-3 rounded-lg border border-dashed">
+                              {bug.description}
+                            </p>
+                          </div>
+
+                          {/* Device / Browser Details */}
+                          {bug.device_info && (
+                            <div className="text-[11px] text-muted-foreground font-mono bg-muted/20 px-2.5 py-1 rounded">
+                              Device/Browser: {bug.device_info}
+                            </div>
+                          )}
+
+                          {/* Existing Admin Note / Reply */}
+                          {bug.admin_notes && (
+                            <div className="p-3 rounded-lg bg-primary/5 border border-primary/20 space-y-1">
+                              <div className="flex items-center justify-between text-xs">
+                                <span className="font-bold text-primary flex items-center gap-1">
+                                  <Shield className="h-3.5 w-3.5" /> Admin Note / Reply (Visible to User in Settings)
+                                </span>
+                                {bug.resolved_at && (
+                                  <span className="text-[10px] text-muted-foreground">
+                                    Resolved: {new Date(bug.resolved_at).toLocaleDateString()}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-foreground/90 whitespace-pre-wrap">{bug.admin_notes}</p>
+                            </div>
+                          )}
+
+                          {/* Admin Reply Input */}
+                          <div className="space-y-2 pt-2 border-t border-border/60">
+                            <Label className="text-xs font-semibold text-muted-foreground">
+                              {bug.admin_notes ? "Update Admin Reply to User:" : "Add / Send Admin Reply to User:"}
+                            </Label>
+                            <div className="flex flex-col sm:flex-row gap-2">
+                              <Textarea
+                                placeholder="Explain fix status, resolution details, or guidance for the user..."
+                                value={
+                                  adminReplyTexts[bug.id] !== undefined
+                                    ? adminReplyTexts[bug.id]
+                                    : bug.admin_notes || ""
+                                }
+                                onChange={(e) =>
+                                  setAdminReplyTexts((prev) => ({ ...prev, [bug.id]: e.target.value }))
+                                }
+                                className="text-xs min-h-[64px] bg-background"
+                              />
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                onClick={() => handleSaveBugNote(bug.id)}
+                                className="sm:self-end text-xs font-semibold shrink-0"
+                              >
+                                Save Reply
+                              </Button>
+                            </div>
+                          </div>
+
+                          {/* Actions Bar */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-border/60">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => handleDeleteBugReport(bug.id)}
+                              className="text-xs text-destructive hover:bg-destructive/10 h-8"
+                            >
+                              <Trash2 className="h-3.5 w-3.5 mr-1" /> Delete
+                            </Button>
+
+                            <div className="flex flex-wrap gap-2">
+                              {bug.status !== "investigating" && bug.status !== "resolved" && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => handleUpdateBugStatus(bug.id, "investigating")}
+                                  className="text-xs h-8 text-blue-600 border-blue-200 hover:bg-blue-50"
+                                >
+                                  Mark Investigating
+                                </Button>
+                              )}
+
+                              {bug.status !== "resolved" ? (
+                                <Button
+                                  size="sm"
+                                  onClick={() => handleUpdateBugStatus(bug.id, "resolved")}
+                                  className="text-xs h-8 bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Mark Resolved
+                                </Button>
+                              ) : (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => handleUpdateBugStatus(bug.id, "open")}
+                                  className="text-xs h-8 text-muted-foreground"
+                                >
+                                  Reopen Bug
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
               </CardContent>
             </Card>
@@ -1023,7 +1584,7 @@ const AdminDashboard = () => {
                     {selectedUserForModal.contractor.aadhar_number && (
                       <div className="text-xs pt-2 border-t">
                         <span className="text-muted-foreground font-semibold">Aadhar / ID:</span>
-                        <p className="font-mono font-bold">{selectedUserForModal.contractor.aadhar_number}</p>
+                        <p className="font-mono font-bold">{maskAadhaar(selectedUserForModal.contractor.aadhar_number)}</p>
                       </div>
                     )}
 

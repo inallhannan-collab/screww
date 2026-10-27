@@ -89,7 +89,7 @@ const SupplierProfile = () => {
       <Layout>
         <div className="flex h-[80vh] flex-col items-center justify-center gap-4">
           <Loader2 className="h-12 w-12 animate-spin text-primary" />
-          <p className="text-muted-foreground font-medium">Loading supplier profile...</p>
+          <p className="text-muted-foreground font-medium">Loading...</p>
         </div>
       </Layout>
     );
@@ -114,13 +114,7 @@ const SupplierProfile = () => {
       <section className="relative bg-primary pt-12 pb-24 md:pt-16 md:pb-32 overflow-hidden">
         <div className="absolute inset-0 bg-gradient-to-br from-primary via-primary to-[hsl(224,58%,22%)]" />
         <div className="container relative z-10">
-          <Button 
-            variant="ghost" 
-            className="text-primary-foreground/70 hover:text-primary-foreground mb-6 -ml-2"
-            onClick={() => navigate(-1)}
-          >
-            <ChevronLeft className="mr-2 h-4 w-4" /> Back to Suppliers
-          </Button>
+          
 
           <div className="flex flex-col md:flex-row gap-8 items-start">
             <motion.div 

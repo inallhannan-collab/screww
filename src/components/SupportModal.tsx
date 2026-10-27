@@ -19,41 +19,36 @@ import {
 } from "@/components/ui/select";
 import { useAuth } from "@/hooks/useAuth";
 import { toast } from "sonner";
-import { Headphones, CheckCircle2, Send, Loader2 } from "lucide-react";
+import { Headphones, CheckCircle2, Send, Loader2, ArrowLeft, ChevronRight, PlusCircle, Clock } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { toSentenceCase, toTitleCase, autoCapitalizeFirstLetter } from "@/lib/textFormatters";
+import {
+  createSupportTicket,
+  fetchAllSupportTickets,
+  SupportTicket,
+  SUPPORT_TICKETS_UPDATED_EVENT,
+} from "@/services/supportTicketService";
+
+export type { SupportTicket };
 
 interface SupportModalProps {
   isOpen: boolean;
   onClose: () => void;
   defaultCategory?: string;
-}
-
-export interface SupportTicket {
-  id: string;
-  user_id?: string;
-  user_name: string;
-  user_email: string;
-  user_phone: string;
-  category: string;
-  subject: string;
-  message: string;
-  urgency: "low" | "medium" | "high";
-  status: "open" | "in_progress" | "resolved";
-  admin_reply?: string;
-  created_at: string;
-  updated_at: string;
+  initialTab?: "menu" | "new" | "history";
 }
 
 export const SupportModal: React.FC<SupportModalProps> = ({
   isOpen,
   onClose,
   defaultCategory = "General Inquiry",
+  initialTab = "menu",
 }) => {
   const { user } = useAuth();
   const [category, setCategory] = useState(defaultCategory);
   const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
-  const [urgency, setUrgency] = useState<"low" | "medium" | "high">("medium");
+  const urgency: "low" | "medium" | "high" = "medium";
   const [name, setName] = useState(user?.user_metadata?.full_name || "");
   const [email, setEmail] = useState(
     user?.email && !user.email.endsWith("@screww.in") ? user.email : ""
@@ -61,27 +56,38 @@ export const SupportModal: React.FC<SupportModalProps> = ({
   const [phone, setPhone] = useState(user?.user_metadata?.phone || "");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submittedTicket, setSubmittedTicket] = useState<SupportTicket | null>(null);
-  const [modalTab, setModalTab] = useState<"new" | "history">("new");
+  const [modalTab, setModalTab] = useState<"menu" | "new" | "history">(initialTab);
   const [myTickets, setMyTickets] = useState<SupportTicket[]>([]);
 
   // Load tickets on open — strict filter: only show tickets belonging to THIS user
   useEffect(() => {
+    let isMounted = true;
     if (isOpen) {
-      try {
-        const saved = localStorage.getItem("screww_support_tickets");
-        if (saved) {
-          const all: SupportTicket[] = JSON.parse(saved);
-          // Security: only show tickets owned by the currently logged-in user.
-          // Never fall back to showing other users' tickets.
+      const loadUserTickets = async () => {
+        try {
+          const all = await fetchAllSupportTickets();
+          if (!isMounted) return;
+          // Filter tickets for current user
           const userTickets = all.filter((t) =>
             user?.id ? t.user_id === user.id :
             user?.email && !user.email.endsWith("@screww.in")
               ? t.user_email === user.email
-              : false // logged out → show nothing
+              : false
           );
           setMyTickets(userTickets);
+        } catch (e) {
+          console.warn("Could not load user tickets:", e);
         }
-      } catch (e) {}
+      };
+      loadUserTickets();
+
+      window.addEventListener(SUPPORT_TICKETS_UPDATED_EVENT, loadUserTickets);
+      window.addEventListener("storage", loadUserTickets);
+      return () => {
+        isMounted = false;
+        window.removeEventListener(SUPPORT_TICKETS_UPDATED_EVENT, loadUserTickets);
+        window.removeEventListener("storage", loadUserTickets);
+      };
     }
   }, [isOpen, user, submittedTicket]);
 
@@ -98,59 +104,42 @@ export const SupportModal: React.FC<SupportModalProps> = ({
 
     setIsSubmitting(true);
 
-    const ticketId = `TKT-${Math.floor(100000 + Math.random() * 900000)}`;
-    const newTicket: SupportTicket = {
-      id: ticketId,
-      user_id: user?.id,
-      user_name: name.trim() || user?.user_metadata?.full_name || "User",
-      user_email: email.trim() || (user?.email && !user.email.endsWith("@screww.in") ? user.email : "Not provided"),
-      user_phone: phone.trim() || user?.user_metadata?.phone || "Not provided",
-      category,
-      subject: subject.trim(),
-      message: message.trim(),
-      urgency,
-      status: "open",
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    };
-
-    // Save ticket locally so admin can see it immediately
     try {
-      const existing = localStorage.getItem("screww_support_tickets");
-      const list = existing ? JSON.parse(existing) : [];
-      localStorage.setItem("screww_support_tickets", JSON.stringify([newTicket, ...list]));
-    } catch (err) {
-      console.warn("Could not write to localStorage tickets:", err);
-    }
-
-    // Attempt non-blocking DB storage if table exists
-    try {
-      await (supabase as any).from("support_tickets").insert({
-        ticket_code: ticketId,
-        user_id: user?.id,
+      const created = await createSupportTicket({
+        userId: user?.id,
+        userName: name.trim() || user?.user_metadata?.full_name || "User",
+        userEmail: email.trim() || (user?.email && !user.email.endsWith("@screww.in") ? user.email : "Not provided"),
+        userPhone: phone.trim() || user?.user_metadata?.phone || "Not provided",
         category,
-        subject: subject.trim(),
-        message: message.trim(),
-        user_name: newTicket.user_name,
-        user_email: newTicket.user_email,
-        user_phone: newTicket.user_phone,
-        status: "open",
+        subject,
+        message,
+        urgency,
       });
-    } catch (dbErr) {
-      // Non-blocking fallback
-    }
 
-    setIsSubmitting(false);
-    setSubmittedTicket(newTicket);
-    toast.success("Support request sent! Ticket created.");
+      setSubmittedTicket(created);
+      toast.success("Support request sent! Ticket created.");
+    } catch (err) {
+      console.error("Support ticket creation error:", err);
+      toast.error("Failed to submit support request. Please try again.");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleReset = () => {
     setSubmittedTicket(null);
     setSubject("");
     setMessage("");
+    setModalTab(initialTab);
     onClose();
   };
+
+  useEffect(() => {
+    if (isOpen) {
+      setSubmittedTicket(null);
+      setModalTab(initialTab);
+    }
+  }, [isOpen, initialTab]);
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
@@ -161,13 +150,19 @@ export const SupportModal: React.FC<SupportModalProps> = ({
             <span className="text-xs font-bold uppercase tracking-wider">SCREWW Help Desk</span>
           </div>
           <DialogTitle className="text-xl font-bold">
-            {submittedTicket ? "Request Submitted Successfully" : "Contact Support & Help"}
-          </DialogTitle>
-          <DialogDescription className="text-xs">
             {submittedTicket
-              ? "Our admin team has received your ticket and will assist you shortly."
-              : "Tell us what you need help with. Our support team responds quickly."}
-          </DialogDescription>
+              ? "Request Submitted Successfully"
+              : modalTab === "new"
+              ? "Contact Support"
+              : modalTab === "history"
+              ? "Help"
+              : "Help Desk"}
+          </DialogTitle>
+          {submittedTicket && (
+            <DialogDescription className="text-xs">
+              Our admin team has received your ticket and will assist you shortly.
+            </DialogDescription>
+          )}
         </DialogHeader>
 
         {/* Auth guard: require login before showing support form */}
@@ -190,32 +185,9 @@ export const SupportModal: React.FC<SupportModalProps> = ({
               </Button>
             </div>
           </div>
-        ) : (
-          <div>
-          <div className="flex gap-2 p-1 bg-muted/60 rounded-xl mb-3">
-            <button
-              type="button"
-              onClick={() => setModalTab("new")}
-              className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-all ${
-                modalTab === "new" ? "bg-black text-white shadow-xs" : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              New Help Request
-            </button>
-            <button
-              type="button"
-              onClick={() => setModalTab("history")}
-              className={`flex-1 py-1.5 text-xs font-bold rounded-lg transition-all ${
-                modalTab === "history" ? "bg-black text-white shadow-xs" : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              My Tickets & Admin Replies {myTickets.length > 0 ? `(${myTickets.length})` : ""}
-            </button>
-          </div>
-
-        {submittedTicket ? (
+        ) : submittedTicket ? (
           <div className="py-6 space-y-5 text-center">
-            <div className="mx-auto w-14 h-14 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center shadow-xs">
+            <div className="mx-auto w-14 h-14 rounded-full bg-neutral-900 text-white flex items-center justify-center shadow-xs">
               <CheckCircle2 className="h-8 w-8" />
             </div>
             <div className="space-y-1">
@@ -233,57 +205,127 @@ export const SupportModal: React.FC<SupportModalProps> = ({
               </div>
               <div>
                 <span className="font-bold text-muted-foreground">Status:</span>{" "}
-                <span className="inline-block bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full font-bold text-[10px]">
+                <span className="inline-block bg-neutral-100 text-neutral-800 border border-neutral-300 px-2 py-0.5 rounded-full font-bold text-[10px]">
                   Pending Admin Review
                 </span>
               </div>
             </div>
-            <Button
-              onClick={handleReset}
-              className="w-full bg-black text-white hover:bg-neutral-800 font-bold text-xs h-10 rounded-xl"
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setSubmittedTicket(null);
+                  setModalTab("history");
+                }}
+                className="flex-1 text-xs font-semibold h-10 rounded-xl"
+              >
+                View Help & Tickets
+              </Button>
+              <Button
+                onClick={handleReset}
+                className="flex-1 bg-black text-white hover:bg-neutral-800 font-bold text-xs h-10 rounded-xl"
+              >
+                Done / Close
+              </Button>
+            </div>
+          </div>
+        ) : modalTab === "menu" ? (
+          <div className="space-y-2.5 py-2">
+            <button
+              type="button"
+              onClick={() => setModalTab("new")}
+              className="w-full flex items-center justify-between px-4 py-3.5 rounded-xl border border-neutral-200 hover:border-black bg-card hover:bg-neutral-50 transition-all text-left shadow-xs group cursor-pointer"
             >
-              Done / Close
-            </Button>
+              <span className="font-bold text-sm text-foreground group-hover:text-black flex items-center gap-2.5">
+                <Headphones className="h-4 w-4 text-neutral-700 group-hover:text-black" />
+                Contact Support
+              </span>
+              <ChevronRight className="h-4 w-4 text-muted-foreground group-hover:text-black group-hover:translate-x-0.5 transition-transform" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setModalTab("history")}
+              className="w-full flex items-center justify-between px-4 py-3.5 rounded-xl border border-neutral-200 hover:border-black bg-card hover:bg-neutral-50 transition-all text-left shadow-xs group cursor-pointer"
+            >
+              <span className="font-bold text-sm text-foreground group-hover:text-black flex items-center gap-2.5">
+                <Clock className="h-4 w-4 text-neutral-700 group-hover:text-black" />
+                <span>Help</span>
+                {myTickets.length > 0 && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-black text-white">
+                    {myTickets.length}
+                  </span>
+                )}
+              </span>
+              <ChevronRight className="h-4 w-4 text-muted-foreground group-hover:text-black group-hover:translate-x-0.5 transition-transform" />
+            </button>
+
+            <div className="pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={onClose}
+                className="w-full text-xs font-semibold h-10 rounded-xl"
+              >
+                Close
+              </Button>
+            </div>
           </div>
         ) : modalTab === "history" ? (
-          <div className="space-y-3 max-h-[60vh] overflow-y-auto pr-1">
-            {myTickets.length === 0 ? (
-              <div className="text-center py-10 text-xs text-muted-foreground border border-dashed rounded-xl">
-                No previous support requests found on this account.
-              </div>
-            ) : (
-              myTickets.map((t) => (
-                <div key={t.id} className="p-3.5 rounded-xl border bg-card/60 space-y-2 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono font-bold text-black">{t.id}</span>
-                    <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
-                      t.status === "resolved" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
-                    }`}>
-                      {t.status === "resolved" ? "Resolved" : "Under Review"}
-                    </span>
-                  </div>
-                  <h4 className="font-bold text-sm text-foreground">{t.subject}</h4>
-                  <p className="text-muted-foreground whitespace-pre-wrap">{t.message}</p>
-                  {t.admin_reply ? (
-                    <div className="mt-2 p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-950 space-y-1">
-                      <p className="font-bold flex items-center gap-1.5 text-[11px] text-emerald-800">
-                        <CheckCircle2 className="h-3.5 w-3.5" /> Admin Assistance & Response:
-                      </p>
-                      <p className="text-xs">{t.admin_reply}</p>
-                    </div>
-                  ) : (
-                    <p className="text-[10px] text-muted-foreground italic">
-                      Admin review in progress. When admin assists or responds, it will appear here.
-                    </p>
-                  )}
-                  <p className="text-[10px] text-muted-foreground text-right">{new Date(t.created_at).toLocaleString()}</p>
+          <div className="space-y-3 pt-1">
+
+            <div className="space-y-3 max-h-[60vh] overflow-y-auto pr-1">
+              {myTickets.length === 0 ? (
+                <div className="text-center py-10 text-xs text-muted-foreground border border-dashed rounded-xl">
+                  No previous support requests found on this account.
                 </div>
-              ))
-            )}
+              ) : (
+                myTickets.map((t) => (
+                  <div key={t.id} className="p-3.5 rounded-xl border bg-card/60 space-y-2 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-mono font-bold text-black">{t.id}</span>
+                      <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
+                        t.status === "resolved" ? "bg-neutral-900 text-white" : "bg-neutral-100 text-neutral-800 border border-neutral-300"
+                      }`}>
+                        {t.status === "resolved" ? "Resolved" : "Under Review"}
+                      </span>
+                    </div>
+                    <h4 className="font-bold text-sm text-foreground">{t.subject}</h4>
+                    <p className="text-muted-foreground whitespace-pre-wrap">{t.message}</p>
+                    {t.admin_reply ? (
+                      <div className="mt-2 p-2.5 rounded-lg bg-neutral-50 border border-neutral-200 text-neutral-900 space-y-1">
+                        <p className="font-bold flex items-center gap-1.5 text-[11px] text-neutral-800">
+                          <CheckCircle2 className="h-3.5 w-3.5" /> Admin Assistance & Response:
+                        </p>
+                        <p className="text-xs">{t.admin_reply}</p>
+                      </div>
+                    ) : (
+                      <p className="text-[10px] text-muted-foreground italic">
+                        Admin review in progress. When admin assists or responds, it will appear here.
+                      </p>
+                    )}
+                    <p className="text-[10px] text-muted-foreground text-right">{new Date(t.created_at).toLocaleString()}</p>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={onClose}
+                className="w-full text-xs font-semibold h-10 rounded-xl"
+              >
+                Close
+              </Button>
+            </div>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="space-y-4 pt-2">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-3 pt-1">
+
+            <form onSubmit={handleSubmit} className="space-y-4">
               <div className="space-y-1.5">
                 <Label className="text-xs font-bold">Category</Label>
                 <Select value={category} onValueChange={setCategory}>
@@ -302,93 +344,79 @@ export const SupportModal: React.FC<SupportModalProps> = ({
               </div>
 
               <div className="space-y-1.5">
-                <Label className="text-xs font-bold">Urgency / Priority</Label>
-                <Select value={urgency} onValueChange={(val: any) => setUrgency(val)}>
-                  <SelectTrigger className="h-9 text-xs">
-                    <SelectValue placeholder="Select Urgency" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="low">Normal</SelectItem>
-                    <SelectItem value="medium">Medium Priority</SelectItem>
-                    <SelectItem value="high">Urgent / Critical</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label className="text-xs font-bold">Subject / Summary</Label>
-              <Input
-                placeholder="Brief summary of your question or issue"
-                value={subject}
-                onChange={(e) => setSubject(e.target.value)}
-                className="h-9 text-xs"
-                required
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label className="text-xs font-bold">Details & Description</Label>
-              <Textarea
-                placeholder="Explain in detail what you need assistance with..."
-                value={message}
-                onChange={(e) => setMessage(e.target.value)}
-                rows={4}
-                className="text-xs resize-none"
-                required
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-              <div className="space-y-1">
-                <Label className="text-[11px] font-medium text-muted-foreground">Your Name</Label>
+                <Label className="text-xs font-bold">Subject / Summary</Label>
                 <Input
-                  placeholder="Your Name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="h-8 text-xs"
+                  placeholder="Brief summary of your question or issue"
+                  value={subject}
+                  onChange={(e) => setSubject(autoCapitalizeFirstLetter(e.target.value))}
+                  onBlur={() => setSubject(toSentenceCase(subject.trim()))}
+                  className="h-9 text-xs"
+                  required
                 />
               </div>
-              <div className="space-y-1">
-                <Label className="text-[11px] font-medium text-muted-foreground">Contact Email / Phone</Label>
-                <Input
-                  placeholder="Email or phone number"
-                  value={email || phone}
-                  onChange={(e) => {
-                    if (e.target.value.includes("@")) setEmail(e.target.value);
-                    else setPhone(e.target.value);
-                  }}
-                  className="h-8 text-xs"
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-bold">Details & Description</Label>
+                <Textarea
+                  placeholder="Explain in detail what you need assistance with..."
+                  value={message}
+                  onChange={(e) => setMessage(autoCapitalizeFirstLetter(e.target.value))}
+                  onBlur={() => setMessage(toSentenceCase(message.trim()))}
+                  rows={4}
+                  className="text-xs resize-none"
+                  required
                 />
               </div>
-            </div>
 
-            <div className="flex gap-2 pt-3">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={onClose}
-                className="flex-1 text-xs font-semibold h-10 rounded-xl"
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                disabled={isSubmitting}
-                className="flex-1 bg-black hover:bg-neutral-800 text-white font-bold text-xs h-10 rounded-xl shadow-xs"
-              >
-                {isSubmitting ? (
-                  <Loader2 className="h-4 w-4 animate-spin mr-1.5" />
-                ) : (
-                  <Send className="h-3.5 w-3.5 mr-1.5" />
-                )}
-                Submit Ticket
-              </Button>
-            </div>
-          </form>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div className="space-y-1">
+                  <Label className="text-[11px] font-medium text-muted-foreground">Your Name</Label>
+                  <Input
+                    placeholder="Your Name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    className="h-8 text-xs"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-[11px] font-medium text-muted-foreground">Contact Email / Phone</Label>
+                  <Input
+                    placeholder="Email or phone number"
+                    value={email || phone}
+                    onChange={(e) => {
+                      if (e.target.value.includes("@")) setEmail(e.target.value);
+                      else setPhone(e.target.value);
+                    }}
+                    className="h-8 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="flex gap-2 pt-3">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={onClose}
+                  className="flex-1 text-xs font-semibold h-10 rounded-xl"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="flex-1 bg-black hover:bg-neutral-800 text-white font-bold text-xs h-10 rounded-xl shadow-xs"
+                >
+                  {isSubmitting ? (
+                    <Loader2 className="h-4 w-4 animate-spin mr-1.5" />
+                  ) : (
+                    <Send className="h-3.5 w-3.5 mr-1.5" />
+                  )}
+                  Submit Ticket
+                </Button>
+              </div>
+            </form>
+          </div>
         )}
-        </div>
-      )}
       </DialogContent>
     </Dialog>
   );
