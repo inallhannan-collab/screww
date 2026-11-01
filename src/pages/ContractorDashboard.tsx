@@ -18,7 +18,7 @@ import {
   Upload, Loader2, Plus, Lock, X, MessageCircle, ShieldCheck,
   Bell, MapPin, Sparkles, Send, Flame, IndianRupee, Eye, PlusCircle,
   BarChart3, Activity, PieChart, Users, ThumbsUp, Calendar, Camera, LogOut, RefreshCw, Phone, Mail, Trash2, Headphones,
-  Home, Inbox, ChevronRight, AlertTriangle, Search, MoreVertical, Briefcase
+  Home, Inbox, ChevronRight, AlertTriangle, Search, MoreVertical, Briefcase, ChevronDown, Edit3, Check
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -47,9 +47,18 @@ import {
   getProjectCompletionState,
   handleRequestProjectCompletion
 } from "@/lib/projectApprovals";
+import { createNotification } from "@/services/notificationService";
 import ProjectBriefDetailModal from "@/components/ProjectBriefDetailModal";
-import { parseJobBrief, formatRelativeTime } from "@/lib/projectBriefParser";
+import { parseJobBrief, formatRelativeTime, getProjectVisibility } from "@/lib/projectBriefParser";
 import ContractorEditProfileModal from "@/components/ContractorEditProfileModal";
+import ProjectExperienceTimeline from "@/components/ProjectExperienceTimeline";
+import ProjectExperienceModal from "@/components/ProjectExperienceModal";
+import {
+  ProjectExperience,
+  fetchContractorProjects,
+  PROJECT_EXPERIENCE_UPDATED_EVENT,
+  PROJECT_TYPES,
+} from "@/services/contractorExperienceService";
 import { deleteStorageFileByUrl } from "@/lib/storageCleanup";
 
 const CATEGORIES = [
@@ -185,11 +194,19 @@ export function parseProjectRequestDetails(req: any) {
       if (/^Budget:[^\n]*/i.test(trimmed)) return false;
       if (/^City:[^\n]*/i.test(trimmed)) return false;
       if (/^Scope:/i.test(trimmed)) return false;
-      if (/^(?:•|-)\s*(?:Type|Project Type|Rough Budget|Estimated Budget|Timeline|Location Pincode|Site Location|PIN|Contact Email)/i.test(trimmed)) return false;
+      if (/^(?:•|-)\s*(?:Type|Project Type|Rough Budget|Estimated Budget|Timeline|Location Pincode|Site Location|PIN|Contact Email|Visibility)/i.test(trimmed)) return false;
       if (/^General quote request for/i.test(trimmed)) return false;
       return true;
     });
     notes = remainingLines.join("\n").trim();
+  }
+
+  // Strip any lingering visibility lines from existing saved records
+  if (notes) {
+    notes = notes
+      .replace(/^[•\-]?\s*Visibility:[^\n]*\n?/gim, "")
+      .replace(/\n[•\-]?\s*Visibility:[^\n]*/gim, "")
+      .trim();
   }
 
   if (!notes || notes.length < 3) {
@@ -370,9 +387,16 @@ const ContractorDashboard = () => {
   const [editingRequest, setEditingRequest] = useState<ProjectRequest | null>(null);
   const [editPrice, setEditPrice] = useState("");
   const [editStatus, setEditStatus] = useState("");
+  const [cancellationReason, setCancellationReason] = useState("");
+  const [isCancellingProject, setIsCancellingProject] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [approvalStatus, setApprovalStatus] = useState<string | null>(null);
   const [isVerified, setIsVerified] = useState(false);
   const [editingProfile, setEditingProfile] = useState(false);
+  const [projectExperiences, setProjectExperiences] = useState<ProjectExperience[]>([]);
+  const [isExperienceModalOpen, setIsExperienceModalOpen] = useState(false);
+  const [editingExperience, setEditingExperience] = useState<Partial<ProjectExperience> | null>(null);
+  const [contractorDbId, setContractorDbId] = useState<string>("");
   const [profileData, setProfileData] = useState({
     business_name: "",
     category: "builder",
@@ -393,6 +417,19 @@ const ContractorDashboard = () => {
   const [bannerUrl, setBannerUrl] = useState("/contr_1.png");
   const [isAvatarModalOpen, setIsAvatarModalOpen] = useState(false);
 
+  // Contractor Current Work Availability Status (Available vs Busy)
+  const [availabilityStatus, setAvailabilityStatus] = useState<"available" | "busy">(() => {
+    if (typeof window !== "undefined") {
+      const savedUser = user?.id ? localStorage.getItem(`screww_contractor_availability_${user.id}`) : null;
+      if (savedUser === "busy" || savedUser === "available") return savedUser;
+      if (user?.user_metadata?.availability_status === "busy" || user?.user_metadata?.availability_status === "available") {
+        return user.user_metadata.availability_status;
+      }
+    }
+    return "available";
+  });
+  const [isUpdatingAvailability, setIsUpdatingAvailability] = useState(false);
+
   // Close avatar popup on Escape key
   useEffect(() => {
     if (!isAvatarModalOpen) return;
@@ -406,10 +443,10 @@ const ContractorDashboard = () => {
   }, [isAvatarModalOpen]);
 
   useEffect(() => {
-    if (user) {
+    if (user?.id) {
       fetchRequests();
     }
-  }, [user]);
+  }, [user?.id]);
 
   // Redirect unauthenticated users instead of hanging
   useEffect(() => {
@@ -487,6 +524,24 @@ const ContractorDashboard = () => {
         setProfileViewsCount(effectiveViews);
         if (contractorInfo.id) localStorage.setItem(`screww_profile_views_${contractorInfo.id}`, String(effectiveViews));
         if (user?.id) localStorage.setItem(`screww_profile_views_${user.id}`, String(effectiveViews));
+
+        // Sync contractor current work availability status (local status takes precedence over stale fetch)
+        const localStatus = user?.id ? localStorage.getItem(`screww_contractor_availability_${user.id}`) : null;
+        const refStatus = typeof contractorInfo.reference_contacts === "object" && !Array.isArray(contractorInfo.reference_contacts)
+          ? (contractorInfo.reference_contacts as any)?.availability_status
+          : null;
+        const resolvedAvailability =
+          (localStatus === "available" || localStatus === "busy")
+            ? localStatus
+            : (refStatus === "available" || refStatus === "busy")
+            ? refStatus
+            : user?.user_metadata?.availability_status === "busy"
+            ? "busy"
+            : "available";
+
+        setAvailabilityStatus(resolvedAvailability as "available" | "busy");
+        if (user?.id) localStorage.setItem(`screww_contractor_availability_${user.id}`, resolvedAvailability);
+        if (contractorInfo.id) localStorage.setItem(`screww_contractor_availability_${contractorInfo.id}`, resolvedAvailability);
 
         // Merge local storage backup if available
         let localBackupData: any = {};
@@ -646,12 +701,15 @@ const ContractorDashboard = () => {
         }
 
         if (jobsRes.data) {
-          setNearbyJobs(jobsRes.data);
+          setNearbyJobs(jobsRes.data.filter((j: any) => getProjectVisibility(j) !== "private"));
         }
 
         if (interestsRes.data) {
           setMyInterests(new Set(interestsRes.data.map((d: any) => d.job_id)));
         }
+
+        setContractorDbId(contractorInfo.id);
+        loadExperiences(contractorInfo.id, contractorInfo.user_id);
       } else {
         // No contractor profile found in DB -> Must complete onboarding first!
         localStorage.setItem(`screww_onboarding_completed_${user.id}`, "false");
@@ -668,6 +726,208 @@ const ContractorDashboard = () => {
       }
     } finally {
       setLoading(false);
+    }
+  };
+
+  const loadExperiences = async (cid?: string, altCid?: string) => {
+    const target = cid || contractorDbId || user?.id;
+    const secondary = altCid || user?.id;
+    if (!target && !secondary) return;
+    try {
+      const list = await fetchContractorProjects(target || "", true, secondary || undefined);
+      setProjectExperiences(list);
+    } catch (err) {
+      console.warn("Could not load project experiences in dashboard:", err);
+    }
+  };
+
+  const findExistingExperienceForCompleted = (req: any): ProjectExperience | undefined => {
+    if (!req || !projectExperiences || projectExperiences.length === 0) return undefined;
+    const reqDetails = parseProjectRequestDetails(req);
+    const title = (reqDetails?.cleanTitle || req.title || "").trim().toLowerCase();
+    return projectExperiences.find((exp) => {
+      const expTitle = (exp.project_title || "").trim().toLowerCase();
+      return expTitle === title || (title.length > 5 && expTitle.includes(title));
+    });
+  };
+
+  const handleAddCompletedToExperience = (req: any) => {
+    const existing = findExistingExperienceForCompleted(req);
+    if (existing) {
+      setEditingExperience(existing);
+      setIsExperienceModalOpen(true);
+      toast.info(`"${existing.project_title}" is already in your experience timeline. You can edit it now.`);
+      return;
+    }
+
+    const reqDetails = parseProjectRequestDetails(req);
+    const title = (reqDetails?.cleanTitle || req.title || "Completed Project").trim();
+
+    // Match trade/type
+    const rawTrade = (reqDetails?.projectType || req.trade_needed || "").toLowerCase();
+    let matchedType: string = "Residential Construction";
+    for (const t of PROJECT_TYPES) {
+      if (t.toLowerCase() === rawTrade || rawTrade.includes(t.toLowerCase()) || t.toLowerCase().includes(rawTrade)) {
+        matchedType = t;
+        break;
+      }
+    }
+    if (matchedType === "Residential Construction" && rawTrade) {
+      if (rawTrade.includes("renovat")) matchedType = "Home Renovation";
+      else if (rawTrade.includes("interior")) matchedType = "Interior Design";
+      else if (rawTrade.includes("kitchen")) matchedType = "Modular Kitchen & Wardrobe";
+      else if (rawTrade.includes("paint")) matchedType = "Painting & Waterproofing";
+      else if (rawTrade.includes("plumb")) matchedType = "Plumbing & Sanitation";
+      else if (rawTrade.includes("electr")) matchedType = "Electrical Work";
+      else if (rawTrade.includes("carpent")) matchedType = "Carpentry & Woodwork";
+      else if (rawTrade.includes("commercial")) matchedType = "Commercial Construction";
+    }
+
+    const cDate = req.created_at ? new Date(req.created_at) : new Date();
+    const uDate = req.updated_at ? new Date(req.updated_at) : new Date();
+
+    let budgetNum: number | null = null;
+    const rawBudget = req.price_estimate || req.price_quote || reqDetails?.budget;
+    if (rawBudget) {
+      const digits = String(rawBudget).replace(/[^\d.]/g, "");
+      if (digits) budgetNum = parseFloat(digits);
+    }
+
+    const clientName = reqDetails?.customerName && reqDetails.customerName !== "Homeowner" ? reqDetails.customerName : "";
+    const clientPhone = reqDetails?.clientPhone || "";
+    const location = reqDetails?.location && !reqDetails.location.includes("Site location") ? reqDetails.location : (req.city || "");
+    const description = reqDetails?.notes || req.description || "";
+
+    const isOngoing = req.status !== "completed";
+
+    setEditingExperience({
+      contractor_id: contractorDbId || user?.id || "",
+      project_title: title,
+      project_type: matchedType,
+      description: description,
+      start_month: cDate.getMonth() + 1,
+      start_year: cDate.getFullYear(),
+      end_month: uDate.getMonth() + 1,
+      end_year: uDate.getFullYear(),
+      is_ongoing: isOngoing,
+      client_name: clientName,
+      client_phone: clientPhone,
+      project_location: location,
+      project_budget: budgetNum,
+      project_images: [],
+    });
+    setIsExperienceModalOpen(true);
+    toast.success(
+      isOngoing
+        ? `Imported "${title}" into Project Experience as currently active. Review and click Save.`
+        : `Imported details from "${title}" into Project Experience. Review and click Save.`
+    );
+  };
+
+  useEffect(() => {
+    const handleExpUpdated = () => {
+      loadExperiences();
+    };
+    window.addEventListener(PROJECT_EXPERIENCE_UPDATED_EVENT, handleExpUpdated);
+    window.addEventListener("storage", handleExpUpdated);
+    return () => {
+      window.removeEventListener(PROJECT_EXPERIENCE_UPDATED_EVENT, handleExpUpdated);
+      window.removeEventListener("storage", handleExpUpdated);
+    };
+  }, [contractorDbId, user?.id]);
+
+  const handleUpdateAvailability = async (newStatus: "available" | "busy") => {
+    // 1. Immediate optimistic UI state update
+    setAvailabilityStatus(newStatus);
+
+    // 2. Synchronously write to localStorage under all relevant keys
+    if (user?.id) {
+      localStorage.setItem(`screww_contractor_availability_${user.id}`, newStatus);
+      try {
+        const rawLocal = localStorage.getItem(`screww_contractor_profile_${user.id}`);
+        if (rawLocal) {
+          const parsed = JSON.parse(rawLocal);
+          const currentRef = typeof parsed.reference_contacts === "object" && parsed.reference_contacts ? parsed.reference_contacts : {};
+          currentRef.availability_status = newStatus;
+          parsed.reference_contacts = currentRef;
+          parsed.availability_status = newStatus;
+          localStorage.setItem(`screww_contractor_profile_${user.id}`, JSON.stringify(parsed));
+        }
+      } catch (e) {}
+    }
+
+    let activeContractorId = contractorId;
+    if (activeContractorId) {
+      localStorage.setItem(`screww_contractor_availability_${activeContractorId}`, newStatus);
+    }
+
+    // 3. Dispatch instant live events across tabs & components
+    window.dispatchEvent(
+      new CustomEvent("screww:availability_updated", {
+        detail: { contractorId: activeContractorId, userId: user?.id, status: newStatus },
+      })
+    );
+    window.dispatchEvent(new Event("storage"));
+
+    setIsUpdatingAvailability(true);
+    try {
+      // 4. Resolve contractorId from DB if not yet in state
+      if (!activeContractorId && user?.id) {
+        const { data: cRow } = await supabase
+          .from("contractor_profiles")
+          .select("id")
+          .eq("user_id", user.id)
+          .maybeSingle();
+        if (cRow?.id) {
+          activeContractorId = cRow.id;
+          setContractorId(cRow.id);
+          localStorage.setItem(`screww_contractor_availability_${cRow.id}`, newStatus);
+        }
+      }
+
+      // 5. Update contractor_profiles database record (by id OR user_id)
+      if (user?.id) {
+        const query = supabase.from("contractor_profiles").select("reference_contacts");
+        const { data: cur } = activeContractorId
+          ? await query.eq("id", activeContractorId).maybeSingle()
+          : await query.eq("user_id", user.id).maybeSingle();
+
+        const existingRef =
+          typeof cur?.reference_contacts === "object" && cur?.reference_contacts && !Array.isArray(cur?.reference_contacts)
+            ? { ...cur.reference_contacts }
+            : {};
+
+        existingRef.availability_status = newStatus;
+
+        const updatePayload: any = {
+          reference_contacts: existingRef,
+          updated_at: new Date().toISOString(),
+        };
+
+        if (activeContractorId) {
+          await supabase.from("contractor_profiles").update(updatePayload).eq("id", activeContractorId);
+        } else {
+          await supabase.from("contractor_profiles").update(updatePayload).eq("user_id", user.id);
+        }
+      }
+
+      // 6. Update auth user metadata
+      await supabase.auth.updateUser({
+        data: { availability_status: newStatus },
+      });
+
+      // 7. Refresh global contractor query cache so directory reflects the new status
+      queryClient.invalidateQueries({ queryKey: ["contractors-list"] });
+
+      toast.success(
+        newStatus === "available"
+          ? "Status updated: Available 🟢 (Homeowners now see you are available)"
+          : "Status updated: Busy / In Project 🟡 (Homeowners now see you are busy)"
+      );
+    } catch (err) {
+      console.warn("Could not sync availability status to database:", err);
+    } finally {
+      setIsUpdatingAvailability(false);
     }
   };
 
@@ -700,6 +960,69 @@ const ContractorDashboard = () => {
     setEditingRequest(req);
     setEditPrice(req.price_estimate ? req.price_estimate.toString() : "");
     setEditStatus(req.status || "pending");
+    setCancellationReason("");
+    setIsCancellingProject(false);
+  };
+
+  const handleCancelOrDeleteProject = async () => {
+    if (!editingRequest) return;
+    const reason = cancellationReason.trim();
+    if (!reason) {
+      toast.error("Please provide a reason for cancelling / removing this project");
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const prevDesc = editingRequest.description || "";
+      const cancelTag = `\n\n[CANCELLED_BY_CONTRACTOR: ${reason} (on ${new Date().toLocaleDateString("en-IN")})]`;
+      const updatedDescription = `${prevDesc}${cancelTag}`.trim();
+
+      const { error } = await supabase
+        .from("project_requests")
+        .update({
+          status: "rejected",
+          description: updatedDescription,
+        })
+        .eq("id", editingRequest.id);
+
+      if (error) {
+        toast.error(error.message || "Failed to cancel project");
+      } else {
+        // Notify homeowner of contractor cancellation with specific reason
+        if (editingRequest.homeowner_id) {
+          try {
+            const projectTitle = editingRequest.title || "Project";
+            createNotification({
+              userId: editingRequest.homeowner_id,
+              type: "project_status_update",
+              title: `Project Cancelled by Contractor: "${projectTitle}"`,
+              message: `Contractor cancelled the project "${projectTitle}". Reason: "${reason}".`,
+              link: "/homeowner-dashboard",
+              data: {
+                requestId: editingRequest.id,
+                projectTitle,
+                status: "rejected",
+                cancellationReason: reason,
+                cancelledBy: "contractor",
+              },
+            }).catch(console.warn);
+          } catch (notifErr) {
+            console.warn("Could not dispatch cancellation notification to homeowner:", notifErr);
+          }
+        }
+
+        toast.success(`Project "${editingRequest.title}" cancelled and removed from active list`);
+        setEditingRequest(null);
+        setCancellationReason("");
+        setIsCancellingProject(false);
+        fetchRequests();
+      }
+    } catch (err: any) {
+      toast.error(err.message || "Error cancelling project");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleUpdateStatus = async (id: string, newStatus: string) => {
@@ -730,6 +1053,25 @@ const ContractorDashboard = () => {
       toast.error(error.message);
     } else {
       toast.success("Details updated");
+
+      // Notify homeowner when contractor updates quote / proposes price estimate
+      if (editingRequest.homeowner_id) {
+        try {
+          const projectTitle = editingRequest.title || "Project";
+          const quoteText = editPrice ? `₹${parseFloat(editPrice).toLocaleString()}` : "updated estimate";
+          createNotification({
+            userId: editingRequest.homeowner_id,
+            type: "project_status_update",
+            title: "Your Decision Needed: Contractor Updated Proposal",
+            message: `Contractor submitted ${quoteText} for '${projectTitle}'. Please review and approve or decline.`,
+            link: "/homeowner-dashboard?tab=approvals",
+            data: { requestId: editingRequest.id, projectTitle, status: editStatus },
+          }).catch(console.warn);
+        } catch (notifErr) {
+          console.warn("Could not dispatch edit update notification:", notifErr);
+        }
+      }
+
       setEditingRequest(null);
       fetchRequests();
     }
@@ -1350,7 +1692,7 @@ const ContractorDashboard = () => {
           {/* 1. Constant Sticky Profile & Navigation Tabs Header Bar (Pins below Navbar during scroll) */}
           <div className="sticky top-16 z-30 bg-white/95 backdrop-blur-md border-b border-gray-200/80 shadow-xs">
             <div className="container max-w-6xl mx-auto px-4 sm:px-6 py-3 sm:py-3.5">
-              <div className="flex items-center gap-3.5 sm:gap-4">
+              <div className="flex items-center justify-between gap-3.5 sm:gap-4 flex-wrap sm:flex-nowrap">
                 
                 {/* Profile Identity: Avatar, Name, Trade & Rating */}
                 <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
@@ -1423,6 +1765,76 @@ const ContractorDashboard = () => {
                     </p>
                   </div>
                 </div>
+
+                {/* Live Current Work Availability Status Switcher */}
+                <div className="flex items-center gap-2 shrink-0 ml-auto">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        disabled={isUpdatingAvailability}
+                        className={`inline-flex items-center gap-2 px-3 sm:px-3.5 py-1.5 rounded-full text-xs font-bold border transition-all shadow-2xs hover:shadow-xs active:scale-95 cursor-pointer select-none ${
+                          availabilityStatus === "busy"
+                            ? "bg-amber-50 hover:bg-amber-100/80 text-amber-900 border-amber-300"
+                            : "bg-emerald-50 hover:bg-emerald-100/80 text-emerald-900 border-emerald-300"
+                        }`}
+                        title="Click to toggle your live status shown to homeowners"
+                      >
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            availabilityStatus === "busy" ? "bg-amber-500 animate-pulse" : "bg-emerald-500 animate-pulse"
+                          }`}
+                        />
+                        <span className="hidden xs:inline text-gray-500 font-medium">Status:</span>
+                        <span className="font-extrabold whitespace-nowrap">
+                          {availabilityStatus === "busy" ? "Busy (In Project)" : "Available"}
+                        </span>
+                        <ChevronDown className="w-3.5 h-3.5 text-gray-500 shrink-0" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-60 p-1.5 bg-white border border-gray-200 shadow-xl rounded-xl">
+                      <div className="px-2.5 py-1.5 text-[11px] font-semibold text-gray-500 uppercase tracking-wider border-b border-gray-100 mb-1">
+                        Homeowner Visibility Status
+                      </div>
+                      <DropdownMenuItem
+                        onSelect={() => handleUpdateAvailability("available")}
+                        onClick={() => handleUpdateAvailability("available")}
+                        className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg cursor-pointer text-xs font-semibold ${
+                          availabilityStatus === "available" ? "bg-emerald-50 text-emerald-900 font-bold" : "text-gray-700 hover:bg-gray-100"
+                        }`}
+                      >
+                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
+                        <div className="flex flex-col">
+                          <span className="font-bold">Available 🟢</span>
+                          <span className="text-[10px] text-gray-500 font-normal">Ready to accept new project invites</span>
+                        </div>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onSelect={() => handleUpdateAvailability("busy")}
+                        onClick={() => handleUpdateAvailability("busy")}
+                        className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg cursor-pointer text-xs font-semibold ${
+                          availabilityStatus === "busy" ? "bg-amber-50 text-amber-900 font-bold" : "text-gray-700 hover:bg-gray-100"
+                        }`}
+                      >
+                        <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" />
+                        <div className="flex flex-col">
+                          <span className="font-bold">Busy (In Project) 🟡</span>
+                          <span className="text-[10px] text-gray-500 font-normal">Currently occupied with active sites</span>
+                        </div>
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+
+                  <Button
+                    type="button"
+                    onClick={() => setEditingProfile(true)}
+                    className="h-8 sm:h-9 px-3 sm:px-4 rounded-full bg-[#0a0a0a] hover:bg-black text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs hover:shadow-xs cursor-pointer active:scale-95 transition-all"
+                    title="Edit profile details & past project timeline"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>Edit Profile</span>
+                  </Button>
+                </div>
               </div>
 
               {/* Constant Sticky Navigation Tabs Box (Overview, Projects, Metrics & Leads, Reviews) */}
@@ -1465,10 +1877,131 @@ const ContractorDashboard = () => {
           </div>
 
           {/* 2. Scrollable Dashboard Content Container */}
-          <div className="container max-w-6xl mx-auto px-4 sm:px-6 pt-8 sm:pt-10 pb-6 sm:pb-8 space-y-8 sm:space-y-10">
+          <div className="container max-w-6xl mx-auto px-4 sm:px-6 pt-5 sm:pt-6 pb-6 sm:pb-8 space-y-6 sm:space-y-8">
+
+            {/* Platform Pricing Note Bar */}
+            <div className="flex items-center gap-2.5 sm:gap-3 px-4 py-2.5 sm:py-3 rounded-xl bg-neutral-100 border border-neutral-200/90 shadow-2xs">
+              <span className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-md bg-black text-white shrink-0">
+                Note
+              </span>
+              <p className="text-xs sm:text-sm font-medium text-neutral-800">
+                You don't have to pay anything to use SCREWW at this stage.
+              </p>
+            </div>
 
             {/* TAB 1: OVERVIEW */}
-            <TabsContent value="overview" className="space-y-8 sm:space-y-10 mt-0">
+            <TabsContent value="overview" className="space-y-6 sm:space-y-8 mt-0">
+              {/* Live Current Work Availability Status Card */}
+              <div className="bg-white rounded-2xl border border-gray-200/90 shadow-xs p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                      Current Work Availability
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                        availabilityStatus === "busy"
+                          ? "bg-amber-100 text-amber-900"
+                          : "bg-emerald-100 text-emerald-900"
+                      }`}
+                    >
+                      <span className={`w-2 h-2 rounded-full ${availabilityStatus === "busy" ? "bg-amber-500" : "bg-emerald-500 animate-pulse"}`} />
+                      {availabilityStatus === "busy" ? "Busy (In Project)" : "Available"}
+                    </span>
+                  </div>
+                  <h3 className="text-base sm:text-lg font-bold text-gray-950">
+                    {availabilityStatus === "busy" ? "You're currently marked as Busy" : "You're currently marked as Available"}
+                  </h3>
+                  <p className="text-xs sm:text-sm text-gray-500 max-w-xl leading-relaxed">
+                    Homeowners see your status on the contractor search directory and your public profile. Keep this updated to let clients know if you can accept new projects immediately.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2.5 sm:shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleUpdateAvailability("available")}
+                    disabled={isUpdatingAvailability}
+                    className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold border transition-all cursor-pointer ${
+                      availabilityStatus === "available"
+                        ? "bg-emerald-600 text-white border-emerald-600 shadow-sm ring-2 ring-emerald-200"
+                        : "bg-white text-gray-700 border-gray-200 hover:bg-gray-50"
+                    }`}
+                  >
+                    <span className="w-2 h-2 rounded-full bg-white shrink-0" />
+                    <span>Available</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleUpdateAvailability("busy")}
+                    disabled={isUpdatingAvailability}
+                    className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold border transition-all cursor-pointer ${
+                      availabilityStatus === "busy"
+                        ? "bg-amber-600 text-white border-amber-600 shadow-sm ring-2 ring-amber-200"
+                        : "bg-white text-gray-700 border-gray-200 hover:bg-gray-50"
+                    }`}
+                  >
+                    <span className="w-2 h-2 rounded-full bg-white shrink-0" />
+                    <span>Busy (In Project)</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Past Projects & Experience Timeline Management Card */}
+              <div className="bg-white rounded-2xl border border-gray-200/90 shadow-xs p-5 sm:p-6 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-4">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-black text-white flex items-center justify-center shrink-0 shadow-2xs">
+                      <Briefcase className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-base sm:text-lg font-bold text-gray-950 tracking-tight">
+                          Past Projects & Experience Timeline
+                        </h3>
+                        <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-neutral-100 text-neutral-800 border border-neutral-200">
+                          {projectExperiences.length} {projectExperiences.length === 1 ? "Project" : "Projects"}
+                        </span>
+                      </div>
+                      <p className="text-xs text-gray-500 mt-0.5">
+                        Showcase your previous client builds and renovation milestones on your public profile.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 self-start sm:self-auto">
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => {
+                        setEditingExperience(null);
+                        setIsExperienceModalOpen(true);
+                      }}
+                      className="bg-black hover:bg-neutral-800 text-white font-bold text-xs h-9 px-3.5 rounded-xl flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Project</span>
+                    </Button>
+                  </div>
+                </div>
+
+                <ProjectExperienceTimeline
+                  projects={projectExperiences}
+                  contractorId={contractorDbId || user?.id || ""}
+                  contractorName={contractorName}
+                  isOwner={true}
+                  onAddProject={() => {
+                    setEditingExperience(null);
+                    setIsExperienceModalOpen(true);
+                  }}
+                  onEditProject={(proj) => {
+                    setEditingExperience(proj);
+                    setIsExperienceModalOpen(true);
+                  }}
+                  onProjectsUpdated={loadExperiences}
+                />
+              </div>
+
               <div className="grid lg:grid-cols-12 gap-6 lg:gap-8 items-start">
 
                 {/* Left Column (7 cols): Incoming Project Requests */}
@@ -1634,21 +2167,69 @@ const ContractorDashboard = () => {
                   <div className="space-y-2.5">
                     {ongoingProjects.map((req) => {
                       const reqDetails = parseProjectRequestDetails(req);
+                      const inExp = findExistingExperienceForCompleted(req);
                       return (
                         <div
                           key={req.id}
                           onClick={() => setSelectedActiveProject(req)}
-                          className="w-full bg-white rounded-xl border border-gray-200/90 shadow-2xs hover:border-black hover:shadow-xs p-4 sm:p-5 flex items-center justify-between gap-4 transition-all group cursor-pointer"
+                          className="w-full bg-white rounded-xl border border-gray-200/90 shadow-2xs hover:border-black hover:shadow-xs p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 transition-all group cursor-pointer"
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             <div className="w-2.5 h-2.5 rounded-full bg-black shrink-0" />
-                            <h4 className="text-base font-bold text-gray-950 group-hover:text-black group-hover:underline truncate">
-                              {reqDetails.cleanTitle || req.title}
-                            </h4>
+                            <div className="min-w-0">
+                              <h4 className="text-base font-bold text-gray-950 group-hover:text-black group-hover:underline truncate">
+                                {reqDetails.cleanTitle || req.title}
+                              </h4>
+                              <p className="text-xs text-gray-500 font-medium flex items-center gap-2 mt-0.5 flex-wrap">
+                                <span className="font-semibold text-gray-700">
+                                  {reqDetails.projectType || req.trade_needed || "Active Project"}
+                                </span>
+                                {req.city && (
+                                  <>
+                                    <span className="text-gray-300">•</span>
+                                    <span>{req.city}</span>
+                                  </>
+                                )}
+                              </p>
+                            </div>
                           </div>
-                          <div className="flex items-center gap-1.5 text-gray-400 group-hover:text-black shrink-0 transition-colors">
-                            <span className="text-xs font-semibold text-gray-500 hidden sm:inline">View Details</span>
-                            <ChevronRight className="h-4 w-4" />
+
+                          <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                            {inExp ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setEditingExperience(inExp);
+                                  setIsExperienceModalOpen(true);
+                                }}
+                                className="h-8 px-2.5 text-xs font-semibold bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100 flex items-center gap-1 rounded-lg"
+                              >
+                                <Check className="h-3.5 w-3.5 text-emerald-600" />
+                                <span>In Timeline (Edit)</span>
+                              </Button>
+                            ) : (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleAddCompletedToExperience(req);
+                                }}
+                                className="h-8 px-2.5 text-xs font-semibold border-neutral-300 hover:border-black text-neutral-800 flex items-center gap-1.5 rounded-lg"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                                <span>Add to Project Experience</span>
+                              </Button>
+                            )}
+
+                            <div className="flex items-center gap-1 text-gray-400 group-hover:text-black shrink-0 transition-colors pl-1">
+                              <span className="text-xs font-semibold text-gray-500 hidden md:inline">View Details</span>
+                              <ChevronRight className="h-4 w-4" />
+                            </div>
                           </div>
                         </div>
                       );
@@ -1673,27 +2254,104 @@ const ContractorDashboard = () => {
                   <div className="space-y-2.5">
                     {completedProjects.map((req) => {
                       const reqDetails = parseProjectRequestDetails(req);
+                      const inExp = findExistingExperienceForCompleted(req);
                       return (
                         <div
                           key={req.id}
                           onClick={() => setSelectedActiveProject(req)}
-                          className="w-full bg-white rounded-xl border border-gray-200/90 shadow-2xs hover:border-black hover:shadow-xs p-4 sm:p-5 flex items-center justify-between gap-4 transition-all group cursor-pointer"
+                          className="w-full bg-white rounded-xl border border-gray-200/90 shadow-2xs hover:border-black hover:shadow-xs p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 transition-all group cursor-pointer"
                         >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-2.5 h-2.5 rounded-full bg-gray-400 shrink-0" />
-                            <h4 className="text-base font-bold text-gray-950 group-hover:text-black group-hover:underline truncate">
-                              {reqDetails.cleanTitle || req.title}
-                            </h4>
+                          <div className="flex items-start sm:items-center gap-3 min-w-0">
+                            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0 mt-1 sm:mt-0" />
+                            <div className="min-w-0">
+                              <h4 className="text-sm sm:text-base font-bold text-gray-950 group-hover:text-black group-hover:underline truncate">
+                                {reqDetails.cleanTitle || req.title}
+                              </h4>
+                              <p className="text-xs text-gray-500 font-medium flex items-center gap-2 mt-0.5 flex-wrap">
+                                <span className="font-semibold text-gray-700">
+                                  {reqDetails.projectType || req.trade_needed || "General Work"}
+                                </span>
+                                {req.city && (
+                                  <>
+                                    <span className="text-gray-300">•</span>
+                                    <span>{req.city}</span>
+                                  </>
+                                )}
+                                {req.created_at && (
+                                  <>
+                                    <span className="text-gray-300">•</span>
+                                    <span>
+                                      Completed{" "}
+                                      {new Date(req.updated_at || req.created_at).toLocaleDateString("en-IN", {
+                                        month: "short",
+                                        year: "numeric",
+                                      })}
+                                    </span>
+                                  </>
+                                )}
+                              </p>
+                            </div>
                           </div>
-                          <div className="flex items-center gap-1.5 text-gray-400 group-hover:text-black shrink-0 transition-colors">
-                            <span className="text-xs font-semibold text-gray-500 hidden sm:inline">View Details</span>
-                            <ChevronRight className="h-4 w-4" />
+
+                          <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                            {inExp ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setEditingExperience(inExp);
+                                  setIsExperienceModalOpen(true);
+                                }}
+                                className="h-8 px-2.5 text-xs font-semibold bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100 flex items-center gap-1 rounded-lg"
+                              >
+                                <Check className="h-3.5 w-3.5 text-emerald-600" />
+                                <span>In Timeline (Edit)</span>
+                              </Button>
+                            ) : (
+                              <Button
+                                type="button"
+                                size="sm"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleAddCompletedToExperience(req);
+                                }}
+                                className="h-8 px-3 text-xs font-bold bg-black hover:bg-neutral-800 text-white flex items-center gap-1.5 rounded-lg shadow-2xs"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                                <span>Add to Project Experience</span>
+                              </Button>
+                            )}
+                            <div className="flex items-center gap-1 text-gray-400 group-hover:text-black shrink-0 transition-colors pl-1">
+                              <span className="text-xs font-semibold text-gray-500 hidden md:inline">View Details</span>
+                              <ChevronRight className="h-4 w-4" />
+                            </div>
                           </div>
                         </div>
                       );
                     })}
                   </div>
                 )}
+              </div>
+
+              {/* Past Projects & Experience Timeline */}
+              <div className="pt-6 border-t border-gray-200/80">
+                <ProjectExperienceTimeline
+                  projects={projectExperiences}
+                  contractorId={contractorDbId || user?.id || ""}
+                  contractorName={contractorName}
+                  isOwner={true}
+                  onAddProject={() => {
+                    setEditingExperience(null);
+                    setIsExperienceModalOpen(true);
+                  }}
+                  onEditProject={(proj) => {
+                    setEditingExperience(proj);
+                    setIsExperienceModalOpen(true);
+                  }}
+                  onProjectsUpdated={loadExperiences}
+                />
               </div>
             </TabsContent>
 
@@ -2077,7 +2735,7 @@ const ContractorDashboard = () => {
                           </div>
                           <div>
                             <h4 className="text-base font-bold text-gray-950">
-                              {review.profiles?.full_name || "Verified Client"}
+                              {review.profiles?.full_name || "Client"}
                             </h4>
                             <p className="text-xs text-gray-400 mt-0.5">
                               {new Date(review.created_at).toLocaleDateString()}
@@ -2121,6 +2779,22 @@ const ContractorDashboard = () => {
         onProfileUpdated={fetchRequests}
       />
 
+      <ProjectExperienceModal
+        isOpen={isExperienceModalOpen}
+        onClose={() => {
+          setIsExperienceModalOpen(false);
+          setEditingExperience(null);
+        }}
+        contractorId={contractorDbId || user?.id || ""}
+        userId={user?.id}
+        initialData={editingExperience}
+        completedProjects={completedProjects}
+        allProjects={[...ongoingProjects, ...completedProjects]}
+        onSaveSuccess={() => {
+          loadExperiences();
+        }}
+      />
+
       <AddProjectModal
         isOpen={isAddProjectOpen}
         onClose={() => setIsAddProjectOpen(false)}
@@ -2134,7 +2808,7 @@ const ContractorDashboard = () => {
           <DialogHeader>
             <DialogTitle>Edit Project Details</DialogTitle>
             <DialogDescription>
-              Update the status or price quote for {editingRequest?.title || "this request"}.
+              Update status, price quote, or cancel/remove {editingRequest?.title || "this project"}.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-3">
@@ -2161,6 +2835,66 @@ const ContractorDashboard = () => {
                 value={editPrice}
                 onChange={(e) => setEditPrice(e.target.value)}
               />
+            </div>
+
+            {/* Cancel / Remove Project Section */}
+            <div className="pt-4 border-t border-neutral-200">
+              {!isCancellingProject ? (
+                <div className="flex items-center justify-between p-3 rounded-xl bg-red-50/60 border border-red-200/80">
+                  <div className="min-w-0 pr-2">
+                    <p className="text-xs font-bold text-red-900">Cancel or Delete Project?</p>
+                    <p className="text-[11px] text-red-700">Remove from your active project list with a recorded reason.</p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setIsCancellingProject(true)}
+                    className="shrink-0 border-red-300 text-red-700 hover:bg-red-100 hover:text-red-900 text-xs font-semibold"
+                  >
+                    Cancel Project
+                  </Button>
+                </div>
+              ) : (
+                <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <Label htmlFor="cancel-reason" className="text-xs font-bold text-red-900">
+                      Reason for Cancelling / Removal <span className="text-red-600">*</span>
+                    </Label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsCancellingProject(false);
+                        setCancellationReason("");
+                      }}
+                      className="text-[11px] text-neutral-500 hover:text-neutral-800 underline"
+                    >
+                      Hide
+                    </button>
+                  </div>
+                  <Textarea
+                    id="cancel-reason"
+                    placeholder="e.g. Client cancelled agreement / Material shortage / Duplicate entry / Site work discontinued..."
+                    rows={2}
+                    value={cancellationReason}
+                    onChange={(e) => setCancellationReason(e.target.value)}
+                    className="text-xs bg-white border-red-300 focus-visible:ring-red-400"
+                  />
+                  <p className="text-[11px] text-red-600">
+                    This project will be removed from your active ongoing list and the reason will be saved.
+                  </p>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    onClick={handleCancelOrDeleteProject}
+                    disabled={isSubmitting || !cancellationReason.trim()}
+                    className="w-full text-xs font-bold bg-red-600 hover:bg-red-700 text-white"
+                  >
+                    {isSubmitting ? "Processing..." : "Confirm Cancellation & Remove from Active"}
+                  </Button>
+                </div>
+              )}
             </div>
           </div>
           <DialogFooter>
@@ -2255,9 +2989,6 @@ const ContractorDashboard = () => {
                       <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500">
                         Homeowner Contact Details
                       </h4>
-                      <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md flex items-center gap-1">
-                        <ShieldCheck className="h-3 w-3" /> Verified Client
-                      </span>
                     </div>
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="flex items-center gap-3">
@@ -2471,9 +3202,11 @@ const ContractorDashboard = () => {
                   <div className="min-w-0 space-y-1.5">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-gray-100 text-gray-800 border border-gray-200 uppercase">
-                        {selectedActiveProject.status === "completion_requested"
+                        {completionState.isMutualCompleted
+                          ? "Completed"
+                          : completionState.isCompletionRequested
                           ? "Completion Requested"
-                          : selectedActiveProject.status === "concern_raised"
+                          : completionState.isConcernRaised
                           ? "Concern Raised"
                           : selectedActiveProject.status === "in_progress"
                           ? "In Progress"
@@ -2502,9 +3235,6 @@ const ContractorDashboard = () => {
                       <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500">
                         Client & Site Information
                       </h4>
-                      <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md flex items-center gap-1">
-                        <ShieldCheck className="h-3 w-3" /> Verified Client
-                      </span>
                     </div>
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="flex items-center gap-3">
@@ -2669,9 +3399,41 @@ const ContractorDashboard = () => {
                     </Button>
 
                     {selectedActiveProject.status === "completed" ? (
-                      <span className="text-xs font-bold text-gray-800 bg-gray-100 border border-gray-200 px-3.5 py-2.5 rounded-xl flex items-center gap-1.5">
-                        <CheckCircle2 className="w-4 h-4 text-black" /> Completed
-                      </span>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-bold text-gray-800 bg-gray-100 border border-gray-200 px-3.5 py-2.5 rounded-xl flex items-center gap-1.5">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600" /> Completed
+                        </span>
+                        {(() => {
+                          const existingExp = findExistingExperienceForCompleted(selectedActiveProject);
+                          return existingExp ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              onClick={() => {
+                                const targetExp = existingExp;
+                                setSelectedActiveProject(null);
+                                setEditingExperience(targetExp);
+                                setIsExperienceModalOpen(true);
+                              }}
+                              className="h-10 px-3.5 rounded-xl border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold flex items-center gap-1.5"
+                            >
+                              <Check className="w-3.5 h-3.5 text-emerald-600" /> In Project Experience (Edit)
+                            </Button>
+                          ) : (
+                            <Button
+                              type="button"
+                              onClick={() => {
+                                const targetReq = selectedActiveProject;
+                                setSelectedActiveProject(null);
+                                handleAddCompletedToExperience(targetReq);
+                              }}
+                              className="h-10 px-4 rounded-xl bg-black hover:bg-neutral-800 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs"
+                            >
+                              <Plus className="w-3.5 h-3.5" /> Add to Project Experience
+                            </Button>
+                          );
+                        })()}
+                      </div>
                     ) : completionState.isCompletionRequested ? (
                       <Button
                         disabled
@@ -2680,17 +3442,51 @@ const ContractorDashboard = () => {
                         <Clock className="w-4 h-4 mr-1.5 text-gray-500 animate-pulse" /> Awaiting Client Confirm
                       </Button>
                     ) : (
-                      <Button
-                        onClick={() => {
-                          const targetReq = selectedActiveProject;
-                          handleRequestProjectCompletion(targetReq, () => fetchRequests());
-                          setSelectedActiveProject(null);
-                        }}
-                        className="flex-1 sm:flex-initial h-10 px-5 rounded-xl bg-black hover:bg-neutral-800 text-white font-semibold text-sm shadow-xs"
-                      >
-                        <CheckCircle2 className="w-4 h-4 mr-1.5" />
-                        {completionState.isConcernRaised ? "Re-request Completion" : "Mark Complete"}
-                      </Button>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {(() => {
+                          const existingExp = findExistingExperienceForCompleted(selectedActiveProject);
+                          return existingExp ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              onClick={() => {
+                                const targetExp = existingExp;
+                                setSelectedActiveProject(null);
+                                setEditingExperience(targetExp);
+                                setIsExperienceModalOpen(true);
+                              }}
+                              className="h-10 px-3.5 rounded-xl border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold flex items-center gap-1.5"
+                            >
+                              <Check className="w-3.5 h-3.5 text-emerald-600" /> In Project Experience (Edit)
+                            </Button>
+                          ) : (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              onClick={() => {
+                                const targetReq = selectedActiveProject;
+                                setSelectedActiveProject(null);
+                                handleAddCompletedToExperience(targetReq);
+                              }}
+                              className="h-10 px-3.5 rounded-xl border-neutral-300 hover:border-black text-neutral-900 text-xs font-bold flex items-center gap-1.5"
+                            >
+                              <Plus className="w-3.5 h-3.5" /> Add to Project Experience
+                            </Button>
+                          );
+                        })()}
+
+                        <Button
+                          onClick={() => {
+                            const targetReq = selectedActiveProject;
+                            handleRequestProjectCompletion(targetReq, () => fetchRequests());
+                            setSelectedActiveProject(null);
+                          }}
+                          className="flex-1 sm:flex-initial h-10 px-5 rounded-xl bg-black hover:bg-neutral-800 text-white font-semibold text-sm shadow-xs"
+                        >
+                          <CheckCircle2 className="w-4 h-4 mr-1.5" />
+                          {completionState.isConcernRaised ? "Re-request Completion" : "Mark Complete"}
+                        </Button>
+                      </div>
                     )}
                   </div>
                 </div>

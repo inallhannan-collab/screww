@@ -831,7 +831,7 @@ export default function SupplierDashboard() {
                             )}
                           </div>
                           <div>
-                            <h4 className="font-bold text-foreground text-sm">{(review as any).homeowner?.full_name || "A Verified Client"}</h4>
+                            <h4 className="font-bold text-foreground text-sm">{(review as any).homeowner?.full_name || "Client"}</h4>
                             <div className="flex gap-0.5 mt-0.5">
                               {Array.from({ length: 5 }).map((_, i) => (
                                 <Star key={i} className={`h-3 w-3 ${i < review.rating ? 'fill-primary text-primary' : 'text-muted-foreground/20'}`} />

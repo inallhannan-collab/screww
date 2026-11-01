@@ -237,11 +237,11 @@ export async function handleApproveProjectRequest(
           createNotification({
             userId: homeownerId,
             type: willBothBeApproved ? "project_status_update" : "proposal_accepted",
-            title: willBothBeApproved ? "Project Fully Approved" : "Contractor Approved Your Project",
+            title: willBothBeApproved ? "Project Fully Approved" : "Action Needed: Your Decision Needed",
             message: willBothBeApproved
               ? `Both parties have approved '${projectTitle}'. It is now live in Project Progress!`
-              : `The contractor has accepted and approved '${projectTitle}'. Please review and give final approval!`,
-            link: "/homeowner-dashboard",
+              : `The contractor has accepted and approved '${projectTitle}'. Please review and submit your decision!`,
+            link: "/homeowner-dashboard?tab=approvals",
             data: { requestId: req.id, projectTitle, status: newStatus },
           }).catch(console.warn);
         }
@@ -251,7 +251,7 @@ export async function handleApproveProjectRequest(
     }
 
     if (willBothBeApproved) {
-      toast.success("🎉 Project Approved by both parties! It is now active in Project Progress.");
+      toast.success("Project Approved by both parties! It is now active in Project Progress.");
     } else {
       if (approverRole === "contractor") {
         toast.success("✓ You approved this project! Waiting for the client's approval to start.");
@@ -274,9 +274,10 @@ export async function handleApproveProjectRequest(
  * Automatically dispatches instant and persistent notifications to the other party.
  */
 export async function handleRejectProjectRequest(
-  reqOrId: string | { id: string; title?: string; contractor_id?: string; homeowner_id?: string; [key: string]: any },
+  reqOrId: string | { id: string; title?: string; contractor_id?: string; homeowner_id?: string; description?: string; [key: string]: any },
   roleOrSuccess?: "homeowner" | "contractor" | (() => void),
-  onSuccessCb?: () => void
+  onSuccessCb?: () => void,
+  reasonParam?: string
 ): Promise<boolean> {
   let declinerRole: "homeowner" | "contractor" | undefined = undefined;
   let onSuccess: (() => void) | undefined = undefined;
@@ -295,12 +296,13 @@ export async function handleRejectProjectRequest(
     let contractorId = typeof reqOrId === "object" ? reqOrId.contractor_id : null;
     let homeownerId = typeof reqOrId === "object" ? reqOrId.homeowner_id : null;
     let projectTitle = typeof reqOrId === "object" ? (reqOrId.title || (reqOrId as any).project_title) : "";
+    let rawDescription = typeof reqOrId === "object" ? (reqOrId.description || "") : "";
 
     if (!contractorId || !homeownerId || !projectTitle) {
       try {
         const { data: dbReq } = await supabase
           .from("project_requests")
-          .select("contractor_id, homeowner_id, title")
+          .select("contractor_id, homeowner_id, title, description")
           .eq("id", requestId)
           .maybeSingle();
 
@@ -308,6 +310,7 @@ export async function handleRejectProjectRequest(
           contractorId = contractorId || dbReq.contractor_id;
           homeownerId = homeownerId || dbReq.homeowner_id;
           projectTitle = projectTitle || dbReq.title || "Project";
+          rawDescription = rawDescription || dbReq.description || "";
         }
       } catch (e) {}
     }
@@ -338,10 +341,17 @@ export async function handleRejectProjectRequest(
       }
     }
 
+    const reasonText = reasonParam?.trim() || "";
+    const updatePayload: any = { status: "rejected" };
+    if (reasonText) {
+      const actorLabel = declinerRole === "contractor" ? "CONTRACTOR" : "HOMEOWNER";
+      updatePayload.description = `${rawDescription}\n\n[CANCELLED_BY_${actorLabel}: ${reasonText} (on ${new Date().toLocaleDateString("en-IN")})]`.trim();
+    }
+
     // 3. Update database status to 'rejected'
     const { error } = await supabase
       .from("project_requests")
-      .update({ status: "rejected" })
+      .update(updatePayload)
       .eq("id", requestId);
 
     if (error) throw error;
@@ -362,17 +372,19 @@ export async function handleRejectProjectRequest(
           } catch (e) {}
 
           if (contractorUserId) {
+            const reasonMsg = reasonText ? ` Reason: "${reasonText}".` : "";
             await createNotification({
               userId: contractorUserId,
               type: "project_status_update",
               title: `Project Request Declined by Homeowner`,
-              message: `The homeowner has declined the project request for "${projectTitle}".`,
+              message: `The homeowner has declined the project request for "${projectTitle}".${reasonMsg}`,
               link: "/contractor-dashboard?tab=requests",
               data: {
                 requestId,
                 projectTitle,
                 status: "rejected",
                 declinedBy: "homeowner",
+                cancellationReason: reasonText || undefined,
                 contractorProfileId: contractorId,
                 target_user_id: contractorUserId,
               },
@@ -382,17 +394,19 @@ export async function handleRejectProjectRequest(
       } else {
         // Contractor declined -> Notify the homeowner
         if (homeownerId) {
+          const reasonMsg = reasonText ? ` Reason: "${reasonText}".` : " The contractor is unable to take up this project.";
           await createNotification({
             userId: homeownerId,
             type: "project_status_update",
-            title: `Project Request Declined by Contractor`,
-            message: `The contractor is unable to take up "${projectTitle}" and has declined the request.`,
+            title: `Project Cancelled by Contractor: "${projectTitle}"`,
+            message: `Contractor cancelled the project "${projectTitle}".${reasonMsg}`,
             link: "/homeowner-dashboard",
             data: {
               requestId,
               projectTitle,
               status: "rejected",
               declinedBy: "contractor",
+              cancellationReason: reasonText || undefined,
               target_user_id: homeownerId,
             },
           }).catch(console.warn);
@@ -432,10 +446,12 @@ export async function handleRequestProjectCompletion(
     const timestamp = getNowIST();
     desc = `${desc}\n[COMPLETION_REQUESTED:${timestamp}]`;
 
+    const currentStatus = (req.status === "in_progress" || req.status === "accepted") ? req.status : "in_progress";
+
     const { error } = await supabase
       .from("project_requests")
       .update({
-        status: "completion_requested",
+        status: currentStatus,
         description: desc,
         updated_at: timestamp,
       })
@@ -451,9 +467,9 @@ export async function handleRequestProjectCompletion(
         createNotification({
           userId: homeownerId,
           type: "project_status_update",
-          title: "Contractor Marked Work Complete",
-          message: `Contractor marked '${projectTitle}' as finished. Please review the finished work and confirm or raise a concern.`,
-          link: "/homeowner-dashboard",
+          title: "Decision Needed: Contractor Marked Work Complete",
+          message: `Contractor marked '${projectTitle}' as finished. Please inspect the site and confirm completion or raise a concern.`,
+          link: "/homeowner-dashboard?tab=projects",
           data: { requestId: req.id, projectTitle, status: "completion_requested" },
         }).catch(console.warn);
       }
@@ -550,10 +566,12 @@ export async function handleRaiseProjectConcern(
     const timestamp = getNowIST();
     desc = `${desc}\n[CONCERN_RAISED:${timestamp}:${concernText.replace(/[\[\]]/g, "")}]`;
 
+    const currentStatus = (req.status === "in_progress" || req.status === "accepted") ? req.status : "in_progress";
+
     const { error } = await supabase
       .from("project_requests")
       .update({
-        status: "concern_raised",
+        status: currentStatus,
         description: desc,
         updated_at: timestamp,
       })

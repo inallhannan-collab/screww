@@ -36,7 +36,7 @@ const tradeCategories = [
 ];
 
 const Index = () => {
-  const { role, loading } = useAuth();
+  const { user, role, loading, openAuthModal } = useAuth();
   const navigate = useNavigate();
 
   const [homeSearch, setHomeSearch] = useState("");
@@ -44,50 +44,16 @@ const Index = () => {
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const [isScrolled, setIsScrolled] = useState(false);
   const [isSelectOpen, setIsSelectOpen] = useState(false);
-  const [isFilterBarOpen, setIsFilterBarOpen] = useState(false);
-  const dragStartYRef = useRef<number | null>(null);
-
-  const handleDragStart = (e: React.PointerEvent) => {
-    dragStartYRef.current = e.clientY;
-  };
-
-  const handleDragMove = (e: React.PointerEvent) => {
-    if (dragStartYRef.current !== null) {
-      const deltaY = e.clientY - dragStartYRef.current;
-      if (deltaY > 10) {
-        setIsFilterBarOpen(true);
-        dragStartYRef.current = null;
-      } else if (deltaY < -10) {
-        setIsFilterBarOpen(false);
-        dragStartYRef.current = null;
-      }
-    }
-  };
-
-  const handleDragEnd = () => {
-    dragStartYRef.current = null;
-  };
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && isFilterBarOpen) {
-        setIsFilterBarOpen(false);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isFilterBarOpen]);
 
   useEffect(() => {
     const handleScroll = () => {
       // Don't calculate or hide if user is currently selecting from the dropdown
       if (isSelectOpen) return;
       const scrollPos = window.scrollY || document.documentElement.scrollTop || 0;
-      if (scrollPos > 180) {
+      if (scrollPos > 160) {
         setIsScrolled(true);
       } else if (scrollPos <= 80) {
         setIsScrolled(false);
-        setIsFilterBarOpen(false);
       }
     };
     window.addEventListener("scroll", handleScroll, { passive: true });
@@ -136,7 +102,23 @@ const Index = () => {
     if (homeSearch.trim()) params.append("search", homeSearch.trim());
     if (homeCity && homeCity !== "All Cities") params.append("city", homeCity);
 
-    navigate(`/contractors?${params.toString()}`);
+    const targetUrl = `/contractors?${params.toString()}`;
+
+    if (!user) {
+      openAuthModal({
+        initialMode: "signup",
+        title: "Join SCREWW to Search Contractors",
+        description: homeSearch.trim()
+          ? `Sign up to view verified contractors for "${homeSearch.trim()}".`
+          : "Sign up to search verified contractors, compare rates, and view portfolios.",
+        onSuccess: () => {
+          navigate(targetUrl);
+        },
+      });
+      return;
+    }
+
+    navigate(targetUrl);
   };
 
   const handleTradeClick = (tradeName: string) => {
@@ -148,7 +130,21 @@ const Index = () => {
     params.append("trade", tradeName);
     if (homeCity && homeCity !== "All Cities") params.append("city", homeCity);
 
-    navigate(`/contractors?${params.toString()}`);
+    const targetUrl = `/contractors?${params.toString()}`;
+
+    if (!user) {
+      openAuthModal({
+        initialMode: "signup",
+        title: "Join SCREWW to Explore Contractors",
+        description: `Sign up to browse verified ${tradeName}s in your area.`,
+        onSuccess: () => {
+          navigate(targetUrl);
+        },
+      });
+      return;
+    }
+
+    navigate(targetUrl);
   };
 
   const handleTagSearch = (tag: string) => {
@@ -167,7 +163,21 @@ const Index = () => {
     params.append("search", tag);
     if (homeCity && homeCity !== "All Cities") params.append("city", homeCity);
 
-    navigate(`/contractors?${params.toString()}`);
+    const targetUrl = `/contractors?${params.toString()}`;
+
+    if (!user) {
+      openAuthModal({
+        initialMode: "signup",
+        title: "Join SCREWW to Search Contractors",
+        description: `Sign up to explore contractors for "${tag}".`,
+        onSuccess: () => {
+          navigate(targetUrl);
+        },
+      });
+      return;
+    }
+
+    navigate(targetUrl);
   };
 
   const clearRecentSearches = () => {
@@ -177,57 +187,25 @@ const Index = () => {
 
   return (
     <Layout>
-      {/* ── Collapsed Horizontal Thin Line & Centered Grip Handle (Visible when scrolled and search is closed) ── */}
-      {isScrolled && !isFilterBarOpen && (
-        <div className="fixed top-16 left-0 right-0 z-40 transition-all duration-300">
-          {/* Horizontal thin line spanning full width */}
-          <div className="w-full h-[1.5px] bg-gray-300/80 shadow-2xs relative flex justify-center items-center">
-            {/* Little thick small lines handle exactly in the middle */}
-            <button
-              type="button"
-              onClick={() => setIsFilterBarOpen(true)}
-              onPointerDown={handleDragStart}
-              onPointerMove={handleDragMove}
-              onPointerUp={handleDragEnd}
-              className="absolute top-1/2 -translate-y-1/2 flex flex-col items-center justify-center gap-[3px] py-1 px-5 bg-white hover:bg-gray-50 border border-gray-200/90 rounded-full shadow-xs hover:shadow-md cursor-grab active:cursor-grabbing transition-all group select-none"
-              title="Drag or click to open search & filters"
-              aria-label="Open search and filters"
-            >
-              <div className="w-7 h-[2.5px] bg-gray-400 group-hover:bg-gray-700 rounded-full transition-colors" />
-              <div className="w-4 h-[2px] bg-gray-300 group-hover:bg-gray-600 rounded-full transition-colors" />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ── Tap Anywhere on Screen Backdrop to Close ── */}
-      {isScrolled && isFilterBarOpen && (
-        <div
-          className="fixed inset-0 top-16 z-35 bg-black/20 backdrop-blur-[1px] animate-in fade-in duration-200"
-          onClick={() => setIsFilterBarOpen(false)}
-        />
-      )}
-
-      {/* ── Sticky Search & All Cities Bar (Drawer sliding down on drag/click) ── */}
+      {/* ── Direct Sticky Search & All Cities Filter Bar (Stays directly at top throughout scrolling) ── */}
       <div
-        className={`fixed top-16 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-b border-gray-200/90 shadow-xl transition-all duration-300 ease-out ${
-          isScrolled && isFilterBarOpen
+        className={`fixed top-16 left-0 right-0 z-40 bg-white/95 backdrop-blur-md shadow-xs transition-all duration-300 ease-out ${
+          isScrolled
             ? "translate-y-0 opacity-100 pointer-events-auto"
-            : "-translate-y-full opacity-0 pointer-events-none"
+            : "-translate-y-3 opacity-0 pointer-events-none"
         }`}
-        onClick={(e) => e.stopPropagation()}
       >
-        <div className="container max-w-4xl px-3 sm:px-6 pt-2.5 sm:pt-3 pb-2">
-          <div className="flex items-center gap-2.5 sm:gap-3 bg-gray-50/90 rounded-xl p-2 border border-gray-200 shadow-2xs">
+        <div className="container max-w-4xl px-3 sm:px-6 py-2.5">
+          <div className="flex items-center gap-2 sm:gap-3 bg-gray-50/95 rounded-xl p-1.5 sm:p-2 border border-gray-200/80 shadow-2xs">
             {/* Search Input */}
-            <div className="flex items-center flex-1 min-w-0 px-2.5 h-10 sm:h-11">
-              <Search className="h-4.5 w-4.5 text-gray-400 shrink-0 mr-2.5" />
+            <div className="flex items-center flex-1 min-w-0 px-2 sm:px-2.5 h-10 sm:h-11">
+              <Search className="h-4.5 w-4.5 text-gray-400 shrink-0 mr-2 sm:mr-2.5" />
               <Input
                 placeholder="Search for contractors or services"
                 value={homeSearch}
                 onChange={(e) => setHomeSearch(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && handleSearchSubmit()}
-                className="border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 text-sm sm:text-base text-gray-900 font-medium placeholder:text-gray-400 placeholder:text-sm sm:placeholder:text-base h-full p-0"
+                className="border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 text-sm sm:text-base text-gray-900 font-medium placeholder:text-gray-400 h-full p-0"
               />
               {homeSearch && (
                 <button
@@ -240,7 +218,7 @@ const Index = () => {
               )}
             </div>
 
-            <div className="w-px h-7 bg-gray-200 shrink-0" />
+            <div className="w-px h-6 sm:h-7 bg-gray-200 shrink-0" />
 
             {/* City Dropdown (All Cities) */}
             <div className="flex items-center shrink-0">
@@ -250,7 +228,7 @@ const Index = () => {
                 onValueChange={handleCityChange}
                 onOpenChange={setIsSelectOpen}
               >
-                <SelectTrigger className="border-0 bg-transparent focus:ring-0 focus:ring-offset-0 shadow-none text-sm sm:text-base font-semibold text-gray-800 w-32 sm:w-40 h-10 sm:h-11 cursor-pointer px-2">
+                <SelectTrigger className="border-0 bg-transparent focus:ring-0 focus:ring-offset-0 shadow-none text-xs sm:text-sm md:text-base font-semibold text-gray-800 w-28 sm:w-36 md:w-40 h-10 sm:h-11 cursor-pointer px-1.5 sm:px-2">
                   <SelectValue placeholder="All Cities" />
                 </SelectTrigger>
                 <SelectContent
@@ -275,28 +253,11 @@ const Index = () => {
             {/* Search Button */}
             <Button
               onClick={handleSearchSubmit}
-              className="bg-neutral-900 hover:bg-black text-white rounded-lg px-4 sm:px-6 font-bold text-sm sm:text-base h-10 sm:h-11 shrink-0 cursor-pointer shadow-xs"
+              className="bg-neutral-900 hover:bg-black text-white rounded-lg px-3.5 sm:px-6 font-bold text-xs sm:text-sm md:text-base h-10 sm:h-11 shrink-0 cursor-pointer shadow-xs"
             >
               <span className="hidden sm:inline">Search</span>
               <Search className="h-4 w-4 sm:hidden" />
             </Button>
-          </div>
-
-          {/* Bottom Pull-Up / Collapse Handle Line */}
-          <div className="w-full h-[1.5px] bg-gray-200/90 shadow-2xs relative flex justify-center items-center mt-2.5">
-            <button
-              type="button"
-              onClick={() => setIsFilterBarOpen(false)}
-              onPointerDown={handleDragStart}
-              onPointerMove={handleDragMove}
-              onPointerUp={handleDragEnd}
-              className="absolute top-1/2 -translate-y-1/2 flex flex-col items-center justify-center gap-[3px] py-1 px-5 bg-white hover:bg-gray-50 border border-gray-200/90 rounded-full shadow-xs hover:shadow-md cursor-grab active:cursor-grabbing transition-all group select-none"
-              title="Drag or click to close search"
-              aria-label="Close search dropdown"
-            >
-              <div className="w-7 h-[2.5px] bg-gray-400 group-hover:bg-gray-700 rounded-full transition-colors" />
-              <div className="w-4 h-[2px] bg-gray-300 group-hover:bg-gray-600 rounded-full transition-colors" />
-            </button>
           </div>
         </div>
       </div>

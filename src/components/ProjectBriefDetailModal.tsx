@@ -178,6 +178,7 @@ export const ProjectBriefDetailModal: React.FC<ProjectBriefDetailModalProps> = (
                 <Clock className="h-3 w-3" /> Posted {formattedDate}
               </span>
             )}
+
           </div>
 
           <DialogTitle className="text-xl sm:text-2xl font-bold text-gray-900 leading-snug break-words [overflow-wrap:anywhere] hyphens-auto pr-8">

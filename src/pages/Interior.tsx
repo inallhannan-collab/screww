@@ -317,7 +317,7 @@ const Interior = () => {
       </div>
 
       {/* ── Content Grid ── */}
-      <div ref={listTopRef} className="bg-[#f8f9fa] min-h-screen py-8">
+      <div ref={listTopRef} className="bg-white min-h-screen py-8">
         <div className="container">
           <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
 

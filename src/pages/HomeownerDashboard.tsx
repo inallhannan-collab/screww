@@ -107,6 +107,9 @@ const HomeownerDashboard = () => {
   const [concernText, setConcernText] = useState("");
   const [isSubmittingConcern, setIsSubmittingConcern] = useState(false);
   const [isSupportOpen, setIsSupportOpen] = useState(false);
+  const [declineTargetRequest, setDeclineTargetRequest] = useState<any | null>(null);
+  const [homeownerDeclineReason, setHomeownerDeclineReason] = useState("");
+  const [isSubmittingDecline, setIsSubmittingDecline] = useState(false);
 
   useEffect(() => {
     if (
@@ -953,7 +956,7 @@ const HomeownerDashboard = () => {
                         )}
 
                         <Button
-                          onClick={() => handleRejectProjectRequest(req, "homeowner", fetchRequests)}
+                          onClick={() => { setDeclineTargetRequest(req); setHomeownerDeclineReason(""); }}
                           variant="outline"
                           className="border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-100 hover:text-black hover:border-neutral-400 font-bold text-xs h-10 rounded-xl transition-colors"
                         >
@@ -1272,6 +1275,80 @@ const HomeownerDashboard = () => {
               ) : (
                 "Submit Concern to Contractor"
               )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      
+      {/* Decline / Cancel Project Modal */}
+      <Dialog open={Boolean(declineTargetRequest)} onOpenChange={(open) => !open && setDeclineTargetRequest(null)}>
+        <DialogContent className="max-w-md rounded-2xl p-6">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-gray-900">
+              Decline & Cancel Brief
+            </DialogTitle>
+            <DialogDescription className="text-xs text-gray-500 pt-1">
+              Please let the contractor know why you are cancelling or declining this project brief so they can adjust quotes or close their inquiry record.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 py-3">
+            <div className="space-y-1.5">
+              <label htmlFor="homeowner-decline-reason" className="text-xs font-bold text-neutral-800">
+                Reason for Declining <span className="text-red-500">*</span>
+              </label>
+              <Textarea
+                id="homeowner-decline-reason"
+                placeholder="e.g. Budget out of range / Found another contractor / Postponed work / Plan revised..."
+                rows={3}
+                value={homeownerDeclineReason}
+                onChange={(e) => setHomeownerDeclineReason(e.target.value)}
+                className="text-xs"
+              />
+            </div>
+            <p className="text-[11px] text-gray-500">
+              The contractor will receive a notification with this reason and the brief will be archived.
+            </p>
+          </div>
+
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setDeclineTargetRequest(null);
+                setHomeownerDeclineReason("");
+              }}
+              disabled={isSubmittingDecline}
+            >
+              Back
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={isSubmittingDecline || !homeownerDeclineReason.trim()}
+              onClick={async () => {
+                if (!declineTargetRequest) return;
+                setIsSubmittingDecline(true);
+                try {
+                  const ok = await handleRejectProjectRequest(
+                    declineTargetRequest,
+                    "homeowner",
+                    fetchRequests,
+                    homeownerDeclineReason.trim()
+                  );
+                  if (ok) {
+                    setDeclineTargetRequest(null);
+                    setHomeownerDeclineReason("");
+                  }
+                } finally {
+                  setIsSubmittingDecline(false);
+                }
+              }}
+              className="bg-red-600 hover:bg-red-700 text-white font-bold text-xs"
+            >
+              {isSubmittingDecline ? "Declining..." : "Confirm & Send Reason"}
             </Button>
           </DialogFooter>
         </DialogContent>

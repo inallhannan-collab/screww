@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import Layout from "@/components/Layout";
 import { Button } from "@/components/ui/button";
@@ -6,9 +6,9 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { trades, indianCities } from "@/data/seedData";
 import {
-  Search, Star, MapPin, CheckCircle, Clock, ChevronUp, X, Check, SlidersHorizontal, Filter, IndianRupee, Globe, Bookmark, ChevronRight
+  Search, Star, MapPin, CheckCircle, Clock, ChevronUp, X, Check, SlidersHorizontal, Filter, IndianRupee, Globe, Bookmark, ChevronRight, Lock
 } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
@@ -59,10 +59,26 @@ const normalizeTrade = (raw: string | null | undefined): string => {
 };
 
 const Contractors = () => {
-  const { user, role } = useAuth();
+  const { user, role, loading, openAuthModal } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const listTopRef = useRef<HTMLDivElement>(null);
+
+  // Automatically prompt authentication modal if an unauthenticated user enters /contractors or /contractor directly
+  useEffect(() => {
+    if (!loading && !user) {
+      openAuthModal({
+        initialMode: "signup",
+        title: "Join SCREWW to Explore Contractors",
+        description: "Sign in or create an account to view verified contractors, compare rates, and request quotes.",
+        roleHint: "homeowner",
+        onSuccess: () => {
+          queryClient.invalidateQueries({ queryKey: ["contractors-list"] });
+        },
+      });
+    }
+  }, [loading, user]);
 
   const [savedContractorsList, setSavedContractorsList] = useState<SavedContractor[]>(() => {
     try {
@@ -106,6 +122,15 @@ const Contractors = () => {
       window.removeEventListener("storage", onSavedUpdated);
     };
   }, [user?.id]);
+
+  // Listen for real-time / local work availability updates
+  useEffect(() => {
+    const handleAvailabilityUpdate = () => {
+      queryClient.invalidateQueries({ queryKey: ["contractors-list"] });
+    };
+    window.addEventListener("screww:availability_updated", handleAvailabilityUpdate);
+    return () => window.removeEventListener("screww:availability_updated", handleAvailabilityUpdate);
+  }, [queryClient]);
 
   const handleToggleSaveContractor = (e: React.MouseEvent, c: any) => {
     e.preventDefault();
@@ -185,39 +210,6 @@ const Contractors = () => {
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [isScrolled, setIsScrolled] = useState(false);
   const [isStickyDropdownOpen, setIsStickyDropdownOpen] = useState(false);
-  const [isFilterBarOpen, setIsFilterBarOpen] = useState(false);
-  const dragStartYRef = useRef<number | null>(null);
-
-  const handleDragStart = (e: React.PointerEvent) => {
-    dragStartYRef.current = e.clientY;
-  };
-
-  const handleDragMove = (e: React.PointerEvent) => {
-    if (dragStartYRef.current !== null) {
-      const deltaY = e.clientY - dragStartYRef.current;
-      if (deltaY > 10) {
-        setIsFilterBarOpen(true);
-        dragStartYRef.current = null;
-      } else if (deltaY < -10) {
-        setIsFilterBarOpen(false);
-        dragStartYRef.current = null;
-      }
-    }
-  };
-
-  const handleDragEnd = () => {
-    dragStartYRef.current = null;
-  };
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && isFilterBarOpen) {
-        setIsFilterBarOpen(false);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isFilterBarOpen]);
 
   useEffect(() => {
     const handleScroll = () => {
@@ -227,7 +219,6 @@ const Contractors = () => {
         setIsScrolled(true);
       } else if (scrollPos <= 90) {
         setIsScrolled(false);
-        setIsFilterBarOpen(false);
       }
     };
     window.addEventListener("scroll", handleScroll, { passive: true });
@@ -268,6 +259,7 @@ const Contractors = () => {
 
   const { data: dbContractors, isLoading, error: queryError } = useQuery({
     queryKey: ["contractors-list"],
+    enabled: Boolean(user),
     queryFn: async () => {
       const { data, error } = await supabase
         .from("contractor_profiles")
@@ -330,7 +322,8 @@ const Contractors = () => {
     console.error("Contractors: Query error:", queryError);
   }
 
-  const rawContractorsData = dbContractors?.map((c: any) => {
+  const rawContractorsData = useMemo(() => {
+    return dbContractors?.map((c: any) => {
     const reviews = c.contractor_reviews || [];
     const avgRating = reviews.length > 0
       ? (reviews.reduce((sum: number, r: any) => sum + r.rating, 0) / reviews.length).toFixed(1)
@@ -474,11 +467,29 @@ const Contractors = () => {
         ? localLanguages
         : [];
 
+    const refAvailability = (typeof c.reference_contacts === "object" && !Array.isArray(c.reference_contacts))
+      ? (c.reference_contacts as any)?.availability_status
+      : null;
+    let localAvailability = null;
+    if (c.id) {
+      localAvailability = localStorage.getItem(`screww_contractor_availability_${c.id}`);
+    }
+    if (!localAvailability && c.user_id) {
+      localAvailability = localStorage.getItem(`screww_contractor_availability_${c.user_id}`);
+    }
+    const resolvedAvailability: "available" | "busy" =
+      localAvailability === "available" || localAvailability === "busy"
+        ? localAvailability
+        : refAvailability === "busy"
+        ? "busy"
+        : "available";
+
     return {
       id: c.id,
       name: resolvedName,
       trade: formattedTrade,
       rawCategory: catLower,
+      availability: resolvedAvailability,
       rating: avgRating,
       reviewCount: reviews.length,
       jobsCompleted: completedJobs,
@@ -498,62 +509,67 @@ const Contractors = () => {
       phone: c.profiles?.phone || "No phone listed"
     };
   }) || [];
+  }, [dbContractors]);
 
   const contractorsData = rawContractorsData;
 
-  const filtered = contractorsData.filter((c) => {
-    const matchesSearch = !search.trim() ||
-      c.name.toLowerCase().includes(search.toLowerCase()) ||
-      c.trade.toLowerCase().includes(search.toLowerCase());
+  const filtered = useMemo(() => {
+    return contractorsData.filter((c) => {
+      const matchesSearch = !search.trim() ||
+        c.name.toLowerCase().includes(search.toLowerCase()) ||
+        c.trade.toLowerCase().includes(search.toLowerCase());
 
-    const matchesTrade = selectedTrade === "All Trades"
-      ? true
-      : (selectedTrade === "Other Construction Trades" || selectedTrade.toLowerCase() === "other")
-        ? (c.rawCategory === "general" || c.rawCategory === "welder" || c.rawCategory === "roofer" || !["builder", "mason", "electrician", "carpenter", "plumber", "tiler", "painter", "interior_designer", "interior designer", "architect", "planner"].includes(c.trade.toLowerCase()))
-        : (
-          c.trade.toLowerCase() === selectedTrade.toLowerCase() ||
-          c.trade.toLowerCase().includes(selectedTrade.toLowerCase()) ||
-          (selectedTrade.toLowerCase().includes("interior") && (c.rawCategory.includes("interior") || c.trade.toLowerCase().includes("interior"))) ||
-          (selectedTrade.toLowerCase().includes("plan") && (c.rawCategory.includes("architect") || c.rawCategory.includes("plan") || c.trade.toLowerCase().includes("plan") || c.trade.toLowerCase().includes("architect")))
+      const matchesTrade = selectedTrade === "All Trades"
+        ? true
+        : (selectedTrade === "Other Construction Trades" || selectedTrade.toLowerCase() === "other")
+          ? (c.rawCategory === "general" || c.rawCategory === "welder" || c.rawCategory === "roofer" || !["builder", "mason", "electrician", "carpenter", "plumber", "tiler", "painter", "interior_designer", "interior designer", "architect", "planner"].includes(c.trade.toLowerCase()))
+          : (
+            c.trade.toLowerCase() === selectedTrade.toLowerCase() ||
+            c.trade.toLowerCase().includes(selectedTrade.toLowerCase()) ||
+            (selectedTrade.toLowerCase().includes("interior") && (c.rawCategory.includes("interior") || c.trade.toLowerCase().includes("interior"))) ||
+            (selectedTrade.toLowerCase().includes("plan") && (c.rawCategory.includes("architect") || c.rawCategory.includes("plan") || c.trade.toLowerCase().includes("plan") || c.trade.toLowerCase().includes("architect")))
+          );
+
+      const activeCities = city ? city.split(",").map(c => c.trim().toLowerCase()).filter(Boolean) : [];
+      const matchesCity = activeCities.length === 0 || activeCities.includes("all cities") ||
+        activeCities.some(ac =>
+          c.rawAreas.some((area: string) => area.toLowerCase().includes(ac)) ||
+          c.location.toLowerCase().includes(ac)
         );
 
-    const activeCities = city ? city.split(",").map(c => c.trim().toLowerCase()).filter(Boolean) : [];
-    const matchesCity = activeCities.length === 0 || activeCities.includes("all cities") ||
-      activeCities.some(ac =>
-        c.rawAreas.some((area: string) => area.toLowerCase().includes(ac)) ||
-        c.location.toLowerCase().includes(ac)
-      );
+      let matchesRating = true;
+      if (minRating > 0) {
+        const numRating = parseFloat(c.rating);
+        matchesRating = !isNaN(numRating) && numRating >= minRating;
+      }
 
-    let matchesRating = true;
-    if (minRating > 0) {
-      const numRating = parseFloat(c.rating);
-      matchesRating = !isNaN(numRating) && numRating >= minRating;
-    }
+      let matchesExp = true;
+      if (minExperience > 0) {
+        matchesExp = c.yearsExpNum >= minExperience;
+      }
 
-    let matchesExp = true;
-    if (minExperience > 0) {
-      matchesExp = c.yearsExpNum >= minExperience;
-    }
-
-    return matchesSearch && matchesTrade && matchesCity && matchesRating && matchesExp;
-  }).sort((a, b) => {
-    if (sortBy === "top-rated") {
-      const rA = a.rating === "New" ? 0 : parseFloat(a.rating);
-      const rB = b.rating === "New" ? 0 : parseFloat(b.rating);
-      return rB - rA;
-    }
-    if (sortBy === "location-asc") return (a.location || "").localeCompare(b.location || "");
-    if (sortBy === "location-desc") return (b.location || "").localeCompare(a.location || "");
-    if (sortBy === "experience") return b.yearsExpNum - a.yearsExpNum;
-    if (sortBy === "projects") return b.jobsCompleted - a.jobsCompleted;
-    return 0;
-  });
+      return matchesSearch && matchesTrade && matchesCity && matchesRating && matchesExp;
+    }).sort((a, b) => {
+      if (sortBy === "top-rated") {
+        const rA = a.rating === "New" ? 0 : parseFloat(a.rating);
+        const rB = b.rating === "New" ? 0 : parseFloat(b.rating);
+        return rB - rA;
+      }
+      if (sortBy === "location-asc") return (a.location || "").localeCompare(b.location || "");
+      if (sortBy === "location-desc") return (b.location || "").localeCompare(a.location || "");
+      if (sortBy === "experience") return b.yearsExpNum - a.yearsExpNum;
+      if (sortBy === "projects") return b.jobsCompleted - a.jobsCompleted;
+      return 0;
+    });
+  }, [contractorsData, search, selectedTrade, city, minRating, minExperience, sortBy]);
 
   const totalPages = Math.ceil(filtered.length / ITEMS_PER_PAGE);
-  const paginatedContractors = filtered.slice(
-    (currentPage - 1) * ITEMS_PER_PAGE,
-    currentPage * ITEMS_PER_PAGE
-  );
+  const paginatedContractors = useMemo(() => {
+    return filtered.slice(
+      (currentPage - 1) * ITEMS_PER_PAGE,
+      currentPage * ITEMS_PER_PAGE
+    );
+  }, [filtered, currentPage]);
 
   const handlePageChange = (page: number) => {
     setCurrentPage(page);
@@ -571,64 +587,88 @@ const Contractors = () => {
     setSortBy("top-rated");
   };
 
-  return (
-    <Layout>
-      {/* ── Collapsed Horizontal Thin Line & Centered Grip Handle (Visible when scrolled and filter is closed) ── */}
-      {isScrolled && !isFilterBarOpen && (
-        <div className="fixed top-16 left-0 right-0 z-40 transition-all duration-300">
-          {/* Horizontal thin line spanning full width */}
-          <div className="w-full h-[1.5px] bg-gray-300/80 shadow-2xs relative flex justify-center items-center">
-            {/* Little thick small lines handle exactly in the middle */}
-            <button
-              type="button"
-              onClick={() => setIsFilterBarOpen(true)}
-              onPointerDown={handleDragStart}
-              onPointerMove={handleDragMove}
-              onPointerUp={handleDragEnd}
-              className="absolute top-1/2 -translate-y-1/2 flex flex-col items-center justify-center gap-[3px] py-1 px-5 bg-white hover:bg-gray-50 border border-gray-200/90 rounded-full shadow-xs hover:shadow-md cursor-grab active:cursor-grabbing transition-all group select-none"
-              title="Drag or click to open filters"
-              aria-label="Open filter dropdown"
-            >
-              <div className="w-7 h-[2.5px] bg-gray-400 group-hover:bg-gray-700 rounded-full transition-colors" />
-              <div className="w-4 h-[2px] bg-gray-300 group-hover:bg-gray-600 rounded-full transition-colors" />
-            </button>
+  if (loading) {
+    return (
+      <Layout>
+        <Loading />
+      </Layout>
+    );
+  }
+
+  if (!user) {
+    return (
+      <Layout>
+        <div className="container max-w-xl mx-auto px-4 py-16 sm:py-24 flex flex-col items-center justify-center">
+          <div className="w-full bg-white rounded-2xl border border-gray-200 p-8 sm:p-10 text-center shadow-xs">
+            <div className="w-16 h-16 rounded-2xl bg-black text-white flex items-center justify-center mx-auto mb-5 shadow-xs">
+              <Lock className="w-7 h-7 text-white" />
+            </div>
+            <h1 className="font-display text-2xl font-bold text-gray-950 mb-2">
+              Sign in to View Contractors
+            </h1>
+            <p className="text-sm text-gray-600 mb-8 max-w-md mx-auto leading-relaxed">
+              Explore verified contractors, check portfolios, compare pricing, and send direct project quotes on SCREWW.
+            </p>
+            <div className="flex flex-col sm:flex-row gap-3 justify-center">
+              <Button
+                type="button"
+                onClick={() => {
+                  openAuthModal({
+                    initialMode: "signup",
+                    title: "Join SCREWW to Explore Contractors",
+                    description: "Sign in or create an account to view verified contractors, compare rates, and request quotes.",
+                    roleHint: "homeowner",
+                    onSuccess: () => {
+                      queryClient.invalidateQueries({ queryKey: ["contractors-list"] });
+                    },
+                  });
+                }}
+                className="bg-black hover:bg-neutral-800 text-white font-bold h-11 px-6 rounded-xl shadow-xs"
+              >
+                Sign In / Join SCREWW
+              </Button>
+              <Link to="/">
+                <Button
+                  variant="outline"
+                  type="button"
+                  className="w-full sm:w-auto border-gray-300 font-semibold h-11 px-6 rounded-xl"
+                >
+                  Return to Home
+                </Button>
+              </Link>
+            </div>
           </div>
         </div>
-      )}
+      </Layout>
+    );
+  }
 
-      {/* ── Tap Anywhere on Screen Backdrop to Close ── */}
-      {isScrolled && isFilterBarOpen && (
-        <div
-          className="fixed inset-0 top-16 z-35 bg-black/20 backdrop-blur-[1px] animate-in fade-in duration-200"
-          onClick={() => setIsFilterBarOpen(false)}
-        />
-      )}
-
-      {/* ── Filter Dropdown Drawer (Slides down on drag / click) ── */}
+  return (
+    <Layout>
+      {/* ── Direct Sticky Filters Bar (Stays directly at top throughout scrolling) ── */}
       <div
-        className={`fixed top-16 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-b border-gray-200/90 shadow-xl transition-all duration-300 ease-out ${
-          isScrolled && isFilterBarOpen
+        className={`fixed top-16 left-0 right-0 z-40 bg-white/95 backdrop-blur-md shadow-xs transition-all duration-300 ease-out ${
+          isScrolled
             ? "translate-y-0 opacity-100 pointer-events-auto"
-            : "-translate-y-full opacity-0 pointer-events-none"
+            : "-translate-y-3 opacity-0 pointer-events-none"
         }`}
-        onClick={(e) => e.stopPropagation()}
       >
-        <div className="container max-w-7xl px-3 sm:px-6 pt-2.5 sm:pt-3 pb-2">
-          <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-2.5 sm:gap-3 bg-gray-50/90 rounded-xl p-2 border border-gray-200 shadow-2xs">
+        <div className="container max-w-7xl px-3 sm:px-6 py-2">
+          <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-2 sm:gap-2.5 bg-gray-50/95 rounded-xl p-1.5 sm:p-2 border border-gray-200/80 shadow-2xs">
             {/* 1. Search Input */}
-            <div className="flex items-center flex-1 min-w-[200px] px-3 h-10 sm:h-11 bg-white lg:bg-transparent rounded-lg border lg:border-0 border-gray-200">
-              <Search className="h-4.5 w-4.5 text-gray-400 shrink-0 mr-2.5" />
+            <div className="flex items-center flex-1 min-w-[180px] px-2.5 h-10 sm:h-11 bg-white lg:bg-transparent rounded-lg border lg:border-0 border-gray-200">
+              <Search className="h-4.5 w-4.5 text-gray-400 shrink-0 mr-2" />
               <Input
                 placeholder="Search by trade or contractor name..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 text-sm sm:text-base text-gray-900 font-medium placeholder:text-gray-400 placeholder:text-sm sm:placeholder:text-base h-full p-0"
+                className="border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 text-xs sm:text-sm md:text-base text-gray-900 font-medium placeholder:text-gray-400 h-full p-0"
               />
               {search && (
                 <button
                   type="button"
                   onClick={() => setSearch("")}
-                  className="text-gray-400 hover:text-gray-700 text-base font-bold px-1.5"
+                  className="text-gray-400 hover:text-gray-700 text-base font-bold px-1"
                 >
                   ×
                 </button>
@@ -638,7 +678,7 @@ const Contractors = () => {
             <div className="hidden lg:block w-px h-7 bg-gray-200 shrink-0" />
 
             {/* Dropdown Filters Row */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:flex lg:items-center gap-2.5 shrink-0">
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:flex lg:items-center gap-2 shrink-0">
               {/* 2. All Trades Filter */}
               <div className="w-full lg:w-44">
                 <Select
@@ -646,7 +686,7 @@ const Contractors = () => {
                   onValueChange={setSelectedTrade}
                   onOpenChange={setIsStickyDropdownOpen}
                 >
-                  <SelectTrigger className="h-10 sm:h-11 w-full text-sm sm:text-base bg-white lg:bg-transparent border border-gray-200 lg:border-0 rounded-lg shadow-none font-semibold text-gray-900 cursor-pointer px-3">
+                  <SelectTrigger className="h-10 sm:h-11 w-full text-xs sm:text-sm md:text-base bg-white lg:bg-transparent border border-gray-200 lg:border-0 rounded-lg shadow-none font-semibold text-gray-900 cursor-pointer px-2.5">
                     <SelectValue placeholder="All Trades" />
                   </SelectTrigger>
                   <SelectContent
@@ -654,7 +694,7 @@ const Contractors = () => {
                     side="bottom"
                     sideOffset={6}
                     align="start"
-                    className="max-h-72 w-56 overflow-y-auto bg-white border border-gray-200 shadow-xl rounded-xl z-[110]"
+                    className="max-h-72 w-56 overflow-y-auto bg-white border border-gray-200 shadow-xl rounded-xl"
                   >
                     <SelectItem value="All Trades" className="font-bold text-gray-900 text-sm sm:text-base py-2">
                       All Trades
@@ -678,7 +718,7 @@ const Contractors = () => {
                   onValueChange={(val) => setCity(val === "all" ? "" : val)}
                   onOpenChange={setIsStickyDropdownOpen}
                 >
-                  <SelectTrigger className="h-10 sm:h-11 w-full text-sm sm:text-base bg-white lg:bg-transparent border border-gray-200 lg:border-0 rounded-lg shadow-none font-semibold text-gray-900 cursor-pointer px-2.5">
+                  <SelectTrigger className="h-10 sm:h-11 w-full text-xs sm:text-sm md:text-base bg-white lg:bg-transparent border border-gray-200 lg:border-0 rounded-lg shadow-none font-semibold text-gray-900 cursor-pointer px-2.5">
                     <div className="truncate">
                       <SelectValue placeholder="All Cities">
                         {city || "All Cities"}
@@ -690,7 +730,7 @@ const Contractors = () => {
                     side="bottom"
                     sideOffset={6}
                     align="start"
-                    className="max-h-72 w-56 overflow-y-auto bg-white border border-gray-200 shadow-xl rounded-xl z-[110]"
+                    className="max-h-72 w-56 overflow-y-auto bg-white border border-gray-200 shadow-xl rounded-xl"
                   >
                     <SelectItem value="all" className="font-bold text-gray-900 text-sm sm:text-base py-2">
                       All Cities
@@ -713,7 +753,7 @@ const Contractors = () => {
                   onValueChange={(v) => setMinRating(v === "any" ? 0 : parseFloat(v))}
                   onOpenChange={setIsStickyDropdownOpen}
                 >
-                  <SelectTrigger className="h-10 sm:h-11 w-full text-sm sm:text-base bg-white lg:bg-transparent border border-gray-200 lg:border-0 rounded-lg shadow-none font-semibold text-gray-900 cursor-pointer px-3">
+                  <SelectTrigger className="h-10 sm:h-11 w-full text-xs sm:text-sm md:text-base bg-white lg:bg-transparent border border-gray-200 lg:border-0 rounded-lg shadow-none font-semibold text-gray-900 cursor-pointer px-2.5">
                     <SelectValue placeholder="Rating" />
                   </SelectTrigger>
                   <SelectContent
@@ -721,7 +761,7 @@ const Contractors = () => {
                     side="bottom"
                     sideOffset={6}
                     align="start"
-                    className="max-h-64 w-48 overflow-y-auto bg-white border border-gray-200 shadow-xl rounded-xl z-[110]"
+                    className="max-h-64 w-48 overflow-y-auto bg-white border border-gray-200 shadow-xl rounded-xl"
                   >
                     <SelectItem value="any" className="font-semibold text-gray-900 text-sm sm:text-base py-2">All Ratings</SelectItem>
                     <SelectItem value="4.5" className="text-sm sm:text-base py-2">★ 4.5+ Stars</SelectItem>
@@ -733,14 +773,14 @@ const Contractors = () => {
 
               <div className="hidden lg:block w-px h-7 bg-gray-200 shrink-0" />
 
-              {/* 5. Sort Filter (Top Rated, Experience, etc.) */}
+              {/* 5. Sort Filter */}
               <div className="w-full lg:w-44">
                 <Select
                   value={sortBy}
                   onValueChange={setSortBy}
                   onOpenChange={setIsStickyDropdownOpen}
                 >
-                  <SelectTrigger className="h-10 sm:h-11 w-full text-sm sm:text-base bg-white lg:bg-transparent border border-gray-200 lg:border-0 rounded-lg shadow-none font-semibold text-gray-900 cursor-pointer px-3">
+                  <SelectTrigger className="h-10 sm:h-11 w-full text-xs sm:text-sm md:text-base bg-white lg:bg-transparent border border-gray-200 lg:border-0 rounded-lg shadow-none font-semibold text-gray-900 cursor-pointer px-2.5">
                     <SelectValue placeholder="Sort" />
                   </SelectTrigger>
                   <SelectContent
@@ -748,7 +788,7 @@ const Contractors = () => {
                     side="bottom"
                     sideOffset={6}
                     align="end"
-                    className="max-h-64 w-52 overflow-y-auto bg-white border border-gray-200 shadow-xl rounded-xl z-[110]"
+                    className="max-h-64 w-52 overflow-y-auto bg-white border border-gray-200 shadow-xl rounded-xl"
                   >
                     <SelectItem value="top-rated" className="text-sm sm:text-base py-2 font-medium">Top Rated</SelectItem>
                     <SelectItem value="location-asc" className="text-sm sm:text-base py-2 font-medium">Location (A to Z)</SelectItem>
@@ -766,28 +806,11 @@ const Contractors = () => {
                 variant="ghost"
                 size="sm"
                 onClick={clearAllFilters}
-                className="text-sm text-gray-600 hover:text-black font-semibold h-10 px-3 shrink-0 cursor-pointer"
+                className="text-xs sm:text-sm text-gray-600 hover:text-black font-semibold h-9 sm:h-10 px-2.5 shrink-0 cursor-pointer"
               >
                 Reset
               </Button>
             )}
-          </div>
-
-          {/* Bottom Pull-Up / Collapse Handle Line */}
-          <div className="w-full h-[1.5px] bg-gray-200/90 shadow-2xs relative flex justify-center items-center mt-2.5">
-            <button
-              type="button"
-              onClick={() => setIsFilterBarOpen(false)}
-              onPointerDown={handleDragStart}
-              onPointerMove={handleDragMove}
-              onPointerUp={handleDragEnd}
-              className="absolute top-1/2 -translate-y-1/2 flex flex-col items-center justify-center gap-[3px] py-1 px-5 bg-white hover:bg-gray-50 border border-gray-200/90 rounded-full shadow-xs hover:shadow-md cursor-grab active:cursor-grabbing transition-all group select-none"
-              title="Drag or click to close filters"
-              aria-label="Close filter dropdown"
-            >
-              <div className="w-7 h-[2.5px] bg-gray-400 group-hover:bg-gray-700 rounded-full transition-colors" />
-              <div className="w-4 h-[2px] bg-gray-300 group-hover:bg-gray-600 rounded-full transition-colors" />
-            </button>
           </div>
         </div>
       </div>
@@ -843,7 +866,7 @@ const Contractors = () => {
                   avoidCollisions={false}
                   sideOffset={6}
                   align="start"
-                  className="z-[110] max-h-60 overflow-y-auto"
+                  className="max-h-60 overflow-y-auto"
                 >
                   <SelectItem value="All Trades">All Trades</SelectItem>
                   {trades.map((t) => (
@@ -879,19 +902,22 @@ const Contractors = () => {
 
           {/* Selected Cities Badges */}
           {city && (
-            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
-              <span className="text-white/90 font-medium text-xs">Filtering by:</span>
+            <div className="mt-3.5 inline-flex flex-wrap items-center gap-2.5 text-xs sm:text-sm bg-black/50 backdrop-blur-md px-3.5 py-2 rounded-xl border border-white/25 shadow-lg">
+              <span className="text-white font-bold text-xs sm:text-sm drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] tracking-wide">
+                Filtering by:
+              </span>
               {city.split(",").map(c => c.trim()).filter(Boolean).map(cityName => (
                 <Badge
                   key={cityName}
                   variant="secondary"
-                  className="bg-white/90 text-gray-900 border-none font-bold text-xs px-2.5 py-1 rounded-lg flex items-center gap-1.5 shadow-sm"
+                  className="bg-white text-gray-950 border border-white font-bold text-xs px-2.5 py-1 rounded-lg flex items-center gap-1.5 shadow-sm"
                 >
-                  <MapPin className="h-3 w-3 text-primary" />
+                  <MapPin className="h-3 w-3 text-neutral-900" />
                   {cityName}
                   <button
+                    type="button"
                     onClick={() => handleRemoveCity(cityName)}
-                    className="ml-1 hover:text-red-600 rounded-full p-0.5"
+                    className="ml-1 hover:text-red-600 rounded-full p-0.5 transition-colors cursor-pointer"
                     title="Remove city filter"
                   >
                     <X className="h-3 w-3" />
@@ -899,8 +925,9 @@ const Contractors = () => {
                 </Badge>
               ))}
               <button
+                type="button"
                 onClick={() => setCity("")}
-                className="text-xs text-white/80 hover:text-white underline font-medium ml-1"
+                className="text-xs sm:text-sm text-white hover:text-white font-bold underline underline-offset-4 decoration-white decoration-2 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] ml-1 hover:opacity-90 transition-all cursor-pointer"
               >
                 Clear all locations
               </button>
@@ -911,22 +938,8 @@ const Contractors = () => {
 
 
       {/* ── Main Content with Dropdown Filters ("Dropbox") & Full Width Listings ── */}
-      <div ref={listTopRef} className="bg-[#f8f9fa] flex-1 py-8">
+      <div ref={listTopRef} className="bg-white flex-1 py-8">
         <div className="container max-w-5xl space-y-4">
-
-          {/* Extreme Left to Extreme Right Horizontal Button: Saved Contractors */}
-          <div className="w-full">
-            <button
-              type="button"
-              onClick={() => navigate("/saved-contractors")}
-              className="w-full py-3.5 px-5 rounded-xl font-medium text-sm transition-all flex items-center justify-center gap-2.5 cursor-pointer bg-[#242424] hover:bg-[#1a1a1a] text-white shadow-xs"
-            >
-              <Bookmark className="h-4 w-4 fill-white text-white" />
-              <span className="font-semibold text-sm tracking-wide">
-                Saved Contractors
-              </span>
-            </button>
-          </div>
 
           {/* Header Bar with Dropdown Filters */}
           <div className="bg-white rounded-xl p-4 border border-gray-200 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
@@ -956,7 +969,7 @@ const Contractors = () => {
                     avoidCollisions={false}
                     sideOffset={6}
                     align="start"
-                    className="z-[110] max-h-60 overflow-y-auto"
+                    className="max-h-60 overflow-y-auto"
                   >
                     <SelectItem value="any" className="text-sm font-medium py-2">All Ratings</SelectItem>
                     <SelectItem value="4.5" className="text-sm font-medium py-2">★ 4.5+</SelectItem>
@@ -978,7 +991,7 @@ const Contractors = () => {
                     avoidCollisions={false}
                     sideOffset={6}
                     align="start"
-                    className="z-[110] max-h-60 overflow-y-auto"
+                    className="max-h-60 overflow-y-auto"
                   >
                     <SelectItem value="top-rated" className="text-sm font-medium py-2">Top Rated</SelectItem>
                     <SelectItem value="location-asc" className="text-sm font-medium py-2">Location (A to Z)</SelectItem>
@@ -1116,6 +1129,18 @@ const Contractors = () => {
                               <CheckCircle className="h-4 w-4 fill-black text-white" />
                             </span>
                           )}
+                          {/* Live Availability Status Badge */}
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0 border ${
+                              c.availability === "busy"
+                                ? "bg-amber-50 text-amber-900 border-amber-200"
+                                : "bg-emerald-50 text-emerald-900 border-emerald-200"
+                            }`}
+                            title={c.availability === "busy" ? "Contractor is busy on active projects" : "Contractor is available and accepting new projects"}
+                          >
+                            <span className={`w-1.5 h-1.5 rounded-full ${c.availability === "busy" ? "bg-amber-500" : "bg-emerald-500 animate-pulse"}`} />
+                            <span>{c.availability === "busy" ? "Busy" : "Available"}</span>
+                          </span>
                         </div>
 
                         {/* Save Option (Bookmark symbol) on extreme right on line of the name of contractor */}

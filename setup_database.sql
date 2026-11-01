@@ -161,7 +161,7 @@ CREATE TABLE public.project_requests (
     contractor_id UUID REFERENCES public.contractor_profiles(id) NOT NULL,
     title TEXT NOT NULL,
     description TEXT,
-    status TEXT NOT NULL CHECK (status IN ('pending', 'accepted', 'rejected', 'in_progress', 'completed')),
+    status TEXT NOT NULL CHECK (status IN ('pending', 'accepted', 'rejected', 'in_progress', 'completed', 'completion_requested', 'concern_raised')),
     price_estimate NUMERIC,
     start_date TIMESTAMPTZ,
     end_date TIMESTAMPTZ,

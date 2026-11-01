@@ -320,15 +320,20 @@ export async function createNotification(params: {
   return newNotif;
 }
 
+// In-memory cache for resolved contractor profile IDs
+const contractorProfileIdCache = new Map<string, string>();
+
 /**
- * Fetches all notifications for a user (DB + local cache merged + contractor profile aliases)
+ * Synchronously retrieves clean, cached notifications for a user from local storage (0ms instant hydration)
  */
-export async function fetchUserNotifications(userId: string): Promise<AppNotification[]> {
+export const getCachedUserNotifications = (userId?: string): AppNotification[] => {
   if (!userId) return [];
 
   const targetIds = new Set<string>([userId]);
+  if (contractorProfileIdCache.has(userId)) {
+    targetIds.add(contractorProfileIdCache.get(userId)!);
+  }
 
-  // Check local storage for contractor profile mappings
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
@@ -343,17 +348,120 @@ export async function fetchUserNotifications(userId: string): Promise<AppNotific
         }
       }
     }
+    const globalProf = localStorage.getItem("screww_contractor_profile");
+    if (globalProf) {
+      const parsed = JSON.parse(globalProf);
+      if (parsed?.id) targetIds.add(parsed.id);
+    }
   } catch (e) {}
 
-  // Resolve contractor profile id if this user is a contractor
-  if (isValidUUID(userId)) {
+  const localNotifs = getLocalNotifications().filter((n) => {
+    if (n.type === "job_interest" && n.data?.contractorId && targetIds.has(n.data.contractorId)) {
+      return false;
+    }
+    if (targetIds.has(n.user_id)) return true;
+    if (n.data?.targets && Array.isArray(n.data.targets)) {
+      return n.data.targets.some((t: string) => targetIds.has(t));
+    }
+    return false;
+  });
+
+  const readIdentifiers = getReadIdentifiers();
+  const map = new Map<string, AppNotification>();
+
+  localNotifs.forEach((n) => {
+    if (!n || !n.id) return;
+    const baseId = n.id.includes("_") ? n.id.split("_").slice(0, 3).join("_") : n.id;
+    const dedupKey = baseId;
+    const isMarkedRead =
+      Boolean(n.is_read) ||
+      readIdentifiers.has(n.id) ||
+      readIdentifiers.has(baseId);
+
+    if (map.has(dedupKey)) {
+      const existing = map.get(dedupKey)!;
+      if (isMarkedRead) {
+        existing.is_read = true;
+      }
+      return;
+    }
+
+    map.set(dedupKey, {
+      ...n,
+      is_read: Boolean(isMarkedRead),
+    });
+  });
+
+  return Array.from(map.values())
+    .filter((n) => !n.id.startsWith("welcome_") && !n.title?.includes("Notifications Ready"))
+    .map((n) => {
+      let msg = stripEmojisAndSymbols(n.message);
+      if ((n.type === "like" || n.type === "post_like") && msg) {
+        msg = msg.replace(/^.+?\s+liked your post/i, "Someone liked your post");
+      }
+      return {
+        ...n,
+        title: stripEmojisAndSymbols(n.title),
+        message: msg,
+      };
+    })
+    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+};
+
+const fetchWithTimeout = <T>(promise: PromiseLike<T> | Promise<T>, ms = 8000): Promise<T> => {
+  return Promise.race([
+    Promise.resolve(promise),
+    new Promise<T>((_, reject) => setTimeout(() => reject(new Error("Timeout")), ms)),
+  ]);
+};
+
+/**
+ * Fetches all notifications for a user (DB + local cache merged + contractor profile aliases)
+ */
+export async function fetchUserNotifications(userId: string): Promise<AppNotification[]> {
+  if (!userId) return [];
+
+  const targetIds = new Set<string>([userId]);
+  if (contractorProfileIdCache.has(userId)) {
+    targetIds.add(contractorProfileIdCache.get(userId)!);
+  }
+
+  // Check local storage for contractor profile mappings
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith("screww_contractor_profile_")) {
+        const uid = k.replace("screww_contractor_profile_", "");
+        if (uid === userId) {
+          const raw = localStorage.getItem(k);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed?.id) {
+              targetIds.add(parsed.id);
+              contractorProfileIdCache.set(userId, parsed.id);
+            }
+          }
+        }
+      }
+    }
+  } catch (e) {}
+
+  // If not found in cache, resolve contractor profile id asynchronously with timeout
+  if (targetIds.size === 1 && isValidUUID(userId)) {
     try {
-      const { data: prof } = await supabase
-        .from("contractor_profiles")
-        .select("id, user_id")
-        .or(`id.eq.${userId},user_id.eq.${userId}`)
-        .maybeSingle();
-      if (prof?.id) targetIds.add(prof.id);
+      const profRes = await fetchWithTimeout(
+        supabase
+          .from("contractor_profiles")
+          .select("id, user_id")
+          .or(`id.eq.${userId},user_id.eq.${userId}`)
+          .maybeSingle(),
+        1500
+      );
+      const prof = profRes?.data;
+      if (prof?.id) {
+        targetIds.add(prof.id);
+        contractorProfileIdCache.set(userId, prof.id);
+      }
       if (prof?.user_id) targetIds.add(prof.user_id);
     } catch (e) {}
   }
@@ -362,11 +470,14 @@ export async function fetchUserNotifications(userId: string): Promise<AppNotific
 
   let dbNotifs: AppNotification[] = [];
   try {
-    const { data, error } = await supabase
-      .from("notifications" as any)
-      .select("*")
-      .in("user_id", idsArray)
-      .order("created_at", { ascending: false });
+    const { data, error } = await fetchWithTimeout(
+      supabase
+        .from("notifications" as any)
+        .select("*")
+        .in("user_id", idsArray)
+        .order("created_at", { ascending: false }),
+      8000
+    );
 
     if (!error && data) {
       dbNotifs = (data as unknown as AppNotification[]).filter(n => {
@@ -377,7 +488,7 @@ export async function fetchUserNotifications(userId: string): Promise<AppNotific
       });
     }
   } catch (err) {
-    console.warn("Fetching remote notifications fallback:", err);
+    console.debug("Fetching remote notifications fallback/timeout:", err);
   }
 
   const localNotifs = getLocalNotifications().filter(n => {
@@ -440,6 +551,11 @@ export async function fetchUserNotifications(userId: string): Promise<AppNotific
       };
     })
     .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+
+  // Cache latest merged list to local storage for instant future loads
+  try {
+    localStorage.setItem(LOCAL_NOTIFICATIONS_KEY, JSON.stringify(cleanList.slice(0, 100)));
+  } catch {}
 
   return cleanList;
 }
@@ -574,7 +690,7 @@ export async function trackProfileView(params: {
     target_type: params.targetType,
     target_user_id: params.targetUserId,
     viewer_id: params.viewerId || null,
-    viewer_name: params.viewerName || (params.viewerRole === "homeowner" ? "Homeowner (Verified Client)" : "Interested Client"),
+    viewer_name: params.viewerName || (params.viewerRole === "homeowner" ? "Homeowner" : "Interested Client"),
     viewer_role: params.viewerRole || "homeowner",
     viewer_location: params.viewerLocation || "Local Area",
     created_at: getNowIST()

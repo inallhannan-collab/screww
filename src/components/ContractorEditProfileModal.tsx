@@ -8,8 +8,16 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import {
-  Upload, Loader2, Plus, X, IndianRupee, Mail, Phone, Trash2, ImageIcon, Globe, CheckCircle2, Crop
+  Upload, Loader2, Plus, X, IndianRupee, Mail, Phone, Trash2, ImageIcon, Globe, CheckCircle2, Crop, Briefcase, Pencil
 } from "lucide-react";
+import ProjectExperienceModal from "@/components/ProjectExperienceModal";
+import {
+  ProjectExperience,
+  fetchContractorProjects,
+  deleteContractorProject,
+  formatProjectDateRange,
+  PROJECT_EXPERIENCE_UPDATED_EVENT,
+} from "@/services/contractorExperienceService";
 import ImageCropModal from "@/components/ImageCropModal";
 import { useAuth, isValidUUID } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
@@ -17,6 +25,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import CityAutocomplete from "@/components/CityAutocomplete";
 import { compressImage } from "@/lib/utils";
 import { sendOtp, verifyOtp } from "@/services/otpService";
+import { checkPhoneAlreadyExists } from "@/services/phoneVerificationService";
 import { getDefaultTradeBanner, normalizeCategoryToEnum } from "@/lib/tradeBanners";
 import { POPULAR_LANGUAGES } from "@/data/seedData";
 import { toSentenceCase, toTitleCase, autoCapitalizeFirstLetter } from "@/lib/textFormatters";
@@ -85,6 +94,134 @@ const ContractorEditProfileModal = ({
   const rawPhone = user?.user_metadata?.phone || (user as any)?.phone || (isSyntheticEmail ? user?.email?.split("@")[0] : null);
   const cleanPhone = (rawPhone || "").replace(/\D/g, "").slice(-10);
   const displayPhone = cleanPhone && cleanPhone.length === 10 ? `+91 ${cleanPhone}` : (rawPhone || null);
+
+  // Additional verified phone numbers (up to 2 alternate numbers, total 3)
+  const [additionalPhones, setAdditionalPhones] = useState<string[]>([]);
+  const [isAddingPhone, setIsAddingPhone] = useState(false);
+  const [newPhoneInput, setNewPhoneInput] = useState("");
+  const [newPhoneOtp, setNewPhoneOtp] = useState("");
+  const [isPhoneOtpSent, setIsPhoneOtpSent] = useState(false);
+  const [isSendingOtp, setIsSendingOtp] = useState(false);
+  const [isVerifyingOtp, setIsVerifyingOtp] = useState(false);
+  const [phoneTimer, setPhoneTimer] = useState(60);
+
+  // Past Projects & Experience state
+  const [contractorProfileId, setContractorProfileId] = useState<string>("");
+  const [projectExperiences, setProjectExperiences] = useState<ProjectExperience[]>([]);
+  const [isExperienceModalOpen, setIsExperienceModalOpen] = useState(false);
+  const [editingExperience, setEditingExperience] = useState<ProjectExperience | null>(null);
+
+  const loadExperiences = async (cid?: string) => {
+    const target = cid || contractorProfileId || user?.id;
+    if (!target) return;
+    try {
+      const list = await fetchContractorProjects(target, true);
+      setProjectExperiences(list);
+    } catch (err) {
+      console.warn("Could not load project experiences in edit modal:", err);
+    }
+  };
+
+  useEffect(() => {
+    let t: NodeJS.Timeout;
+    if (isPhoneOtpSent && phoneTimer > 0) {
+      t = setInterval(() => setPhoneTimer((prev) => prev - 1), 1000);
+    }
+    return () => clearInterval(t);
+  }, [isPhoneOtpSent, phoneTimer]);
+
+  const handleStartAddPhone = () => {
+    setIsAddingPhone(true);
+    setNewPhoneInput("");
+    setNewPhoneOtp("");
+    setIsPhoneOtpSent(false);
+    setPhoneTimer(60);
+  };
+
+  const handleCancelAddPhone = () => {
+    setIsAddingPhone(false);
+    setNewPhoneInput("");
+    setNewPhoneOtp("");
+    setIsPhoneOtpSent(false);
+  };
+
+  const handleSendAdditionalPhoneOtp = async () => {
+    const cleanDigits = newPhoneInput.replace(/\D/g, "").slice(-10);
+    if (cleanDigits.length !== 10) {
+      toast.error("Please enter a valid 10-digit mobile number.");
+      return;
+    }
+
+    if (cleanPhone && cleanDigits === cleanPhone) {
+      toast.error("This is already your primary mobile number.");
+      return;
+    }
+
+    if (additionalPhones.includes(cleanDigits)) {
+      toast.error("This mobile number is already added to your profile.");
+      return;
+    }
+
+    setIsSendingOtp(true);
+    try {
+      // 1. Strict duplicate check in database
+      const checkResult = await checkPhoneAlreadyExists(cleanDigits, user?.id);
+      if (checkResult.exists) {
+        setIsSendingOtp(false);
+        toast.error("This mobile number is already registered or linked to another account.");
+        return;
+      }
+
+      // 2. Send SMS OTP via Fast2SMS
+      const res = await sendOtp(cleanDigits);
+      setIsSendingOtp(false);
+      if (!res.success) {
+        toast.error(res.message || "Failed to send OTP. Please try again.");
+        return;
+      }
+
+      setIsPhoneOtpSent(true);
+      setPhoneTimer(60);
+      toast.success(`OTP sent to +91 ${cleanDigits}`);
+    } catch (err: any) {
+      setIsSendingOtp(false);
+      toast.error(err.message || "Error sending verification code.");
+    }
+  };
+
+  const handleVerifyAndAddPhone = async () => {
+    const cleanDigits = newPhoneInput.replace(/\D/g, "").slice(-10);
+    if (newPhoneOtp.trim().length !== 6) {
+      toast.error("Please enter the 6-digit OTP.");
+      return;
+    }
+
+    setIsVerifyingOtp(true);
+    try {
+      const res = verifyOtp(cleanDigits, newPhoneOtp.trim());
+      setIsVerifyingOtp(false);
+      if (!res.success) {
+        toast.error(res.message || "Invalid OTP code. Please try again.");
+        return;
+      }
+
+      const updated = [...additionalPhones, cleanDigits];
+      setAdditionalPhones(updated);
+      setIsAddingPhone(false);
+      setNewPhoneInput("");
+      setNewPhoneOtp("");
+      setIsPhoneOtpSent(false);
+      toast.success(`+91 ${cleanDigits} verified and added! Click 'Save Profile' to save.`);
+    } catch (err: any) {
+      setIsVerifyingOtp(false);
+      toast.error(err.message || "Verification failed.");
+    }
+  };
+
+  const handleRemoveAdditionalPhone = (phoneToRemove: string) => {
+    setAdditionalPhones((prev) => prev.filter((p) => p !== phoneToRemove));
+    toast.info(`Removed +91 ${phoneToRemove}. Click 'Save Profile' to save changes.`);
+  };
 
   // Fetch and populate profile data on open
   useEffect(() => {
@@ -222,6 +359,24 @@ const ContractorEditProfileModal = ({
             portfolio_images: portfolioUrls,
           });
           setBannerUrl(effectiveBanner && effectiveBanner !== "/contr_1.png" && effectiveBanner !== "white" ? effectiveBanner : "/screww-default-banner.svg");
+
+          const rawAdditional = Array.isArray(refContacts?.additional_phones)
+            ? refContacts.additional_phones
+            : (Array.isArray(localBackup?.reference_contacts?.additional_phones) ? localBackup.reference_contacts.additional_phones : []);
+
+          const loadedAdditional: string[] = rawAdditional
+            .map((p: any) => String(p).replace(/\D/g, "").slice(-10))
+            .filter((p: string) => p.length === 10 && (!cleanPhone || p !== cleanPhone));
+
+          setAdditionalPhones(Array.from(new Set<string>(loadedAdditional)).slice(0, 2));
+          setIsAddingPhone(false);
+          setNewPhoneInput("");
+          setNewPhoneOtp("");
+          setIsPhoneOtpSent(false);
+
+          const resolvedContractorId = contractorRecord?.id || user.id;
+          setContractorProfileId(resolvedContractorId);
+          loadExperiences(resolvedContractorId);
         }
       } catch (err) {
         console.warn("ContractorEditProfileModal: Error loading profile", err);
@@ -232,8 +387,14 @@ const ContractorEditProfileModal = ({
 
     fetchCurrentProfile();
 
+    const handleExperienceChange = () => {
+      loadExperiences();
+    };
+    window.addEventListener(PROJECT_EXPERIENCE_UPDATED_EVENT, handleExperienceChange);
+
     return () => {
       isMounted = false;
+      window.removeEventListener(PROJECT_EXPERIENCE_UPDATED_EVENT, handleExperienceChange);
     };
   }, [isOpen, user]);
 
@@ -558,12 +719,16 @@ const ContractorEditProfileModal = ({
     setIsSaving(true);
     try {
       // 1. Update core profiles
+      const profileUpdates: any = {
+        avatar_url: profileData.avatar_url,
+        full_name: cleanBusinessName,
+      };
+      if (!cleanPhone) {
+        profileUpdates.phone = null;
+      }
       await supabase
         .from("profiles")
-        .update({
-          avatar_url: profileData.avatar_url,
-          full_name: cleanBusinessName,
-        })
+        .update(profileUpdates)
         .eq("id", user.id);
 
       // 2. Fetch existing reference_contacts to preserve custom fields
@@ -603,6 +768,8 @@ const ContractorEditProfileModal = ({
         pricing_rates: profileData.pricing_rates || [],
         portfolio_images: profileData.portfolio_images,
         languages: profileData.languages || [],
+        phone: cleanPhone || null,
+        additional_phones: additionalPhones,
       };
 
       const updateData: any = {
@@ -710,23 +877,171 @@ const ContractorEditProfileModal = ({
         ) : (
           <div className="grid gap-6 py-4 max-h-[70vh] overflow-y-auto pr-2">
             <div className="space-y-3">
-              {/* Linked Phone Number (Read-Only) */}
-              <div className="p-3.5 sm:p-4 rounded-2xl bg-neutral-50/80 border border-neutral-200/80 space-y-2">
+              {/* Contact Phone Numbers (Primary + Up to 2 Additional Verified Numbers) */}
+              <div className="p-3.5 sm:p-4 rounded-2xl bg-neutral-50/80 border border-neutral-200/80 space-y-3">
                 <div className="flex items-center justify-between">
                   <Label className="font-bold text-xs flex items-center gap-1.5 text-neutral-800">
-                    <Phone className="h-4 w-4 text-neutral-700" /> Verified Mobile Number
+                    <Phone className="h-4 w-4 text-neutral-700" /> Contact Phone Numbers
                   </Label>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-neutral-200/70 text-neutral-800 border border-neutral-300 flex items-center gap-1">
-                    <CheckCircle2 className="h-3 w-3 text-neutral-800" />
-                    {displayPhone ? "Verified" : "Not given"}
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-neutral-200/70 text-neutral-800 border border-neutral-300">
+                    {displayPhone ? 1 + additionalPhones.length : additionalPhones.length} of 3 Linked
                   </span>
                 </div>
-                <div className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border border-neutral-200 text-xs font-semibold text-neutral-900 shadow-2xs">
-                  <Phone className="h-4 w-4 text-neutral-400 shrink-0" />
-                  <span>{displayPhone || "No mobile number provided"}</span>
+
+                {/* Primary Phone */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-neutral-600 px-0.5">
+                    <span>Primary Account Number</span>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1">
+                      <CheckCircle2 className="h-3 w-3" /> {displayPhone ? "Verified" : "Not given"}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border border-neutral-200 text-xs font-semibold text-neutral-900 shadow-2xs">
+                    <Phone className="h-4 w-4 text-neutral-400 shrink-0" />
+                    <span>{displayPhone || "No primary mobile number provided"}</span>
+                  </div>
                 </div>
+
+                {/* Additional Linked Numbers */}
+                {additionalPhones.map((pNum, idx) => (
+                  <div key={pNum} className="space-y-1.5 pt-1">
+                    <div className="flex items-center justify-between text-[11px] font-semibold text-neutral-600 px-0.5">
+                      <span>Alternate Number #{idx + 1}</span>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1">
+                        <CheckCircle2 className="h-3 w-3" /> Verified
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl bg-white border border-neutral-200 text-xs font-semibold text-neutral-900 shadow-2xs">
+                      <div className="flex items-center gap-2">
+                        <Phone className="h-4 w-4 text-neutral-400 shrink-0" />
+                        <span>+91 {pNum.slice(0, 5)} {pNum.slice(5)}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveAdditionalPhone(pNum)}
+                        className="p-1 rounded-md text-neutral-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                        title="Remove this alternate number"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+
+                {/* Inline Add / Verify Form */}
+                {isAddingPhone ? (
+                  <div className="p-3 rounded-xl bg-white border border-neutral-300 space-y-2.5 mt-2 animate-in fade-in">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-neutral-800">Link New Phone Number</span>
+                      <button
+                        type="button"
+                        onClick={handleCancelAddPhone}
+                        className="text-neutral-400 hover:text-neutral-700 p-0.5 rounded cursor-pointer"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+
+                    {!isPhoneOtpSent ? (
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-semibold text-neutral-500 bg-neutral-100 px-2 py-2 rounded-lg border border-neutral-200 shrink-0">
+                            +91
+                          </span>
+                          <Input
+                            type="tel"
+                            maxLength={10}
+                            placeholder="Enter 10-digit mobile number"
+                            value={newPhoneInput}
+                            onChange={(e) => setNewPhoneInput(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                            className="h-9 text-xs rounded-xl"
+                          />
+                        </div>
+                        <div className="flex items-center justify-end gap-2 pt-1">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={handleCancelAddPhone}
+                            className="h-8 text-xs font-semibold rounded-lg"
+                          >
+                            Cancel
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={newPhoneInput.length !== 10 || isSendingOtp}
+                            onClick={handleSendAdditionalPhoneOtp}
+                            className="h-8 text-xs font-bold rounded-lg bg-black hover:bg-neutral-800 text-white cursor-pointer"
+                          >
+                            {isSendingOtp ? (
+                              <>
+                                <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
+                                Sending OTP...
+                              </>
+                            ) : (
+                              "Send OTP"
+                            )}
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <p className="text-[11px] text-neutral-600">
+                          Enter 6-digit verification code sent to <strong>+91 {newPhoneInput}</strong>
+                        </p>
+                        <Input
+                          type="text"
+                          maxLength={6}
+                          placeholder="6-digit OTP"
+                          value={newPhoneOtp}
+                          onChange={(e) => setNewPhoneOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                          className="h-9 text-center font-mono tracking-widest text-sm rounded-xl font-bold"
+                        />
+                        <div className="flex items-center justify-between pt-1">
+                          <button
+                            type="button"
+                            disabled={phoneTimer > 0 || isSendingOtp}
+                            onClick={handleSendAdditionalPhoneOtp}
+                            className="text-[11px] font-semibold text-neutral-600 hover:text-black disabled:opacity-50 cursor-pointer"
+                          >
+                            {phoneTimer > 0 ? `Resend in ${phoneTimer}s` : "Resend OTP"}
+                          </button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={newPhoneOtp.length !== 6 || isVerifyingOtp}
+                            onClick={handleVerifyAndAddPhone}
+                            className="h-8 text-xs font-bold rounded-lg bg-black hover:bg-neutral-800 text-white cursor-pointer"
+                          >
+                            {isVerifyingOtp ? (
+                              <>
+                                <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
+                                Verifying...
+                              </>
+                            ) : (
+                              "Verify & Add"
+                            )}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  additionalPhones.length < 2 && (
+                    <button
+                      type="button"
+                      onClick={handleStartAddPhone}
+                      className="w-full mt-2 py-2 px-3 rounded-xl border border-dashed border-neutral-300 hover:border-neutral-800 hover:bg-white text-xs font-semibold text-neutral-700 hover:text-black flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Add Alternate Phone Number ({additionalPhones.length}/2)
+                    </button>
+                  )
+                )}
+
                 <p className="text-[10px] text-neutral-400">
-                  Phone number is permanently linked to your contractor account and cannot be modified.
+                  Homeowners and clients can reach your business on any of your verified phone numbers.
                 </p>
               </div>
 
@@ -1284,66 +1599,125 @@ const ContractorEditProfileModal = ({
                 </button>
               </div>
 
-              {/* Work Portfolio */}
-              <div className="space-y-3">
+              {/* Past Projects & Experience Section */}
+              <div className="space-y-3 pt-4 border-t">
                 <div className="flex items-center justify-between">
-                  <Label>Work Portfolio (Gallery)</Label>
-                  <label
-                    htmlFor="portfolioUpload"
-                    className={`text-xs font-bold text-primary flex items-center gap-1 cursor-pointer hover:underline ${isUploadingPortfolio ? 'opacity-50 pointer-events-none' : ''}`}
+                  <div>
+                    <Label className="text-sm font-bold flex items-center gap-1.5 text-neutral-900">
+                      <Briefcase className="h-4 w-4 text-primary" /> Past Projects & Experience
+                    </Label>
+                    <p className="text-[11px] text-muted-foreground">
+                      Showcase your previous projects and professional milestones in a chronological timeline.
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setEditingExperience(null);
+                      setIsExperienceModalOpen(true);
+                    }}
+                    className="text-xs font-bold gap-1 border-neutral-300 text-neutral-800 hover:bg-neutral-100 shrink-0 shadow-2xs"
                   >
-                    <Plus className="h-3 w-3" /> Add Photos
-                  </label>
-                  <input
-                    type="file"
-                    id="portfolioUpload"
-                    accept="image/*"
-                    multiple
-                    className="hidden"
-                    onChange={handlePortfolioUpload}
-                    disabled={isUploadingPortfolio}
-                  />
+                    <Plus className="h-3.5 w-3.5" /> Add Project
+                  </Button>
                 </div>
 
-                {isUploadingPortfolio && (
-                  <div className="flex items-center gap-2 text-xs font-medium text-primary animate-pulse py-2">
-                    <Loader2 className="h-3 w-3 animate-spin" /> Uploading project photos...
+                {projectExperiences.length === 0 ? (
+                  <div className="p-4 rounded-xl border border-dashed border-neutral-200 bg-neutral-50/50 text-center space-y-1.5">
+                    <p className="text-xs font-medium text-neutral-600">No project experience added yet</p>
+                    <p className="text-[11px] text-neutral-400">
+                      Add previous builds, renovations, or interior projects to build trust with homeowners.
+                    </p>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setEditingExperience(null);
+                        setIsExperienceModalOpen(true);
+                      }}
+                      className="text-xs font-bold text-neutral-900 hover:bg-neutral-100 gap-1 mt-1"
+                    >
+                      <Plus className="h-3 w-3" /> Add Project
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+                    {projectExperiences.map((proj) => (
+                      <div
+                        key={proj.id}
+                        className="p-3.5 rounded-xl border border-neutral-200 bg-white hover:bg-neutral-50/80 transition-all flex items-start justify-between gap-3 shadow-2xs"
+                      >
+                        <div className="space-y-1 min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs font-bold text-neutral-900 truncate">
+                              {proj.project_title}
+                            </span>
+                            {proj.is_ongoing && (
+                              <span className="text-[9px] font-bold text-emerald-800 bg-emerald-100 px-1.5 py-0.5 rounded-full">
+                                Ongoing
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-neutral-500">
+                            <span className="font-medium text-neutral-700">{proj.project_type}</span>
+                            <span>&bull;</span>
+                            <span>
+                              {formatProjectDateRange(
+                                proj.start_month,
+                                proj.start_year,
+                                proj.end_month,
+                                proj.end_year,
+                                proj.is_ongoing
+                              )}
+                            </span>
+                            {proj.project_location && (
+                              <>
+                                <span>&bull;</span>
+                                <span className="truncate">{proj.project_location}</span>
+                              </>
+                            )}
+                          </div>
+                          {proj.project_images && proj.project_images.length > 0 && (
+                            <p className="text-[10px] text-neutral-400 font-medium">
+                              📷 {proj.project_images.length} {proj.project_images.length === 1 ? "photo" : "photos"} attached
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingExperience(proj);
+                              setIsExperienceModalOpen(true);
+                            }}
+                            className="p-1.5 rounded-lg text-neutral-500 hover:text-neutral-900 hover:bg-neutral-100 transition-colors"
+                            title="Edit project"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (window.confirm(`Delete "${proj.project_title}" from your timeline?`)) {
+                                await deleteContractorProject(proj.id, contractorProfileId || user?.id || "");
+                                loadExperiences();
+                                toast.success("Project removed");
+                              }
+                            }}
+                            className="p-1.5 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                            title="Delete project"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 )}
-
-                <div className="grid grid-cols-3 gap-2 mt-2">
-                  {profileData.portfolio_images.map((img, idx) => (
-                    <div key={idx} className="relative group aspect-square rounded-lg overflow-hidden border">
-                      <img src={img} alt={`Work ${idx}`} className="h-full w-full object-cover" />
-
-                      <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
-                        <label
-                          htmlFor={`replace-img-${idx}`}
-                          className="bg-white hover:bg-gray-100 text-gray-900 rounded-lg p-1.5 cursor-pointer transition-colors shadow-sm"
-                          title="Replace Photo"
-                        >
-                          <Upload className="h-4 w-4" />
-                        </label>
-                        <input
-                          type="file"
-                          id={`replace-img-${idx}`}
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) => handleReplacePortfolioImage(idx, e)}
-                        />
-
-                        <button
-                          type="button"
-                          onClick={() => handleRemovePortfolioImage(idx)}
-                          className="bg-red-500 hover:bg-red-600 text-white rounded-lg p-1.5 transition-colors shadow-sm"
-                          title="Delete Photo"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
               </div>
           </div>
         )}
@@ -1368,6 +1742,21 @@ const ContractorEditProfileModal = ({
         onCropSave={handleCroppedAvatarSave}
         title="Edit Profile Photo"
         description="Crop and adjust your contractor profile photo"
+      />
+
+      {/* Project Experience Modal */}
+      <ProjectExperienceModal
+        isOpen={isExperienceModalOpen}
+        onClose={() => {
+          setIsExperienceModalOpen(false);
+          setEditingExperience(null);
+        }}
+        contractorId={contractorProfileId || user?.id || ""}
+        userId={user?.id}
+        initialData={editingExperience}
+        onSaveSuccess={() => {
+          loadExperiences();
+        }}
       />
     </Dialog>
   );

@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { useAuth, type UserRole, isValidUUID } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { sendOtp, verifyOtp } from "@/services/otpService";
+import { checkPhoneAlreadyExists, findUserByAnyPhone } from "@/services/phoneVerificationService";
 import { validatePasswordStrength } from "@/pages/Auth";
 import PasswordStrengthMeter from "@/components/PasswordStrengthMeter";
 import { Phone, Mail, Lock, User, ArrowRight, CheckCircle2, ShieldCheck, KeyRound, AlertTriangle, Eye, EyeOff, Sparkles, Home } from "lucide-react";
@@ -82,6 +83,34 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     return () => clearInterval(interval);
   }, [view, otpTimer]);
 
+  // Prevent page behind from scrolling while popup is open
+  useEffect(() => {
+    if (isOpen) {
+      const prevBodyOverflow = document.body.style.overflow;
+      const prevHtmlOverflow = document.documentElement.style.overflow;
+      document.body.style.overflow = "hidden";
+      document.documentElement.style.overflow = "hidden";
+      document.body.classList.add("modal-open-scroll-lock");
+      document.documentElement.classList.add("modal-open-scroll-lock");
+
+      const handleTouchMove = (e: TouchEvent) => {
+        if ((e.target as HTMLElement)?.closest("[role='dialog']")) {
+          return;
+        }
+        e.preventDefault();
+      };
+      document.addEventListener("touchmove", handleTouchMove, { passive: false });
+
+      return () => {
+        document.body.style.overflow = prevBodyOverflow;
+        document.documentElement.style.overflow = prevHtmlOverflow;
+        document.body.classList.remove("modal-open-scroll-lock");
+        document.documentElement.classList.remove("modal-open-scroll-lock");
+        document.removeEventListener("touchmove", handleTouchMove);
+      };
+    }
+  }, [isOpen]);
+
   const handleClose = () => {
     setErrorMsg(null);
     onClose();
@@ -96,9 +125,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     e.preventDefault();
     setErrorMsg(null);
 
-    const cleanInput = mobilePhone.trim();
-    if (!cleanInput) {
-      toast.error("Please enter your mobile number or email.");
+    const cleanDigits = mobilePhone.replace(/\D/g, "").slice(-10);
+    if (cleanDigits.length !== 10) {
+      toast.error("Please enter a valid 10-digit mobile number.");
       return;
     }
     if (!password) {
@@ -107,30 +136,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
 
     setIsLoading(true);
-    let targetEmail = cleanInput;
+    let targetEmail = "";
 
-    if (!cleanInput.includes("@")) {
-      const cleanDigits = cleanInput.replace(/\D/g, "").slice(-10);
-      try {
-        const { data: matchedProfiles } = await supabase
-          .from("profiles")
-          .select("id, email, phone")
-          .or(`phone.eq.${cleanDigits},phone.eq.+91${cleanDigits}`)
-          .limit(1);
-
-        if (!matchedProfiles || matchedProfiles.length === 0) {
-          setIsLoading(false);
-          setErrorMsg(`No account found with +91 ${cleanDigits}. Please sign up.`);
-          return;
-        }
-
-        const matchedProfile = matchedProfiles[0];
-        targetEmail = matchedProfile?.email && !matchedProfile.email.endsWith("@screww.in")
-          ? matchedProfile.email
-          : `${cleanDigits}@screww.in`;
-      } catch (err) {
-        console.error("Error checking mobile:", err);
+    try {
+      const foundUser = await findUserByAnyPhone(cleanDigits);
+      if (!foundUser || !foundUser.email) {
+        setIsLoading(false);
+        setErrorMsg(`No account found with +91 ${cleanDigits}. Please sign up.`);
+        return;
       }
+
+      targetEmail = foundUser.email;
+    } catch (err) {
+      console.error("Error checking mobile:", err);
     }
 
     const { error } = await signIn(targetEmail, password);
@@ -185,16 +203,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setIsLoading(true);
 
       try {
-        // Check if phone already registered in profiles
-        const { data: existing } = await supabase
-          .from("profiles")
-          .select("id")
-          .or(`phone.eq.${cleanPhone},phone.eq.+91${cleanPhone},email.eq.${cleanPhone}@screww.in`)
-          .limit(1);
-
-        if (existing && existing.length > 0) {
+        // Check if phone already registered in profiles or linked to any contractor profile
+        const phoneCheck = await checkPhoneAlreadyExists(cleanPhone);
+        if (phoneCheck.exists) {
           setIsLoading(false);
-          setErrorMsg("An account with this mobile number already exists. Please log in.");
+          setErrorMsg("An account with this mobile number already exists or is linked to an account. Please log in.");
           return;
         }
 
@@ -355,6 +368,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           } as any, { onConflict: "user_id" });
           localStorage.setItem(`screww_onboarding_completed_${userId}`, "false");
           localStorage.setItem(`screww_verified_phone_${userId}`, cleanPhone);
+          localStorage.removeItem("screww_last_signup_phone");
         }
 
         const customUser = {
@@ -369,10 +383,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setIsLoading(false);
         toast.success("Account created successfully!");
         handleClose();
-        if (selectedRole === "contractor") {
+        if (onSuccess) {
+          onSuccess();
+        } else if (selectedRole === "contractor") {
           navigate("/onboarding");
-        } else {
-          onSuccess?.();
         }
       } else {
         const cleanEmail = email.trim().toLowerCase();
@@ -425,10 +439,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setIsLoading(false);
         toast.success("Account created successfully!");
         handleClose();
-        if (selectedRole === "contractor") {
+        if (onSuccess) {
+          onSuccess();
+        } else if (selectedRole === "contractor") {
           navigate("/onboarding");
-        } else {
-          onSuccess?.();
         }
       }
     } catch (err: any) {
@@ -458,39 +472,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </DialogDescription>
         </div>
 
-        <div className="p-6 pt-4">
-          {/* Top Toggle: Sign In vs Sign Up */}
-          <div className="grid grid-cols-2 bg-gray-100 p-1 rounded-xl mb-4 text-xs font-semibold">
-            <button
-              type="button"
-              onClick={() => {
-                setErrorMsg(null);
-                setView("login-password");
-              }}
-              className={`py-1.5 rounded-lg text-center transition-all cursor-pointer ${
-                !view.startsWith("signup")
-                  ? "bg-white text-gray-900 shadow-xs font-bold"
-                  : "text-gray-500 hover:text-gray-900"
-              }`}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setErrorMsg(null);
-                setView("signup-details");
-              }}
-              className={`py-1.5 rounded-lg text-center transition-all cursor-pointer ${
-                view.startsWith("signup")
-                  ? "bg-white text-gray-900 shadow-xs font-bold"
-                  : "text-gray-500 hover:text-gray-900"
-              }`}
-            >
-              Sign Up
-            </button>
-          </div>
-
+        <div className="p-6 pt-5">
           {/* Clean Inline Error Alert */}
           {errorMsg && (
             <div className="p-3 mb-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-start gap-2">
@@ -532,17 +514,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <form onSubmit={handlePasswordLogin} className="space-y-4">
               <div className="space-y-1.5">
                 <Label htmlFor="modalPasswordIdentifier" className="text-xs font-semibold text-gray-700">
-                  Mobile Number or Email <span className="text-red-500">*</span>
+                  Mobile Number <span className="text-red-500">*</span>
                 </Label>
                 <div className="relative">
-                  <User className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
+                  <Phone className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
                   <Input
                     id="modalPasswordIdentifier"
-                    placeholder="Mobile or email"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
+                    placeholder="10-digit mobile number"
                     className="pl-10 h-10 text-sm border-gray-200 rounded-xl focus-visible:ring-black"
                     value={mobilePhone}
                     onChange={(e) => {
-                      setMobilePhone(e.target.value);
+                      setMobilePhone(e.target.value.replace(/\D/g, "").slice(0, 10));
                       setErrorMsg(null);
                     }}
                     required
@@ -598,6 +583,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 {isLoading ? "Signing in..." : "Sign In"}
                 <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
+
+              <div className="pt-2 text-center text-xs text-gray-500">
+                Not registered yet?{" "}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorMsg(null);
+                    setView("signup-details");
+                  }}
+                  className="font-bold text-black hover:underline cursor-pointer"
+                >
+                  Sign Up
+                </button>
+              </div>
             </form>
           )}
 
@@ -655,89 +654,35 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
               </div>
 
-              {/* Method Toggle: Mobile SMS vs Email */}
               <div className="space-y-1.5">
-                <Label className="text-xs font-semibold text-gray-700">Sign Up Using</Label>
-                <div className="flex bg-gray-100 p-1 rounded-xl text-xs font-semibold border border-gray-200">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSignupMethod("phone");
-                      setErrorMsg(null);
-                    }}
-                    className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                      signupMethod === "phone"
-                        ? "bg-white text-gray-900 shadow-xs font-bold"
-                        : "text-gray-500 hover:text-gray-900"
-                    }`}
-                  >
-                    <Phone className="h-3.5 w-3.5" /> Mobile Number
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSignupMethod("email");
-                      setErrorMsg(null);
-                    }}
-                    className={`flex-1 py-1.5 rounded-lg flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                      signupMethod === "email"
-                        ? "bg-white text-gray-900 shadow-xs font-bold"
-                        : "text-gray-500 hover:text-gray-900"
-                    }`}
-                  >
-                    <Mail className="h-3.5 w-3.5" /> Email Address
-                  </button>
-                </div>
-              </div>
-
-              {signupMethod === "phone" ? (
-                <div className="space-y-1.5">
-                  <Label htmlFor="modalSignupPhone" className="text-xs font-semibold text-gray-700">
-                    Mobile Number <span className="text-red-500">*</span>
-                  </Label>
-                  <div className="flex gap-2">
-                    <span className="h-10 px-3 bg-gray-100 rounded-xl flex items-center text-xs font-semibold text-gray-600 border border-gray-200">
-                      +91
-                    </span>
-                    <div className="relative flex-1">
-                      <Phone className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
-                      <Input
-                        id="modalSignupPhone"
-                        type="tel"
-                        placeholder="10-digit mobile"
-                        className="pl-10 h-10 text-sm border-gray-200 rounded-xl focus-visible:ring-black"
-                        value={mobilePhone}
-                        onChange={(e) => {
-                          setMobilePhone(e.target.value.replace(/\D/g, "").slice(0, 10));
-                          setErrorMsg(null);
-                        }}
-                        required
-                      />
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-1.5">
-                  <Label htmlFor="modalSignupEmail" className="text-xs font-semibold text-gray-700">
-                    Email Address <span className="text-red-500">*</span>
-                  </Label>
-                  <div className="relative">
-                    <Mail className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
+                <Label htmlFor="modalSignupPhone" className="text-xs font-semibold text-gray-700">
+                  Mobile Number <span className="text-red-500">*</span>
+                </Label>
+                <div className="flex gap-2">
+                  <span className="h-10 px-3 bg-gray-100 rounded-xl flex items-center text-xs font-semibold text-gray-600 border border-gray-200">
+                    +91
+                  </span>
+                  <div className="relative flex-1">
+                    <Phone className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
                     <Input
-                      id="modalSignupEmail"
-                      type="email"
-                      placeholder="Enter your email"
+                      id="modalSignupPhone"
+                      type="tel"
+                      placeholder="10-digit mobile"
                       className="pl-10 h-10 text-sm border-gray-200 rounded-xl focus-visible:ring-black"
-                      value={email}
+                      value={mobilePhone}
                       onChange={(e) => {
-                        setEmail(e.target.value);
+                        setMobilePhone(e.target.value.replace(/\D/g, "").slice(0, 10));
                         setErrorMsg(null);
                       }}
+                      maxLength={10}
                       required
                     />
                   </div>
                 </div>
-              )}
+                <p className="text-[11px] text-gray-500 leading-tight">
+                  We will send a 6-digit verification code via SMS to this number.
+                </p>
+              </div>
 
               <Button
                 type="submit"
@@ -753,6 +698,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 {isLoading ? "Sending Code..." : "Continue"}
                 <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
+
+              <div className="pt-2 text-center text-xs text-gray-500">
+                Already registered?{" "}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorMsg(null);
+                    setView("login-password");
+                  }}
+                  className="font-bold text-black hover:underline cursor-pointer"
+                >
+                  Sign In
+                </button>
+              </div>
             </form>
           )}
 

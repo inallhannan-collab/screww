@@ -14,6 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { trades } from "@/data/seedData";
 import PasswordStrengthMeter from "@/components/PasswordStrengthMeter";
 import { sendOtp, verifyOtp } from "@/services/otpService";
+import { checkPhoneAlreadyExists, findUserByAnyPhone } from "@/services/phoneVerificationService";
 import { Phone, KeyRound } from "lucide-react";
 import { normalizeCategoryToEnum } from "@/lib/tradeBanners";
 import SignupTermsView from "@/components/SignupTermsView";
@@ -228,64 +229,33 @@ const Auth = () => {
     setNotRegisteredError(null);
     setPasswordError(null);
 
-    let targetEmail = loginIdentifier.trim();
-    if (!targetEmail) {
+    const rawInput = loginIdentifier.trim();
+    if (!rawInput) {
       setIsLoading(false);
-      toast.error("Please enter your mobile number or email.");
+      toast.error("Please enter your 10-digit mobile number.");
       return;
     }
 
-    // If entered value is an email
-    if (targetEmail.includes("@")) {
-      targetEmail = targetEmail.toLowerCase().trim();
-      try {
-        const { data: matchedProfiles } = await supabase
-          .from("profiles")
-          .select("id, email")
-          .ilike("email", targetEmail)
-          .limit(1);
+    const cleanDigits = rawInput.replace(/\D/g, "").slice(-10);
+    if (cleanDigits.length !== 10) {
+      setIsLoading(false);
+      toast.error("Please enter a valid 10-digit mobile number.");
+      return;
+    }
 
-        if (!matchedProfiles || matchedProfiles.length === 0) {
-          setIsLoading(false);
-          setNotRegisteredError(`No account registered with ${targetEmail}. Please sign up to create your SCREWW account.`);
-          return;
-        }
-      } catch (err) {
-        console.error("Error checking registered email:", err);
-      }
-    } else {
-      // If entered value is a mobile number
-      const cleanDigits = targetEmail.replace(/\D/g, "").slice(-10);
-      if (cleanDigits.length !== 10) {
+    let targetEmail = "";
+    // Check profiles or linked contractor phones for registered user
+    try {
+      const foundUser = await findUserByAnyPhone(cleanDigits);
+      if (!foundUser || !foundUser.email) {
         setIsLoading(false);
-        toast.error("Please enter a valid 10-digit mobile number or email address.");
+        setNotRegisteredError(`No account registered with +91 ${cleanDigits}. Please sign up to create your SCREWW account.`);
         return;
       }
 
-      // Check profiles for registered user
-      try {
-        const { data: matchedProfiles } = await supabase
-          .from("profiles")
-          .select("id, email, phone, full_name")
-          .or(`phone.eq.${cleanDigits},phone.eq.+91${cleanDigits}`)
-          .order("created_at", { ascending: false })
-          .limit(1);
-
-        if (!matchedProfiles || matchedProfiles.length === 0) {
-          setIsLoading(false);
-          setNotRegisteredError(`No account registered with +91 ${cleanDigits}. Please sign up to create your SCREWW account.`);
-          return;
-        }
-
-        const matchedProfile = matchedProfiles[0];
-        if (matchedProfile?.email && !matchedProfile.email.endsWith("@screww.in")) {
-          targetEmail = matchedProfile.email;
-        } else {
-          targetEmail = `${cleanDigits}@screww.in`;
-        }
-      } catch (err) {
-        console.error("Error checking registered mobile:", err);
-      }
+      targetEmail = foundUser.email;
+    } catch (err) {
+      console.error("Error checking registered mobile:", err);
     }
 
     const { error, role: resolvedRole } = await signIn(targetEmail, loginPassword);
@@ -334,14 +304,9 @@ const Auth = () => {
 
   const handleOpenForgotPassword = () => {
     const val = loginIdentifier.trim();
-    if (val.includes("@")) {
-      setForgotPasswordIdentifier(val);
-      setForgotPasswordMethod("email");
-    } else {
-      const digits = val.replace(/\D/g, "").slice(-10);
-      setForgotPasswordIdentifier(digits);
-      setForgotPasswordMethod("phone");
-    }
+    const digits = val.replace(/\D/g, "").slice(-10);
+    setForgotPasswordIdentifier(digits);
+    setForgotPasswordMethod("phone");
     setForgotPasswordOtp("");
     setVisibleOtp("");
     setForgotPasswordError(null);
@@ -506,18 +471,13 @@ const Auth = () => {
         return;
       }
 
-      // Check if phone is already registered in profiles
+      // Check if phone is already registered in profiles or linked to any contractor profile
       try {
-        const { data: existingProfiles } = await supabase
-          .from("profiles")
-          .select("id")
-          .or(`phone.eq.${cleanPhone},phone.eq.+91${cleanPhone},email.eq.${cleanPhone}@screww.in`)
-          .limit(1);
-
-        if (existingProfiles && existingProfiles.length > 0) {
+        const phoneCheck = await checkPhoneAlreadyExists(cleanPhone);
+        if (phoneCheck.exists) {
           setIsLoading(false);
           setAccountExistsError(true);
-          toast.error("An account with this mobile number already exists. Please log in.");
+          toast.error("An account with this mobile number already exists or is linked to an account. Please log in.");
           return;
         }
       } catch (err) {
@@ -1142,17 +1102,19 @@ const Auth = () => {
 
                 <form onSubmit={handleLogin} className="space-y-4">
                   <div className="space-y-2">
-                    <Label htmlFor="loginIdentifier">Mobile Number or Email</Label>
+                    <Label htmlFor="loginIdentifier">Mobile Number</Label>
                     <div className="relative">
-                      <User className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+                      <Phone className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
                       <Input
                         id="loginIdentifier"
-                        type="text"
-                        placeholder="Enter 10-digit mobile or email"
+                        type="tel"
+                        inputMode="numeric"
+                        maxLength={10}
+                        placeholder="Enter 10-digit mobile number"
                         className="pl-10"
                         value={loginIdentifier}
                         onChange={(e) => {
-                          setLoginIdentifier(e.target.value);
+                          setLoginIdentifier(e.target.value.replace(/\D/g, "").slice(0, 10));
                           if (notRegisteredError) setNotRegisteredError(null);
                           if (passwordError) setPasswordError(null);
                         }}
@@ -1341,85 +1303,29 @@ const Auth = () => {
                       </div>
                     </div>
 
-                    {/* Method Toggle: Mobile SMS vs Email */}
                     <div className="space-y-2">
-                      <Label className="text-xs font-semibold text-muted-foreground">Sign Up Using</Label>
-                      <div className="flex bg-muted/60 p-1 rounded-xl text-xs font-semibold border border-border/50">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSignupMethod("phone");
-                            setAccountExistsError(false);
-                          }}
-                          className={`flex-1 py-2 rounded-lg flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                            signupMethod === "phone"
-                              ? "bg-background text-foreground shadow-xs font-bold"
-                              : "text-muted-foreground hover:text-foreground"
-                          }`}
-                        >
-                          <Phone className="h-3.5 w-3.5" /> Mobile Number
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSignupMethod("email");
-                            setAccountExistsError(false);
-                          }}
-                          className={`flex-1 py-2 rounded-lg flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                            signupMethod === "email"
-                              ? "bg-background text-foreground shadow-xs font-bold"
-                              : "text-muted-foreground hover:text-foreground"
-                          }`}
-                        >
-                          <Mail className="h-3.5 w-3.5" /> Email Address
-                        </button>
-                      </div>
-                    </div>
-
-                    {signupMethod === "phone" ? (
-                      <div className="space-y-2">
-                        <Label htmlFor="signupPhone">Mobile Number <span className="text-red-500 font-bold">*</span></Label>
-                        <div className="flex gap-2">
-                          <span className="h-10 px-3 bg-muted rounded-md flex items-center text-sm font-semibold text-gray-600 border border-input">+91</span>
-                          <div className="relative flex-1">
-                            <Phone className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-                            <Input
-                              id="signupPhone"
-                              type="tel"
-                              placeholder="Enter mobile number"
-                              className="pl-10"
-                              value={signupPhone}
-                              onChange={(e) => {
-                                setSignupPhone(e.target.value.replace(/\D/g, "").slice(0, 10));
-                                setAccountExistsError(false);
-                              }}
-                              required
-                            />
-                          </div>
-                        </div>
-                        <p className="text-[11px] text-muted-foreground">We'll send a 6-digit verification code via SMS to this mobile number.</p>
-                      </div>
-                    ) : (
-                      <div className="space-y-2">
-                        <Label htmlFor="signupEmail">Email Address <span className="text-red-500 font-bold">*</span></Label>
-                        <div className="relative">
-                          <Mail className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+                      <Label htmlFor="signupPhone">Mobile Number <span className="text-red-500 font-bold">*</span></Label>
+                      <div className="flex gap-2">
+                        <span className="h-10 px-3 bg-muted rounded-md flex items-center text-sm font-semibold text-gray-600 border border-input">+91</span>
+                        <div className="relative flex-1">
+                          <Phone className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
                           <Input
-                            id="signupEmail"
-                            type="email"
-                            placeholder="Enter your email address"
+                            id="signupPhone"
+                            type="tel"
+                            placeholder="Enter 10-digit mobile number"
                             className="pl-10"
-                            value={email}
+                            value={signupPhone}
                             onChange={(e) => {
-                              setEmail(e.target.value);
+                              setSignupPhone(e.target.value.replace(/\D/g, "").slice(0, 10));
                               setAccountExistsError(false);
                             }}
+                            maxLength={10}
                             required
                           />
                         </div>
-                        <p className="text-[11px] text-muted-foreground">We'll send a 6-digit verification code to this email address.</p>
                       </div>
-                    )}
+                      <p className="text-[11px] text-muted-foreground">We'll send a 6-digit verification code via SMS to this mobile number.</p>
+                    </div>
                   </div>
 
                   {/* Terms and Conditions Acceptance Prompt with Underlined Clickable Link */}
@@ -1752,34 +1658,8 @@ const Auth = () => {
                     Forgot Password
                   </h2>
                   <p className="text-muted-foreground mt-1 text-sm">
-                    Enter your registered mobile number or email to receive a reset OTP
+                    Enter your registered 10-digit mobile number to receive a verification OTP
                   </p>
-                </div>
-
-                {/* Method Toggle: Mobile SMS vs Email */}
-                <div className="flex bg-muted/60 p-1 rounded-xl mb-5 text-xs font-semibold border border-border/50">
-                  <button
-                    type="button"
-                    onClick={() => { setForgotPasswordMethod("phone"); setForgotPasswordIdentifier(""); setForgotPasswordError(null); }}
-                    className={`flex-1 py-2 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
-                      forgotPasswordMethod === "phone"
-                        ? "bg-background text-foreground shadow-xs font-bold"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    <Phone className="h-3.5 w-3.5" /> Mobile Number
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { setForgotPasswordMethod("email"); setForgotPasswordIdentifier(""); setForgotPasswordError(null); }}
-                    className={`flex-1 py-2 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
-                      forgotPasswordMethod === "email"
-                        ? "bg-background text-foreground shadow-xs font-bold"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    <Mail className="h-3.5 w-3.5" /> Email Address
-                  </button>
                 </div>
 
                 {forgotPasswordError && (

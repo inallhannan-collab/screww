@@ -155,7 +155,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
               : modalTab === "new"
               ? "Contact Support"
               : modalTab === "history"
-              ? "Help"
+              ? "My Support Requests"
               : "Help Desk"}
           </DialogTitle>
           {submittedTicket && (
@@ -220,7 +220,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                 }}
                 className="flex-1 text-xs font-semibold h-10 rounded-xl"
               >
-                View Help & Tickets
+                View My Support Requests
               </Button>
               <Button
                 onClick={handleReset}
@@ -251,7 +251,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
             >
               <span className="font-bold text-sm text-foreground group-hover:text-black flex items-center gap-2.5">
                 <Clock className="h-4 w-4 text-neutral-700 group-hover:text-black" />
-                <span>Help</span>
+                <span>My Support Requests</span>
                 {myTickets.length > 0 && (
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-black text-white">
                     {myTickets.length}

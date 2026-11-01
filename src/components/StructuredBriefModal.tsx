@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { MapPin, Calendar, IndianRupee, FileText, Send, Sparkles, Loader2, FolderKanban, AlertCircle } from "lucide-react";
+import { MapPin, Calendar, IndianRupee, FileText, Send, Loader2, FolderKanban, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth, isValidUUID } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
@@ -293,7 +293,12 @@ const StructuredBriefModal = ({
     const matchedBudget = mapBudget(proj.budget_range);
     const matchedTimeline = mapTimeline(proj.urgency);
     const matchedPincode = proj.pincode || extractPincode(proj.description || "") || "";
-    const matchedNotes = proj.description || "";
+    // Clean notes from previous internal tags or visibility lines
+    const rawNotes = proj.description || "";
+    const matchedNotes = rawNotes
+      .replace(/^[•\-]?\s*Visibility:[^\n]*\n?/gim, "")
+      .replace(/<!--[\s\S]*?-->/g, "")
+      .trim();
 
     setBrief({
       projectType: matchedType,
@@ -371,10 +376,50 @@ const StructuredBriefModal = ({
       const customerDisplayName = activeUser?.user_metadata?.full_name || (!isSynthetic && activeUser?.email ? activeUser.email.split("@")[0] : "Homeowner");
 
       if (recipientType === "contractor") {
+        // Resolve contractor profile ID and target user ID BEFORE inserting
+        let contractorTargetUserId = recipientId;
+        let contractorProfileId = recipientId;
+        try {
+          const { data: prof } = await supabase
+            .from("contractor_profiles")
+            .select("id, user_id")
+            .or(`id.eq.${recipientId},user_id.eq.${recipientId}`)
+            .maybeSingle();
+          if (prof?.user_id) contractorTargetUserId = prof.user_id;
+          if (prof?.id) contractorProfileId = prof.id;
+        } catch (resolveErr) {
+          console.warn("Could not resolve contractor profiles:", resolveErr);
+        }
+
+        // Ensure homeowner row exists in profiles to satisfy FK constraint project_requests_homeowner_id_fkey
+        if (effectiveUserId && isValidUUID(effectiveUserId)) {
+          try {
+            const { data: pCheck } = await supabase
+              .from("profiles")
+              .select("id")
+              .eq("id", effectiveUserId)
+              .maybeSingle();
+
+            if (!pCheck) {
+              await supabase.from("profiles").upsert(
+                {
+                  id: effectiveUserId,
+                  full_name: customerDisplayName,
+                  email: realEmail,
+                  phone: activeUser?.user_metadata?.phone || (activeUser as any)?.phone || null,
+                },
+                { onConflict: "id" }
+              );
+            }
+          } catch (syncErr) {
+            console.warn("Homeowner profiles record sync note:", syncErr);
+          }
+        }
+
         let insertedReq: any = null;
         try {
           const { error, data } = await supabase.from("project_requests").insert({
-            contractor_id: recipientId,
+            contractor_id: contractorProfileId,
             homeowner_id: effectiveUserId,
             title: briefTitle,
             description: briefSummary,
@@ -393,18 +438,8 @@ const StructuredBriefModal = ({
           console.warn("Supabase project_requests insert fallback:", dbErr);
         }
 
-        // Resolve contractor user_id and notify contractor of the new brief request
+        // Notify contractor of the new brief request
         try {
-          let contractorTargetUserId = recipientId;
-          let contractorProfileId = recipientId;
-          const { data: prof } = await supabase
-            .from("contractor_profiles")
-            .select("id, user_id")
-            .or(`id.eq.${recipientId},user_id.eq.${recipientId}`)
-            .maybeSingle();
-          if (prof?.user_id) contractorTargetUserId = prof.user_id;
-          if (prof?.id) contractorProfileId = prof.id;
-
           const targetIds = Array.from(new Set([contractorTargetUserId, contractorProfileId, recipientId].filter(Boolean)));
 
           // 1. Dispatch real-time in-app notification to contractor
@@ -418,7 +453,7 @@ const StructuredBriefModal = ({
               requestId: insertedReq?.id,
               projectTitle: briefTitle,
               homeownerId: effectiveUserId,
-              contractorId: recipientId,
+              contractorId: contractorProfileId,
               contractorProfileId,
               customerName: customerDisplayName,
               customerPhone: activeUser?.user_metadata?.phone || (activeUser as any)?.phone || null,
@@ -583,15 +618,15 @@ const StructuredBriefModal = ({
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-[500px] rounded-3xl p-0 overflow-hidden border-none shadow-2xl gap-0 flex flex-col [&>button]:text-white [&>button]:bg-white/20 hover:[&>button]:bg-white/35 [&>button]:rounded-full [&>button]:w-8 [&>button]:h-8 [&>button]:flex [&>button]:items-center [&>button]:justify-center [&>button]:opacity-100 [&>button]:right-4 [&>button]:top-4 [&>button]:transition-colors [&>button]:border [&>button]:border-white/20 [&>button]:z-50 focus:[&>button]:ring-white">
-        <div className="bg-primary p-6 pr-14 text-primary-foreground relative">
-          <div className="flex items-center gap-2 text-xs font-bold text-accent uppercase tracking-widest mb-1.5">
-            <Sparkles className="h-4 w-4 shrink-0" /> Instant Structured Inquiry
+      <DialogContent className="sm:max-w-[500px] rounded-3xl p-0 overflow-hidden border-none shadow-2xl gap-0 flex flex-col [&>button]:text-black [&>button]:bg-white hover:[&>button]:bg-neutral-200 [&>button]:rounded-full [&>button]:w-8 [&>button]:h-8 [&>button]:flex [&>button]:items-center [&>button]:justify-center [&>button]:opacity-100 [&>button]:right-4 [&>button]:top-4 [&>button]:transition-all [&>button]:shadow-md [&>button]:border [&>button]:border-neutral-200 [&>button]:z-50 focus:[&>button]:ring-2 focus:[&>button]:ring-white [&>button>svg]:h-4.5 [&>button>svg]:w-4.5 [&>button>svg]:stroke-[2.5] cursor-pointer">
+        <div className="bg-black p-6 pr-14 text-white relative">
+          <div className="text-xs font-bold text-amber-400 uppercase tracking-widest mb-1.5">
+            Instant Structured Inquiry
           </div>
           <DialogTitle className="text-xl sm:text-2xl font-display font-extrabold text-white break-words leading-snug">
             Share Project Details with {recipientName}
           </DialogTitle>
-          <DialogDescription className="text-primary-foreground/80 text-xs mt-1.5 leading-relaxed break-words">
+          <DialogDescription className="text-white/80 text-xs mt-1.5 leading-relaxed break-words">
             Request a customized quote by selecting one of your posted projects or providing new details.
           </DialogDescription>
         </div>
@@ -721,12 +756,12 @@ const StructuredBriefModal = ({
               </SelectContent>
             </Select>
             {/* Show free-text input when Custom is selected */}
-            {brief.budget === "Custom" && (
+            {(brief.budget?.startsWith("Custom") || brief.budget === "Custom / To be discussed") && (
               <Input
                 type="text"
                 placeholder="e.g. ₹3.5 Lakhs, Negotiable, TBD..."
                 className="h-10 rounded-xl text-sm mt-2 border-border/80"
-                onChange={(e) => setBrief((prev) => ({ ...prev, budget: autoCapitalizeFirstLetter(e.target.value || "Custom") }))}
+                onChange={(e) => setBrief((prev) => ({ ...prev, budget: autoCapitalizeFirstLetter(e.target.value || "Custom / To be discussed") }))}
                 onBlur={() => setBrief((prev) => ({ ...prev, budget: toSentenceCase(prev.budget.trim()) }))}
               />
             )}

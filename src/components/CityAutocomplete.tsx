@@ -21,7 +21,7 @@ const CityAutocomplete = ({
   value,
   onChange,
   onAddCity,
-  placeholder = "Search or select city...",
+  placeholder = "Select city (Bengaluru, Delhi, Hyderabad)...",
   className = "",
   inputClassName = "",
   dropdownClassName = "",

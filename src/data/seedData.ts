@@ -56,7 +56,12 @@ export const articleCategories = [
   "Roofing", "Plumbing", "Electrical", "Interior Finishing"
 ];
 
-export { ALL_INDIAN_CITY_NAMES as indianCities } from "./indianLocations";
+// Active supported service cities
+export const indianCities: string[] = [
+  "Bengaluru",
+  "Delhi",
+  "Hyderabad",
+];
 
 export const testimonials = [];
 

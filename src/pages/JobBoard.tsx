@@ -16,7 +16,7 @@ import {
   MapPin, Clock, IndianRupee, Search,
   CheckCircle, Flame, Calendar, Phone, User, Send, Briefcase,
   Star, ChevronDown, ChevronUp, ChevronRight, CheckCircle2,
-  UploadCloud, ShieldCheck, Headphones, Crosshair, Lock, FileText, X,
+  UploadCloud, ShieldCheck, Headphones, Crosshair, Lock, Globe, FileText, X,
   ArrowLeft, ArrowRight, Loader2, KeyRound, AlertTriangle, Check, ArrowUpDown,
   Edit3, Trash2, Plus, Image as ImageIcon, Eye, Mail, ThumbsUp, MessageSquare, ExternalLink, HelpCircle
 } from "lucide-react";
@@ -26,7 +26,7 @@ import Loading from "@/components/Loading";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import SupportModal from "@/components/SupportModal";
 import ProjectBriefDetailModal from "@/components/ProjectBriefDetailModal";
-import { formatProjectBriefDescription, parseJobBrief, formatRelativeTime } from "@/lib/projectBriefParser";
+import { formatProjectBriefDescription, parseJobBrief, formatRelativeTime, getProjectVisibility } from "@/lib/projectBriefParser";
 import { createNotification } from "@/services/notificationService";
 import { toSentenceCase, toTitleCase, autoCapitalizeFirstLetter } from "@/lib/textFormatters";
 import ContractorResponsesModal from "@/components/ContractorResponsesModal";
@@ -61,9 +61,24 @@ import { lookupPincode, lookupCity, searchIndianCities, type PincodeLookupResult
 const indianStates = ALL_INDIAN_STATES;
 
 const JobBoard = () => {
-  const { user, role, openAuthModal } = useAuth();
+  const { user, role, loading, openAuthModal } = useAuth();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!loading && !user) {
+      openAuthModal({
+        initialMode: "signup",
+        title: "Join SCREWW to View Projects",
+        description: "Sign in or create an account to post construction projects, track ongoing requests, and view contractor bids.",
+        roleHint: "homeowner",
+        onSuccess: () => {
+          queryClient.invalidateQueries({ queryKey: ["all-job-posts"] });
+          queryClient.invalidateQueries({ queryKey: ["my-posted-projects"] });
+        },
+      });
+    }
+  }, [loading, user, openAuthModal, queryClient]);
 
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get("tab");
@@ -137,6 +152,19 @@ const JobBoard = () => {
   }, [viewPhotoParam, searchParams]);
 
   const switchTab = (tab: "post" | "browse" | "my-projects" | null) => {
+    if (!user && tab !== null) {
+      openAuthModal({
+        initialMode: "signup",
+        title: "Join SCREWW to Continue",
+        description: "Sign up to view and manage projects.",
+        roleHint: "homeowner",
+        onSuccess: () => {
+          setActiveTab(tab);
+          setSearchParams({ tab });
+        },
+      });
+      return;
+    }
     setActiveTab(tab);
     if (tab) {
       setSearchParams({ tab });
@@ -170,10 +198,9 @@ const JobBoard = () => {
   const [state, setState] = useState("");
   const [pincode, setPincode] = useState("");
   const [useCurrentLoc, setUseCurrentLoc] = useState(false);
+  const [projectVisibility, setProjectVisibility] = useState<"public" | "private">("public");
 
-  // Real-time Pincode resolution & all-city autocomplete
-  const [isResolvingPincode, setIsResolvingPincode] = useState(false);
-  const [pincodeResolution, setPincodeResolution] = useState<PincodeLookupResult | null>(null);
+  // City search & autocomplete dropdown
   const [citySearchQuery, setCitySearchQuery] = useState("");
   const [isCityDropdownOpen, setIsCityDropdownOpen] = useState(false);
   const cityDropdownRef = useRef<HTMLDivElement>(null);
@@ -190,56 +217,17 @@ const JobBoard = () => {
 
   const filteredIndianCities = useMemo(() => {
     const q = (citySearchQuery || city || "").trim().toLowerCase();
-
-    // If state is selected and no custom query is typed, show that state's cities first
+    const supported = ["Bengaluru", "Delhi", "Hyderabad"];
     if (!q) {
-      if (state) {
-        const stateCities = ALL_INDIAN_LOCATIONS
-          .filter((loc) => loc.state.toLowerCase() === state.toLowerCase())
-          .map((loc) => loc.city);
-        const uniqueStateCities = Array.from(new Set(stateCities));
-        const otherCities = ALL_INDIAN_CITY_NAMES.filter((c) => !uniqueStateCities.includes(c));
-        return [...uniqueStateCities, ...otherCities];
-      }
-      return ALL_INDIAN_CITY_NAMES;
+      return supported;
     }
+    return supported.filter((c) => c.toLowerCase().includes(q));
+  }, [citySearchQuery, city]);
 
-    return ALL_INDIAN_CITY_NAMES.filter((c) => c.toLowerCase().includes(q));
-  }, [citySearchQuery, city, state]);
-
-  const handlePincodeChange = async (val: string) => {
+  const handlePincodeChange = (val: string) => {
     const cleanPin = val.replace(/\D/g, "").slice(0, 6);
     setPincode(cleanPin);
     clearFieldError("pincode");
-
-    if (cleanPin.length === 6) {
-      setIsResolvingPincode(true);
-      try {
-        const result = await lookupPincode(cleanPin);
-        if (result.success) {
-          setPincodeResolution(result);
-          // Auto-fill City only if not already selected or typed
-          if (!city && result.city) {
-            setCity(result.city);
-            setCitySearchQuery(result.city);
-            clearFieldError("city");
-          }
-          // Auto-fill State only if not already selected
-          if (!state && result.state) {
-            setState(result.state);
-            clearFieldError("state");
-          }
-        } else {
-          setPincodeResolution(null);
-        }
-      } catch (e) {
-        setPincodeResolution(null);
-      } finally {
-        setIsResolvingPincode(false);
-      }
-    } else {
-      setPincodeResolution(null);
-    }
   };
 
   const handleSelectCity = (selectedCity: string) => {
@@ -275,7 +263,38 @@ const JobBoard = () => {
 
     if (!cleanMin && !cleanMax) {
       setBudgetRange("");
+      setFieldErrors((prev) => {
+        if (!prev.maxBudget) return prev;
+        const copy = { ...prev };
+        delete copy.maxBudget;
+        return copy;
+      });
+      setCurrentStepError((prev) =>
+        prev === "Maximum budget cannot be less than minimum budget" ? null : prev
+      );
       return;
+    }
+
+    const numMin = parseInt(cleanMin.replace(/[^0-9]/g, ""), 10) || 0;
+    const numMax = parseInt(cleanMax.replace(/[^0-9]/g, ""), 10) || 0;
+
+    if (numMin > 0 && numMax > 0 && numMax < numMin) {
+      setFieldErrors((prev) => ({
+        ...prev,
+        maxBudget: "Maximum budget cannot be less than minimum budget",
+      }));
+      setBudgetRange("");
+      return;
+    } else {
+      setFieldErrors((prev) => {
+        if (!prev.maxBudget) return prev;
+        const copy = { ...prev };
+        delete copy.maxBudget;
+        return copy;
+      });
+      setCurrentStepError((prev) =>
+        prev === "Maximum budget cannot be less than minimum budget" ? null : prev
+      );
     }
 
     if (cleanMin && cleanMax) {
@@ -661,6 +680,15 @@ const JobBoard = () => {
       errors.projectDescription = "Please enter a detailed Project Description *";
     }
 
+    // Validate budget range: maximum budget must not be less than minimum budget
+    if (!isBudgetSkipped) {
+      const numMin = parseInt((minBudget || "").replace(/[^0-9]/g, ""), 10) || 0;
+      const numMax = parseInt((maxBudget || "").replace(/[^0-9]/g, ""), 10) || 0;
+      if (numMin > 0 && numMax > 0 && numMax < numMin) {
+        errors.maxBudget = "Maximum budget cannot be less than minimum budget";
+      }
+    }
+
     if (Object.keys(errors).length > 0) {
       setFieldErrors((prev) => ({ ...prev, ...errors }));
       const firstError = Object.values(errors)[0];
@@ -749,6 +777,10 @@ const JobBoard = () => {
       errors.contactPhone = "Please enter a valid 10-digit Mobile Number *";
     } else if (!isOtpVerified) {
       errors.contactPhone = "Please verify your mobile number with OTP before posting *";
+    }
+
+    if (contactEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail.trim())) {
+      errors.contactEmail = "Please enter a valid email address";
     }
 
     if (Object.keys(errors).length > 0) {
@@ -1116,6 +1148,7 @@ const JobBoard = () => {
   // Fetch homeowner's posted projects
   const { data: myPostedProjects = [], isLoading: isLoadingMyProjects } = useQuery({
     queryKey: ["my-posted-projects", user?.id, verifiedPhone, contactPhone],
+    enabled: Boolean(user),
     queryFn: async () => {
       const storedIds = getStoredPostedJobIds();
       const orConditions: string[] = [];
@@ -1192,8 +1225,9 @@ const JobBoard = () => {
   const [editContactEmail, setEditContactEmail] = useState("");
   const [editAllowPhoneCalls, setEditAllowPhoneCalls] = useState(true);
   const [editShowEmail, setEditShowEmail] = useState(true);
-  // Status
+  // Status & Visibility
   const [editStatus, setEditStatus] = useState("open");
+  const [editVisibility, setEditVisibility] = useState<"public" | "private">("public");
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
   // Remove / Delete States & Handlers
@@ -1256,6 +1290,7 @@ const JobBoard = () => {
     setEditShowEmail(Boolean(meta.contactEmail && meta.contactEmail.trim() !== ""));
 
     setEditStatus(project.status || "open");
+    setEditVisibility(getProjectVisibility(project));
   };
 
   const handleEditPincodeChange = async (val: string) => {
@@ -1389,6 +1424,7 @@ const JobBoard = () => {
         contactEmail: editShowEmail ? (editContactEmail.trim() || undefined) : undefined,
         selectedServices: editSelectedServices.length > 0 ? editSelectedServices : (editTrade ? [editTrade] : undefined),
         images: editImages.length > 0 ? editImages : undefined,
+        visibility: editVisibility,
       });
 
       const updatedData: any = {
@@ -1399,17 +1435,28 @@ const JobBoard = () => {
         urgency: editStartDate ? `Start: ${editStartDate}` : (editUrgency.trim() || "Flexible"),
         description: richDescription,
         status: editStatus,
+        visibility: editVisibility,
         homeowner_name: toTitleCase(editContactName.trim()) || editingProject.homeowner_name || "Homeowner",
         homeowner_phone: editAllowPhoneCalls ? cleanPhone : "",
         updated_at: getNowIST(),
       };
 
-      const { error } = await supabase
+      let { error } = await supabase
         .from("job_posts")
         .update(updatedData)
         .eq("id", editingProject.id);
 
+      if (error && error.message?.includes("visibility")) {
+        const { visibility: _v, ...fallbackData } = updatedData;
+        const res = await supabase.from("job_posts").update(fallbackData).eq("id", editingProject.id);
+        error = res.error;
+      }
+
       if (error) throw error;
+
+      try {
+        localStorage.setItem(`screww_project_visibility_${editingProject.id}`, editVisibility);
+      } catch {}
 
       // Invalidate queries so that both homeowner list and contractor Browse Open Projects are refreshed immediately!
       await queryClient.invalidateQueries({ queryKey: ["all-job-posts"] });
@@ -1551,9 +1598,71 @@ const JobBoard = () => {
     }
   };
 
+  // Quick 1-click toggle for homeowner to switch between Public and Private
+  const toggleProjectVisibility = async (project: any) => {
+    const currentVis = getProjectVisibility(project);
+    const nextVis: "public" | "private" = currentVis === "public" ? "private" : "public";
+
+    try {
+      try {
+        localStorage.setItem(`screww_project_visibility_${project.id}`, nextVis);
+      } catch {}
+
+      const parsed = parseJobBrief(project);
+      const updatedDesc = formatProjectBriefDescription({
+        description: parsed.cleanDescription || project.description || "",
+        projectType: parsed.rawMeta?.projectType || undefined,
+        propertyType: parsed.propertyType || undefined,
+        totalArea: parsed.rawMeta?.totalArea || undefined,
+        areaUnit: parsed.rawMeta?.areaUnit || undefined,
+        floors: parsed.rawMeta?.floors || undefined,
+        bedrooms: parsed.rawMeta?.bedrooms || undefined,
+        bathrooms: parsed.rawMeta?.bathrooms || undefined,
+        startDate: parsed.rawMeta?.startDate || undefined,
+        completionDate: parsed.rawMeta?.completionDate || undefined,
+        fullAddress: parsed.rawMeta?.fullAddress || undefined,
+        city: project.city || parsed.rawMeta?.city || undefined,
+        state: parsed.rawMeta?.state || undefined,
+        pincode: parsed.rawMeta?.pincode || undefined,
+        budgetRange: project.budget_range || undefined,
+        contactEmail: parsed.contactEmail || undefined,
+        selectedServices: parsed.services || undefined,
+        images: parsed.images || undefined,
+        visibility: nextVis,
+      });
+
+      const updatePayload: any = {
+        description: updatedDesc,
+        visibility: nextVis,
+        updated_at: getNowIST(),
+      };
+
+      let { error } = await supabase.from("job_posts").update(updatePayload).eq("id", project.id);
+      if (error && error.message?.includes("visibility")) {
+        delete updatePayload.visibility;
+        const res = await supabase.from("job_posts").update(updatePayload).eq("id", project.id);
+        error = res.error;
+      }
+      if (error) throw error;
+
+      await queryClient.invalidateQueries({ queryKey: ["my-posted-projects"] });
+      await queryClient.invalidateQueries({ queryKey: ["all-job-posts"] });
+
+      toast.success(
+        nextVis === "public"
+          ? "Project is now Public! Verified contractors can view and submit quotes on Browse Projects."
+          : "Project is now Private! It is hidden from Browse Projects and only shared on direct quote requests."
+      );
+    } catch (err: any) {
+      console.warn("Could not toggle visibility:", err);
+      toast.error("Failed to update project visibility: " + (err.message || "Unknown error"));
+    }
+  };
+
   // Fetch open projects for browsing
   const { data: allProjects, isLoading: isLoadingAll } = useQuery({
     queryKey: ["all-job-posts"],
+    enabled: Boolean(user),
     queryFn: async () => {
       const { data, error } = await supabase
         .from("job_posts")
@@ -1566,15 +1675,10 @@ const JobBoard = () => {
     },
   });
 
-  // Distinct cities from open projects for city filter & sorting
+  // Distinct cities from open public projects for city filter & sorting (strictly Bengaluru, Delhi, Hyderabad)
   const availableCities = useMemo(() => {
-    const set = new Set<string>();
-    (allProjects || []).forEach((j: any) => {
-      const c = (j.city || "").trim();
-      if (c) set.add(c);
-    });
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [allProjects]);
+    return ["Bengaluru", "Delhi", "Hyderabad"];
+  }, []);
 
   const toggleServiceChip = (service: string) => {
     setSelectedServices((prev) => {
@@ -1677,6 +1781,7 @@ const JobBoard = () => {
         contactEmail: contactEmail || undefined,
         selectedServices: selectedServices.length > 0 ? selectedServices : undefined,
         images: uploadedImageUrls.length > 0 ? uploadedImageUrls : undefined,
+        visibility: projectVisibility,
       });
 
       const newPost: any = {
@@ -1687,13 +1792,19 @@ const JobBoard = () => {
         budget_range: budgetRange,
         urgency: startDate ? `Start: ${startDate}` : "Flexible",
         post_type: "contractor",
+        visibility: projectVisibility,
         homeowner_name: toTitleCase(contactName.trim()) || activeUser?.user_metadata?.full_name || "Homeowner",
         homeowner_phone: allowPhoneCalls ? (contactPhone || "") : "",
         homeowner_id: effectiveUserId,
         status: "open",
       };
 
-      const { data, error } = await supabase.from("job_posts").insert([newPost]).select().single();
+      let insertRes = await supabase.from("job_posts").insert([newPost]).select().single();
+      if (insertRes.error && insertRes.error.message?.includes("visibility")) {
+        const { visibility: _v, ...fallbackPost } = newPost;
+        insertRes = await supabase.from("job_posts").insert([fallbackPost]).select().single();
+      }
+      const { data, error } = insertRes;
 
       if (error) {
         if (error.message?.includes("violates row-level security policy")) {
@@ -1704,62 +1815,70 @@ const JobBoard = () => {
 
       if (data?.id) {
         addStoredPostedJobId(data.id);
+        try {
+          localStorage.setItem(`screww_project_visibility_${data.id}`, projectVisibility);
+        } catch {}
       }
 
-      // 1. Notify the homeowner that their project is posted and now live
+      // 1. Notify the homeowner that their project is posted
       if (effectiveUserId) {
         createNotification({
           userId: effectiveUserId,
           type: "general",
           title: "Project Posted Successfully",
-          message: `Your project "${newPost.title}" is now live on Screww. Local verified contractors have been alerted to review your specifications and submit quotes.`,
+          message: projectVisibility === "private"
+            ? `Your project "${newPost.title}" has been saved privately. You can share this project directly when requesting quotes from contractors.`
+            : `Your project "${newPost.title}" is now live on Screww. Local verified contractors have been alerted to review your specifications and submit quotes.`,
           link: "/projects?tab=my-projects",
           data: {
             jobId: data?.id,
             projectTitle: newPost.title,
+            visibility: projectVisibility,
             target_user_id: effectiveUserId,
           },
         }).catch(console.warn);
       }
 
-      // 2. Notify matching trade contractors that a new project has arrived
-      try {
-        const { data: matchedContractors } = await supabase
-          .from("contractor_profiles")
-          .select("id, user_id, category, areas_served")
-          .limit(25);
+      // 2. Notify matching trade contractors only if project is Public
+      if (projectVisibility === "public") {
+        try {
+          const { data: matchedContractors } = await supabase
+            .from("contractor_profiles")
+            .select("id, user_id, category, areas_served")
+            .limit(25);
 
-        if (matchedContractors && matchedContractors.length > 0) {
-          const targetTrades = (newPost.trade_needed || "").toLowerCase();
-          const targetCity = (city || "").toLowerCase();
+          if (matchedContractors && matchedContractors.length > 0) {
+            const targetTrades = (newPost.trade_needed || "").toLowerCase();
+            const targetCity = (city || "").toLowerCase();
 
-          for (const contr of matchedContractors) {
-            const cUserId = contr.user_id;
-            if (cUserId && cUserId !== effectiveUserId) {
-              const matchesTrade = !contr.category || targetTrades.includes(contr.category.toLowerCase());
-              const matchesCity = !targetCity || !contr.areas_served || (Array.isArray(contr.areas_served) && contr.areas_served.some((a: string) => a.toLowerCase().includes(targetCity)));
+            for (const contr of matchedContractors) {
+              const cUserId = contr.user_id;
+              if (cUserId && cUserId !== effectiveUserId) {
+                const matchesTrade = !contr.category || targetTrades.includes(contr.category.toLowerCase());
+                const matchesCity = !targetCity || !contr.areas_served || (Array.isArray(contr.areas_served) && contr.areas_served.some((a: string) => a.toLowerCase().includes(targetCity)));
 
-              if (matchesTrade || matchesCity) {
-                createNotification({
-                  userId: cUserId,
-                  type: "new_request",
-                  title: `New Project Arrived: "${newPost.title}"`,
-                  message: `A new ${newPost.trade_needed || "construction"} project has arrived in ${city || "your area"}. View details to review the requirements and express interest.`,
-                  link: "/projects?tab=browse",
-                  data: {
-                    jobId: data?.id,
-                    projectTitle: newPost.title,
-                    trade: newPost.trade_needed,
-                    city: newPost.city,
-                    target_user_id: cUserId,
-                  },
-                }).catch(console.warn);
+                if (matchesTrade || matchesCity) {
+                  createNotification({
+                    userId: cUserId,
+                    type: "new_request",
+                    title: `New Project Arrived: "${newPost.title}"`,
+                    message: `A new ${newPost.trade_needed || "construction"} project has arrived in ${city || "your area"}. View details to review the requirements and express interest.`,
+                    link: "/projects?tab=browse",
+                    data: {
+                      jobId: data?.id,
+                      projectTitle: newPost.title,
+                      trade: newPost.trade_needed,
+                      city: newPost.city,
+                      target_user_id: cUserId,
+                    },
+                  }).catch(console.warn);
+                }
               }
             }
           }
+        } catch (contrNotifErr) {
+          console.warn("Could not notify matching contractors:", contrNotifErr);
         }
-      } catch (contrNotifErr) {
-        console.warn("Could not notify matching contractors:", contrNotifErr);
       }
 
       queryClient.invalidateQueries({ queryKey: ["all-job-posts"] });
@@ -1861,14 +1980,6 @@ const JobBoard = () => {
           localStorage.setItem(key, JSON.stringify(filtered));
         } catch (e) {}
 
-        // Decrement interested_count
-        try {
-          await supabase
-            .from("job_posts")
-            .update({ interested_count: Math.max(0, (targetJob?.interested_count || 1) - 1) })
-            .eq("id", jobId);
-        } catch (e) {}
-
         await supabase
           .from("job_interests")
           .delete()
@@ -1954,14 +2065,6 @@ const JobBoard = () => {
           localStorage.setItem(key, JSON.stringify(filtered));
         } catch (e) {}
 
-        // Update interested_count in database
-        try {
-          await supabase
-            .from("job_posts")
-            .update({ interested_count: (targetJob?.interested_count || 0) + 1 })
-            .eq("id", jobId);
-        } catch (e) {}
-
         try {
           window.dispatchEvent(new CustomEvent("screww:notification_updated"));
         } catch (e) {}
@@ -1992,6 +2095,11 @@ const JobBoard = () => {
 
     return (allProjects || [])
       .filter((job) => {
+        // Exclude private projects from Browse Open Projects
+        if (getProjectVisibility(job) === "private") {
+          return false;
+        }
+
         const matchesTrade = filterTrade === "All Trades" || (() => {
           const target = filterTrade.toLowerCase();
           const jobTrade = (job.trade_needed || "").toLowerCase();
@@ -2128,6 +2236,62 @@ const JobBoard = () => {
     }
   }, [totalPages, currentPage]);
 
+  if (loading) {
+    return (
+      <Layout>
+        <div className="min-h-[60vh] flex flex-col items-center justify-center p-6">
+          <Loading message="Loading projects..." />
+        </div>
+      </Layout>
+    );
+  }
+
+  if (!user) {
+    return (
+      <Layout>
+        <div className="min-h-[70vh] flex items-center justify-center px-4 py-12">
+          <div className="max-w-md w-full bg-white border border-neutral-200 rounded-2xl p-8 text-center shadow-lg">
+            <div className="w-16 h-16 bg-neutral-100 rounded-2xl flex items-center justify-center mx-auto mb-5 border border-neutral-200 shadow-xs">
+              <Lock className="w-8 h-8 text-neutral-800" />
+            </div>
+            <h2 className="text-xl sm:text-2xl font-bold text-neutral-900 mb-2">
+              Sign in to View Projects
+            </h2>
+            <p className="text-sm text-neutral-600 mb-6 leading-relaxed">
+              Browse verified construction projects, request competitive quotes, or post your own project requirements by joining the SCREWW network.
+            </p>
+            <div className="flex flex-col sm:flex-row gap-3 justify-center">
+              <Button
+                onClick={() =>
+                  openAuthModal({
+                    initialMode: "signup",
+                    title: "Join SCREWW to View Projects",
+                    description: "Sign in or create an account to post construction projects, track ongoing requests, and view contractor bids.",
+                    roleHint: "homeowner",
+                    onSuccess: () => {
+                      queryClient.invalidateQueries({ queryKey: ["all-job-posts"] });
+                      queryClient.invalidateQueries({ queryKey: ["my-posted-projects"] });
+                    },
+                  })
+                }
+                className="bg-black hover:bg-neutral-800 text-white font-semibold py-2.5 px-6 rounded-xl shadow-xs"
+              >
+                Sign In / Join SCREWW
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => navigate("/")}
+                className="border-neutral-300 text-neutral-700 hover:bg-neutral-50 rounded-xl"
+              >
+                Return to Home
+              </Button>
+            </div>
+          </div>
+        </div>
+      </Layout>
+    );
+  }
+
   return (
     <Layout>
       {/* ── Hero Banner (Reference: 18.png) ── */}
@@ -2182,7 +2346,7 @@ const JobBoard = () => {
       </section>
 
       {/* ── Main Body ── */}
-      <div className="bg-[#f8f9fa] flex-1 flex flex-col py-4 sm:py-6 w-full">
+      <div className="bg-white flex-1 flex flex-col py-4 sm:py-6 w-full">
         <div className="container flex-1 flex flex-col w-full">
           {/* Top Homeowner Navigation: Two Distinct Boxes Beside Each Other (Shown only on the initial selection screen) */}
           {!isContractor && !isSuccess && activeTab === null && (
@@ -2317,8 +2481,8 @@ const JobBoard = () => {
                   onClick={() => {
                     if (!user) {
                       openAuthModal({
-                        title: "Sign in to View Posted Projects",
-                        initialMode: "login",
+                        title: "Join SCREWW to View Posted Projects",
+                        initialMode: "signup",
                         roleHint: "homeowner",
                         onSuccess: () => {
                           setActiveTab("my-projects");
@@ -2488,6 +2652,7 @@ const JobBoard = () => {
                       setCompletionDate("");
                       setBudgetRange("");
                       setUploadedFiles([]);
+                      setProjectVisibility("public");
                       setCurrentStep(1);
                     }}
                     variant="outline"
@@ -2531,7 +2696,7 @@ const JobBoard = () => {
                     <SelectTrigger className="w-full sm:w-48 text-xs sm:text-base font-semibold h-11 rounded-lg bg-white border-gray-200 shadow-2xs hover:border-gray-300">
                       <SelectValue placeholder="All Trades" />
                     </SelectTrigger>
-                    <SelectContent className="max-h-60 z-[100]">
+                    <SelectContent className="max-h-60">
                       <SelectItem value="All Trades" className="text-sm sm:text-base font-bold text-muted-foreground">
                         All Trades (Any)
                       </SelectItem>
@@ -2551,7 +2716,7 @@ const JobBoard = () => {
                         <SelectValue placeholder="All Locations" />
                       </div>
                     </SelectTrigger>
-                    <SelectContent className="max-h-60 z-[100]">
+                    <SelectContent className="max-h-60">
                       <SelectItem value="all" className="text-sm sm:text-base font-bold text-muted-foreground">
                         All Locations
                       </SelectItem>
@@ -2576,7 +2741,7 @@ const JobBoard = () => {
                         <SelectValue placeholder="Sort projects" />
                       </div>
                     </SelectTrigger>
-                    <SelectContent className="max-h-72 z-[100]">
+                    <SelectContent className="max-h-72">
                       <SelectItem value="latest" className="text-sm sm:text-base font-medium">
                         Latest (Newest First)
                       </SelectItem>
@@ -2837,8 +3002,8 @@ const JobBoard = () => {
                   type="button"
                   onClick={() => {
                     openAuthModal({
-                      title: "Sign in to View Posted Projects",
-                      initialMode: "login",
+                      title: "Join SCREWW to View Posted Projects",
+                      initialMode: "signup",
                       roleHint: "homeowner",
                       onSuccess: () => {
                         setActiveTab("my-projects");
@@ -2948,8 +3113,11 @@ const JobBoard = () => {
                     const cleanDescriptionText = parsed.cleanDescription || project.description || "";
                     const imagesList = parsed.images && parsed.images.length > 0 ? parsed.images : [];
 
+                    const isPrivate = getProjectVisibility(project) === "private";
+
                     // Collect only fields that have actual content filled by the user
                     const filledFields: { label: string; value: string }[] = [];
+
                     if (tradeText) filledFields.push({ label: "Required Trades", value: tradeText });
                     if (projectTypeText) filledFields.push({ label: "Project Type", value: projectTypeText.replace(/-/g, " ") });
                     if (propertyTypeText && propertyTypeText.toLowerCase() !== projectTypeText.toLowerCase()) {
@@ -2998,10 +3166,20 @@ const JobBoard = () => {
                           className="w-full text-left p-4 sm:p-5 flex items-center justify-between gap-4 hover:bg-gray-50/80 transition-colors cursor-pointer group focus:outline-none"
                           aria-expanded={isExpanded}
                         >
-                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1 flex-wrap">
                             <h3 className="font-display font-bold text-base sm:text-lg text-gray-900 group-hover:text-black transition-colors truncate">
                               {project.title}
                             </h3>
+                            <span
+                              className={`inline-flex items-center gap-1 text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded border shrink-0 ${
+                                isPrivate
+                                  ? "text-neutral-700 bg-neutral-100 border-neutral-300"
+                                  : "text-emerald-700 bg-emerald-50 border-emerald-200"
+                              }`}
+                            >
+                              {isPrivate ? <Lock className="h-2.5 w-2.5" /> : <Globe className="h-2.5 w-2.5" />}
+                              {isPrivate ? "Private" : "Public"}
+                            </span>
                             {isUpdated && (
                               <span className="text-[10px] uppercase font-bold tracking-wider text-neutral-700 bg-neutral-100 px-2 py-0.5 rounded border border-neutral-200 shrink-0">
                                 Updated
@@ -3108,6 +3286,25 @@ const JobBoard = () => {
                                   className="text-xs font-semibold gap-1.5 rounded-lg h-9 border-gray-300 hover:bg-gray-50 text-gray-800"
                                 >
                                   <Edit3 className="h-3.5 w-3.5 text-gray-600" /> Edit Project
+                                </Button>
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => toggleProjectVisibility(project)}
+                                  className="text-xs font-semibold gap-1.5 rounded-lg h-9 border-gray-300 hover:bg-gray-50 text-gray-800"
+                                  title={isPrivate ? "Make project public so contractors can find it on Browse Projects" : "Make project private (direct quote requests only)"}
+                                >
+                                  {isPrivate ? (
+                                    <>
+                                      <Globe className="h-3.5 w-3.5 text-emerald-600" />
+                                      <span>Make Public</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Lock className="h-3.5 w-3.5 text-neutral-600" />
+                                      <span>Make Private</span>
+                                    </>
+                                  )}
                                 </Button>
                               </div>
 
@@ -3310,6 +3507,15 @@ const JobBoard = () => {
                                 setMinBudget("");
                                 setMaxBudget("");
                                 setBudgetRange("");
+                                setFieldErrors((prev) => {
+                                  if (!prev.maxBudget) return prev;
+                                  const copy = { ...prev };
+                                  delete copy.maxBudget;
+                                  return copy;
+                                });
+                                setCurrentStepError((prev) =>
+                                  prev === "Maximum budget cannot be less than minimum budget" ? null : prev
+                                );
                               }
                             }}
                             className={`text-xs font-semibold px-3 py-1.5 rounded-lg border transition-all ${
@@ -3358,9 +3564,19 @@ const JobBoard = () => {
                                       setIsBudgetSkipped(false);
                                       updateBudget(minBudget, val);
                                     }}
-                                    className="pl-7 h-11 text-sm bg-white border-gray-300 rounded-lg font-medium"
+                                    className={`pl-7 h-11 text-sm bg-white rounded-lg font-medium ${
+                                      fieldErrors.maxBudget
+                                        ? "border-red-500 bg-red-50/20 focus-visible:ring-red-400"
+                                        : "border-gray-300"
+                                    }`}
                                   />
                                 </div>
+                                {fieldErrors.maxBudget && (
+                                  <p className="text-xs text-red-600 font-semibold mt-1 flex items-center gap-1 animate-in fade-in">
+                                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-600" />
+                                    {fieldErrors.maxBudget}
+                                  </p>
+                                )}
                               </div>
                             </div>
 
@@ -3484,6 +3700,118 @@ const JobBoard = () => {
                         </div>
                       </div>
 
+                      {/* Project Visibility Selector (Public vs Private) */}
+                      <div className="space-y-2.5 pt-2 border-t border-gray-100">
+                        <div>
+                          <Label className="text-sm font-semibold text-gray-800 block">
+                            Project Visibility <span className="text-red-500">*</span>
+                          </Label>
+                          <p className="text-xs text-muted-foreground mt-0.5">
+                            Decide whether your project is open on the public job board or restricted to direct quote requests.
+                          </p>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                          {/* Option 1: Public */}
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => setProjectVisibility("public")}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                setProjectVisibility("public");
+                              }
+                            }}
+                            className={`p-4 rounded-xl border text-left cursor-pointer transition-all flex flex-col justify-between ${
+                              projectVisibility === "public"
+                                ? "border-black bg-neutral-50/80 ring-1 ring-black shadow-xs"
+                                : "border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50/40"
+                            }`}
+                          >
+                            <div>
+                              <div className="flex items-center justify-between gap-2 mb-2">
+                                <div className="flex items-center gap-2">
+                                  <div className="h-8 w-8 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0">
+                                    <Globe className="h-4 w-4 text-emerald-600" />
+                                  </div>
+                                  <span className="font-bold text-sm text-gray-900">Public Project</span>
+                                </div>
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                                  Recommended
+                                </span>
+                              </div>
+                              <p className="text-xs text-gray-600 leading-relaxed">
+                                Visible to verified contractors on Browse Projects and local feeds. Best for fast and competitive responses.
+                              </p>
+                            </div>
+                            <div className="pt-3 mt-2 border-t border-gray-100/80 flex items-center justify-between">
+                              <span className="text-[11px] font-medium text-gray-500">
+                                {projectVisibility === "public" ? "Active selection" : "Select public"}
+                              </span>
+                              <div
+                                className={`h-4 w-4 rounded-full border flex items-center justify-center transition-colors ${
+                                  projectVisibility === "public"
+                                    ? "bg-black border-black text-white"
+                                    : "border-gray-300 bg-white"
+                                }`}
+                              >
+                                {projectVisibility === "public" && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Option 2: Private */}
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => setProjectVisibility("private")}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                setProjectVisibility("private");
+                              }
+                            }}
+                            className={`p-4 rounded-xl border text-left cursor-pointer transition-all flex flex-col justify-between ${
+                              projectVisibility === "private"
+                                ? "border-black bg-neutral-50/80 ring-1 ring-black shadow-xs"
+                                : "border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50/40"
+                            }`}
+                          >
+                            <div>
+                              <div className="flex items-center justify-between gap-2 mb-2">
+                                <div className="flex items-center gap-2">
+                                  <div className="h-8 w-8 rounded-lg bg-neutral-100 border border-neutral-200 flex items-center justify-center shrink-0">
+                                    <Lock className="h-4 w-4 text-neutral-700" />
+                                  </div>
+                                  <span className="font-bold text-sm text-gray-900">Private Project</span>
+                                </div>
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-neutral-700 bg-neutral-100 px-2 py-0.5 rounded border border-neutral-200">
+                                  Direct Quotes
+                                </span>
+                              </div>
+                              <p className="text-xs text-gray-600 leading-relaxed">
+                                Hidden from Browse Projects. Only shared when you directly request quotes or chat with specific contractors.
+                              </p>
+                            </div>
+                            <div className="pt-3 mt-2 border-t border-gray-100/80 flex items-center justify-between">
+                              <span className="text-[11px] font-medium text-gray-500">
+                                {projectVisibility === "private" ? "Active selection" : "Select private"}
+                              </span>
+                              <div
+                                className={`h-4 w-4 rounded-full border flex items-center justify-center transition-colors ${
+                                  projectVisibility === "private"
+                                    ? "bg-black border-black text-white"
+                                    : "border-gray-300 bg-white"
+                                }`}
+                              >
+                                {projectVisibility === "private" && <Check className="h-2.5 w-2.5 stroke-[3]" />}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
                       {/* Step 1 Actions */}
                       <div className="flex items-center justify-between gap-3 pt-4 border-t border-gray-100">
                         <Button
@@ -3553,12 +3881,12 @@ const JobBoard = () => {
                         <div className="space-y-2 relative" ref={cityDropdownRef}>
                           <Label className="text-sm font-semibold text-gray-800 flex items-center justify-between">
                             <span>City <span className="text-red-500">*</span></span>
-                            <span className="text-2xs text-gray-400 font-normal">All 350+ Cities</span>
+                            <span className="text-2xs text-gray-400 font-normal">Bengaluru, Delhi, Hyderabad</span>
                           </Label>
                           <div className="relative">
                             <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400 pointer-events-none" />
                             <Input
-                              placeholder="Type or search city (e.g. Visakhapatnam...)"
+                              placeholder="Type or select city (Bengaluru, Delhi, Hyderabad)"
                               value={city}
                               onChange={(e) => {
                                 const val = e.target.value;
@@ -3666,15 +3994,10 @@ const JobBoard = () => {
                           )}
                         </div>
 
-                        {/* Pincode Field with Real-time Auto-Resolution */}
+                        {/* Pincode Field */}
                         <div className="space-y-2">
-                          <Label className="text-sm font-semibold text-gray-800 flex items-center justify-between">
-                            <span>Pincode <span className="text-red-500">*</span></span>
-                            {isResolvingPincode && (
-                              <span className="text-2xs text-neutral-700 font-semibold flex items-center gap-1">
-                                <Loader2 className="h-3 w-3 animate-spin" /> Verifying pin...
-                              </span>
-                            )}
+                          <Label className="text-sm font-semibold text-gray-800">
+                            Pincode <span className="text-red-500">*</span>
                           </Label>
                           <div className="relative">
                             <Input
@@ -4049,39 +4372,28 @@ const JobBoard = () => {
                             )}
                           </div>
 
-                          {/* Email Field - Locked & Read-only */}
+                          {/* Email Field - Editable */}
                           <div className="space-y-2">
-                            <div className="flex items-center justify-between">
-                              <Label className="text-sm font-semibold text-gray-800 flex items-center gap-1.5">
-                                Email (Optional)
-                                {Boolean(contactEmail) && <span title="Locked to your account"><Lock className="h-3.5 w-3.5 text-gray-400" /></span>}
-                              </Label>
-                              {Boolean(contactEmail) && (
-                                <span className="text-xs text-gray-500 font-medium">
-                                  Linked Account
-                                </span>
-                              )}
-                            </div>
+                            <Label className="text-sm font-semibold text-gray-800">
+                              Email (Optional)
+                            </Label>
                             <Input
                               type="email"
-                              placeholder={contactEmail ? "Account email" : "No email linked"}
+                              placeholder="e.g. yourname@example.com"
                               value={contactEmail}
-                              readOnly={Boolean(contactEmail)}
                               onChange={(e) => {
-                                if (!contactEmail) {
-                                  setContactEmail(e.target.value);
-                                }
+                                setContactEmail(e.target.value);
+                                clearFieldError("contactEmail");
                               }}
                               className={`h-11 text-sm rounded-lg ${
-                                contactEmail 
-                                  ? "bg-gray-100 text-gray-800 border-gray-200 cursor-not-allowed select-none focus-visible:ring-0" 
+                                fieldErrors.contactEmail
+                                  ? "border-red-500 bg-red-50/20 focus-visible:ring-red-400"
                                   : "border-gray-300"
                               }`}
-                              title={contactEmail ? "Email is locked to your account and cannot be modified." : undefined}
                             />
-                            {Boolean(contactEmail) && (
-                              <p className="text-xs text-gray-400 flex items-center gap-1">
-                                <Lock className="h-3 w-3" /> Locked to your account email.
+                            {fieldErrors.contactEmail && (
+                              <p className="text-xs text-red-600 font-semibold mt-1">
+                                {fieldErrors.contactEmail}
                               </p>
                             )}
                           </div>
@@ -4298,11 +4610,6 @@ const JobBoard = () => {
                       </div>
 
                       <div>
-                        <p className="font-bold text-sm text-gray-900">Verified Professionals</p>
-                        <p className="hidden md:block text-xs sm:text-sm text-gray-600 mt-0.5">Only verified and experienced contractors will contact you</p>
-                      </div>
-
-                      <div>
                         <p className="font-bold text-sm text-gray-900">Save Time & Effort</p>
                         <p className="hidden md:block text-xs sm:text-sm text-gray-600 mt-0.5">Let contractors come to you, save time in searching</p>
                       </div>
@@ -4401,7 +4708,7 @@ const JobBoard = () => {
                         }}
                         className="w-full text-xs font-bold h-9 gap-2 border-gray-300 text-black hover:bg-neutral-100 transition-colors justify-start px-3"
                       >
-                        <Clock className="h-3.5 w-3.5" /> Help
+                        <Clock className="h-3.5 w-3.5" /> My Support Requests
                       </Button>
                     </div>
                   )}
@@ -4474,7 +4781,7 @@ const JobBoard = () => {
                   />
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <Label className="text-xs font-bold text-gray-700 mb-1 block">Project Type *</Label>
                     <Select value={editProjectType} onValueChange={(val) => setEditProjectType(val)}>
@@ -4498,9 +4805,22 @@ const JobBoard = () => {
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="open">Open (Visible on Browse Open Projects)</SelectItem>
-                        <SelectItem value="paused">Paused / In Review (Hidden from Contractors)</SelectItem>
+                        <SelectItem value="open">Open</SelectItem>
+                        <SelectItem value="paused">Paused / In Review</SelectItem>
                         <SelectItem value="completed">Completed</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div>
+                    <Label className="text-xs font-bold text-gray-700 mb-1 block">Visibility</Label>
+                    <Select value={editVisibility} onValueChange={(val: "public" | "private") => setEditVisibility(val)}>
+                      <SelectTrigger className="text-xs border-gray-300 h-10 bg-white">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="public">Public (Open Board)</SelectItem>
+                        <SelectItem value="private">Private (Direct Quotes Only)</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
@@ -4572,12 +4892,18 @@ const JobBoard = () => {
 
                   <div>
                     <Label className="text-xs font-bold text-gray-700 mb-1 block">City *</Label>
-                    <Input
-                      value={editCity}
-                      onChange={(e) => setEditCity(e.target.value)}
-                      className="text-xs border-gray-300 h-10 bg-white"
-                      placeholder="e.g. Visakhapatnam, Hyderabad..."
-                    />
+                    <Select value={editCity} onValueChange={(val) => setEditCity(val)}>
+                      <SelectTrigger className="text-xs border-gray-300 h-10 bg-white">
+                        <SelectValue placeholder="Select City" />
+                      </SelectTrigger>
+                      <SelectContent className="max-h-56">
+                        {indianCities.map((c) => (
+                          <SelectItem key={c} value={c} className="text-xs">
+                            {c}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
 
                   <div>

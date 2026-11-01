@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -13,7 +13,7 @@ import {
   Star, MapPin, Phone, CheckCircle, Check, Clock,
   Briefcase, Image as ImageIcon, MessageSquare,
   ChevronLeft, ChevronRight, ArrowLeft, Calendar, ShieldCheck, Award,
-  TrendingUp, IndianRupee, Mail, ArrowRight, Loader2, AlertTriangle, Calculator, Send, Lock, Edit, AlertCircle, User, Globe, Bookmark, MoreVertical, Share2, Camera
+  TrendingUp, IndianRupee, Mail, ArrowRight, Loader2, AlertTriangle, Calculator, Send, Lock, Edit, Edit3, AlertCircle, User, Globe, Bookmark, MoreVertical, Share2, Camera
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -34,10 +34,18 @@ import { motion } from "framer-motion";
 import { toast } from "sonner";
 import TrustBadge from "@/components/TrustBadge";
 import StructuredBriefModal from "@/components/StructuredBriefModal";
+import RequestCallbackModal from "@/components/RequestCallbackModal";
 import WriteReviewModal from "@/components/WriteReviewModal";
 import ContractorEditProfileModal from "@/components/ContractorEditProfileModal";
 import ListPagination from "@/components/ListPagination";
 import ContractorPostsFeed from "@/components/ContractorPostsFeed";
+import ProjectExperienceTimeline from "@/components/ProjectExperienceTimeline";
+import ProjectExperienceModal from "@/components/ProjectExperienceModal";
+import {
+  ProjectExperience,
+  fetchContractorProjects,
+  PROJECT_EXPERIENCE_UPDATED_EVENT,
+} from "@/services/contractorExperienceService";
 import { useQueryClient } from "@tanstack/react-query";
 import { getDefaultTradeBanner, getDefaultTradeBio, normalizeCategoryToEnum } from "@/lib/tradeBanners";
 import { isGenericContractorName, sanitizeContractorName } from "@/lib/contractorUtils";
@@ -77,6 +85,7 @@ const ContractorProfile = () => {
   const { user, role, loading, openAuthModal } = useAuth();
   const [isRequestingConsultation, setIsRequestingConsultation] = useState(false);
   const [isBriefModalOpen, setIsBriefModalOpen] = useState(false);
+  const [isCallbackModalOpen, setIsCallbackModalOpen] = useState(false);
   const [isWriteReviewOpen, setIsWriteReviewOpen] = useState(false);
   const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
   const [reviewsPage, setReviewsPage] = useState(1);
@@ -86,6 +95,12 @@ const ContractorProfile = () => {
   const [isPortfolioModalOpen, setIsPortfolioModalOpen] = useState(false);
   const [isSeeAllPricesOpen, setIsSeeAllPricesOpen] = useState(false);
   const [isReviewsModalOpen, setIsReviewsModalOpen] = useState(false);
+  const [liveAvailability, setLiveAvailability] = useState<"available" | "busy" | null>(null);
+
+  // Past Projects & Experience Timeline state
+  const [projectExperiences, setProjectExperiences] = useState<ProjectExperience[]>([]);
+  const [isExperienceModalOpen, setIsExperienceModalOpen] = useState(false);
+  const [editingExperience, setEditingExperience] = useState<ProjectExperience | null>(null);
   const [isMobileView, setIsMobileView] = useState(() => {
     if (typeof window !== "undefined") {
       return window.innerWidth < 1024;
@@ -666,7 +681,7 @@ const ContractorProfile = () => {
             category: fallbackAny.category || "general",
             pricing_min: Number(fallbackAny.pricing_min || 0),
             pricing_max: Number(fallbackAny.pricing_max || 0),
-            pricing_unit: fallbackAny.pricing_unit || "sq.ft",
+            pricing_unit: (fallbackAny as any).pricing_unit || (fallbackAny as any).reference_contacts?.pricing_unit || "sq.ft",
             areas_served: Array.isArray(fallbackAny.areas_served) ? fallbackAny.areas_served : [],
             portfolio_images: Array.isArray(fallbackAny.portfolio_images) ? fallbackAny.portfolio_images : [],
             projects: []
@@ -721,6 +736,56 @@ const ContractorProfile = () => {
       (userPhone && profilePhone && String(userPhone).replace(/\D/g, "").slice(-10) === String(profilePhone).replace(/\D/g, "").slice(-10))
     );
   }, [user, contractor, id]);
+
+  // Listen for real-time / local work availability changes
+  useEffect(() => {
+    const handleAvailabilityUpdate = (e: any) => {
+      if (contractor && (e.detail?.contractorId === contractor.id || e.detail?.userId === contractor.user_id)) {
+        if (e.detail.status === "available" || e.detail.status === "busy") {
+          setLiveAvailability(e.detail.status);
+        }
+      }
+    };
+    window.addEventListener("screww:availability_updated", handleAvailabilityUpdate);
+    return () => window.removeEventListener("screww:availability_updated", handleAvailabilityUpdate);
+  }, [contractor]);
+
+  const contractorAvailability: "available" | "busy" =
+    liveAvailability ||
+    (contractor?.id ? (localStorage.getItem(`screww_contractor_availability_${contractor.id}`) as any) : null) ||
+    (contractor?.user_id ? (localStorage.getItem(`screww_contractor_availability_${contractor.user_id}`) as any) : null) ||
+    (typeof contractor?.reference_contacts === "object" && !Array.isArray(contractor?.reference_contacts) ? (contractor?.reference_contacts as any)?.availability_status : null) ||
+    (contractor as any)?.availability_status ||
+    "available";
+
+  // Load and sync project experiences for this contractor
+  const loadProjectExperiences = useCallback(async () => {
+    const targetCid = contractor?.id || (isOwnProfile ? user?.id : null);
+    const altCid = contractor?.user_id || (isOwnProfile ? user?.id : null);
+    if (!targetCid && !altCid) return;
+    try {
+      const list = await fetchContractorProjects(targetCid || "", isOwnProfile, altCid || undefined);
+      setProjectExperiences(list);
+    } catch (err) {
+      console.warn("Could not load project experiences:", err);
+    }
+  }, [contractor?.id, contractor?.user_id, isOwnProfile, user?.id]);
+
+  useEffect(() => {
+    loadProjectExperiences();
+  }, [loadProjectExperiences]);
+
+  useEffect(() => {
+    const handleExperiencesUpdated = () => {
+      loadProjectExperiences();
+    };
+    window.addEventListener(PROJECT_EXPERIENCE_UPDATED_EVENT, handleExperiencesUpdated);
+    window.addEventListener("storage", handleExperiencesUpdated);
+    return () => {
+      window.removeEventListener(PROJECT_EXPERIENCE_UPDATED_EVENT, handleExperiencesUpdated);
+      window.removeEventListener("storage", handleExperiencesUpdated);
+    };
+  }, [loadProjectExperiences]);
 
   // If contractor has not completed onboarding, they must land on /onboarding
   useEffect(() => {
@@ -1259,14 +1324,36 @@ const ContractorProfile = () => {
   }, [contractor?.city, contractor?.areas_served]);
 
   const displayPhone = useMemo(() => {
-    const raw = profile?.phone || contractor?.phone || user?.user_metadata?.phone;
+    let raw: string | null = null;
+
+    if (isOwnProfile) {
+      // Viewing own profile: show only if contractor has a linked phone number
+      const isSyntheticEmail = Boolean(user?.email && user.email.toLowerCase().endsWith("@screww.in"));
+      const userPhone = user?.phone || user?.user_metadata?.phone;
+      if (userPhone || isSyntheticEmail) {
+        raw = userPhone || profile?.phone || contractor?.phone || null;
+      }
+    } else {
+      // Viewing as a homeowner / visitor: strictly show the contractor's contact phone, never the visitor's phone!
+      raw = profile?.phone || contractor?.phone || contractor?.reference_contacts?.phone || null;
+    }
+
     if (!raw) return "Contact via quote or callback";
     const digits = String(raw).replace(/\D/g, "").slice(-10);
     if (digits.length === 10) {
       return `+91 ${digits.slice(0, 5)} ${digits.slice(5)}`;
     }
     return raw;
-  }, [profile?.phone, contractor?.phone, user?.user_metadata?.phone]);
+  }, [profile?.phone, contractor?.phone, contractor?.reference_contacts, isOwnProfile, user?.phone, user?.user_metadata?.phone, user?.email]);
+
+  const displayAdditionalPhones = useMemo(() => {
+    const ref = contractor?.reference_contacts;
+    const addArr = typeof ref === "object" && Array.isArray(ref?.additional_phones) ? ref.additional_phones : [];
+    return addArr
+      .map((p: any) => String(p).replace(/\D/g, "").slice(-10))
+      .filter((p: string) => p.length === 10)
+      .map((p: string) => `+91 ${p.slice(0, 5)} ${p.slice(5)}`);
+  }, [contractor?.reference_contacts]);
 
   const displayEmail = useMemo(() => {
     const em = profile?.email || contractor?.email;
@@ -1305,18 +1392,36 @@ const ContractorProfile = () => {
   }, [contractor?.years_experience, isVerifiedPro]);
 
   const completedProjectsCount = useMemo(() => {
+    if (contractorAvailability === "busy") {
+      return "Busy";
+    }
+    const expCount = projectExperiences.length;
+    if (expCount > 0) return `${expCount}+`;
     const count = completedProjects.length;
     if (count > 0) return `${count}+`;
     if (ongoingProjects.length > 0) return `${ongoingProjects.length}`;
     return "Available";
-  }, [completedProjects, ongoingProjects]);
+  }, [projectExperiences.length, completedProjects, ongoingProjects, contractorAvailability]);
 
   const completedProjectsSubDisplay = useMemo(() => {
+    if (contractorAvailability === "busy") {
+      if (projectExperiences.length > 0) {
+        return `${projectExperiences.length}+ past projects · in project`;
+      }
+      if (completedProjects.length > 0) {
+        return `${completedProjects.length}+ completed · in project`;
+      }
+      if (ongoingProjects.length > 0) {
+        return `${ongoingProjects.length} active project${ongoingProjects.length === 1 ? "" : "s"}`;
+      }
+      return "currently in project";
+    }
+    if (projectExperiences.length > 0) return "verified past projects";
     const count = completedProjects.length;
     if (count > 0) return "projects completed";
     if (ongoingProjects.length > 0) return "active projects";
     return "open for new projects";
-  }, [completedProjects, ongoingProjects]);
+  }, [projectExperiences.length, completedProjects, ongoingProjects, contractorAvailability]);
 
   if (isLoading) {
     return (
@@ -1418,6 +1523,7 @@ const ContractorProfile = () => {
                     {contractor.business_name || (contractor.profiles as any)?.full_name || "Contractor"}
                   </h1>
 
+
                   {/* Share option beside contractor name */}
                   <button
                     type="button"
@@ -1478,33 +1584,55 @@ const ContractorProfile = () => {
 
             {/* Action Buttons */}
             <div className="flex flex-col sm:flex-row md:flex-col gap-2.5 min-w-[200px] w-full md:w-auto self-stretch md:self-auto">
-              <button
-                type="button"
-                onClick={() => {
-                  if (role === "contractor") {
-                    toast.error("Contractor accounts cannot request quotes.");
-                    return;
-                  }
-                  setIsBriefModalOpen(true);
-                }}
-                className="w-full bg-[#0a0a0a] hover:bg-black text-white text-sm font-semibold py-3 px-6 rounded-xl transition duration-150 text-center cursor-pointer shadow-xs active:scale-[0.99]"
-              >
-                Request a quote
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const rawDigits = (profile?.phone || contractor?.phone || "").replace(/\D/g, "");
-                  if (rawDigits.length >= 10) {
-                    window.location.href = `tel:${rawDigits}`;
-                  } else {
-                    setIsBriefModalOpen(true);
-                  }
-                }}
-                className="w-full bg-white hover:bg-gray-50 border border-gray-300 text-gray-900 text-sm font-semibold py-3 px-6 rounded-xl transition duration-150 text-center cursor-pointer shadow-xs active:scale-[0.99]"
-              >
-                Request a callback
-              </button>
+              {isOwnProfile ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setIsEditProfileOpen(true)}
+                    className="w-full bg-[#0a0a0a] hover:bg-black text-white text-sm font-semibold py-3 px-6 rounded-xl transition duration-150 text-center cursor-pointer shadow-xs active:scale-[0.99] flex items-center justify-center gap-2"
+                  >
+                    <Edit3 className="w-4 h-4" />
+                    Edit Profile
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleShareProfile}
+                    className="w-full bg-white hover:bg-gray-50 border border-gray-300 text-gray-900 text-sm font-semibold py-3 px-6 rounded-xl transition duration-150 text-center cursor-pointer shadow-xs active:scale-[0.99] flex items-center justify-center gap-2"
+                  >
+                    <Share2 className="w-4 h-4" />
+                    Share Profile
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (role === "contractor") {
+                        toast.error("Contractor accounts cannot request quotes.");
+                        return;
+                      }
+                      setIsBriefModalOpen(true);
+                    }}
+                    className="w-full bg-[#0a0a0a] hover:bg-black text-white text-sm font-semibold py-3 px-6 rounded-xl transition duration-150 text-center cursor-pointer shadow-xs active:scale-[0.99]"
+                  >
+                    Request a quote
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (role === "contractor") {
+                        toast.error("Contractor accounts cannot request callbacks.");
+                        return;
+                      }
+                      setIsCallbackModalOpen(true);
+                    }}
+                    className="w-full bg-white hover:bg-gray-50 border border-gray-300 text-gray-900 text-sm font-semibold py-3 px-6 rounded-xl transition duration-150 text-center cursor-pointer shadow-xs active:scale-[0.99]"
+                  >
+                    Request a callback
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
@@ -1528,7 +1656,14 @@ const ContractorProfile = () => {
               </div>
             </div>
 
-            <div className="bg-white rounded-2xl border border-gray-200 p-6 flex flex-col justify-center shadow-xs">
+            <div
+              onClick={() => {
+                const el = document.getElementById("experience-timeline-section");
+                if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+              }}
+              className="bg-white rounded-2xl border border-gray-200 p-6 flex flex-col justify-center shadow-xs cursor-pointer hover:border-black/50 transition-colors"
+              title="Click to view Project Experience Timeline"
+            >
               <div className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight">
                 {completedProjectsCount}
               </div>
@@ -1610,10 +1745,18 @@ const ContractorProfile = () => {
                 <span>Customized pricing based on your project requirements. Request a quote for an exact estimate.</span>
                 <button
                   type="button"
-                  onClick={() => setIsBriefModalOpen(true)}
+                  onClick={() => {
+                    if (isOwnProfile) {
+                      setIsEditProfileOpen(true);
+                    } else if (role === "contractor") {
+                      toast.error("Contractor accounts cannot request quotes.");
+                    } else {
+                      setIsBriefModalOpen(true);
+                    }
+                  }}
                   className="px-4 py-2 rounded-lg bg-black text-white text-xs font-semibold hover:bg-gray-800 transition whitespace-nowrap self-start sm:self-auto cursor-pointer"
                 >
-                  Request quote
+                  {isOwnProfile ? "Edit pricing" : "Request quote"}
                 </button>
               </div>
             )}
@@ -1623,64 +1766,24 @@ const ContractorProfile = () => {
             </p>
           </div>
 
-          {/* 5. Recent Projects Section */}
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg sm:text-xl font-bold text-gray-900">Recent projects</h2>
-              {portfolioImages.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setIsPortfolioModalOpen(true)}
-                  className="text-xs sm:text-sm font-semibold text-gray-900 hover:underline cursor-pointer"
-                >
-                  View all ({portfolioImages.length})
-                </button>
-              )}
-            </div>
-
-            {portfolioImages.length > 0 ? (
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 sm:gap-5">
-                {portfolioImages.slice(0, 4).map((imgUrl: string, idx: number) => (
-                  <div
-                    key={idx}
-                    onClick={() => setIsPortfolioModalOpen(true)}
-                    className="group cursor-pointer flex flex-col"
-                  >
-                    <div className="aspect-[4/3] rounded-2xl bg-gray-100 overflow-hidden relative flex items-center justify-center border border-gray-200/80">
-                      <img
-                        src={imgUrl}
-                        alt={`Project photo ${idx + 1}`}
-                        className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
-                      />
-                    </div>
-                    <div className="mt-2.5">
-                      <h3 className="text-xs sm:text-sm font-bold text-gray-900 group-hover:text-black line-clamp-1">
-                        Project Site #{idx + 1}
-                      </h3>
-                      <p className="text-xs text-gray-500 mt-0.5 font-normal">
-                        Portfolio Project
-                      </p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="rounded-2xl border border-dashed border-gray-200 p-8 text-center bg-gray-50/50">
-                <p className="text-xs sm:text-sm text-gray-500">
-                  No portfolio photos uploaded yet by this contractor.
-                </p>
-                {isOwnProfile && (
-                  <button
-                    type="button"
-                    onClick={() => setIsEditProfileOpen(true)}
-                    className="mt-3 text-xs font-semibold px-3.5 py-1.5 rounded-lg bg-black text-white hover:bg-gray-800 transition cursor-pointer"
-                  >
-                    Upload Portfolio Images
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
+          {/* 5. Project Experience Timeline */}
+          {contractor && (
+            <ProjectExperienceTimeline
+              projects={projectExperiences}
+              contractorId={contractor.id}
+              contractorName={contractor.business_name}
+              isOwner={isOwnProfile}
+              onAddProject={() => {
+                setEditingExperience(null);
+                setIsExperienceModalOpen(true);
+              }}
+              onEditProject={(proj) => {
+                setEditingExperience(proj);
+                setIsExperienceModalOpen(true);
+              }}
+              onProjectsUpdated={loadProjectExperiences}
+            />
+          )}
 
           {/* 6. Dedicated Feed Posts & Updates Section */}
           <div id="posts-section" className="space-y-4 pt-2">
@@ -1743,11 +1846,40 @@ const ContractorProfile = () => {
             <div className="bg-white rounded-2xl border border-gray-200 p-6 flex flex-col justify-between shadow-xs">
               <div>
                 <h2 className="text-base sm:text-lg font-bold text-gray-900">Contact</h2>
-                <div className="mt-2 space-y-1">
-                  <div className="text-xs sm:text-sm text-gray-900 font-medium">
-                    {displayPhone}
-                  </div>
-                  <div className="text-xs sm:text-sm text-gray-600">
+                <div className="mt-2 space-y-1.5">
+                  {displayPhone !== "Contact via quote or callback" ? (
+                    <div>
+                      <a
+                        href={`tel:${displayPhone.replace(/\s+/g, "")}`}
+                        className="text-xs sm:text-sm text-gray-900 font-medium hover:underline inline-flex items-center gap-1.5"
+                      >
+                        <Phone className="h-3.5 w-3.5 text-neutral-500 shrink-0" />
+                        <span>{displayPhone}</span>
+                        {displayAdditionalPhones.length > 0 && (
+                          <span className="text-[10px] text-neutral-500 font-normal">(Primary)</span>
+                        )}
+                      </a>
+                    </div>
+                  ) : (
+                    <div className="text-xs sm:text-sm text-gray-900 font-medium">
+                      {displayPhone}
+                    </div>
+                  )}
+
+                  {displayAdditionalPhones.map((addPhone, i) => (
+                    <div key={addPhone}>
+                      <a
+                        href={`tel:${addPhone.replace(/\s+/g, "")}`}
+                        className="text-xs sm:text-sm text-gray-900 font-medium hover:underline inline-flex items-center gap-1.5"
+                      >
+                        <Phone className="h-3.5 w-3.5 text-neutral-500 shrink-0" />
+                        <span>{addPhone}</span>
+                        <span className="text-[10px] text-neutral-500 font-normal">(Alternate #{i + 1})</span>
+                      </a>
+                    </div>
+                  ))}
+
+                  <div className="text-xs sm:text-sm text-gray-600 pt-0.5">
                     {displayEmail}
                   </div>
                 </div>
@@ -1779,6 +1911,20 @@ const ContractorProfile = () => {
                   {contractor.business_name || (contractor.profiles as any)?.full_name || "Contractor"}
                   {reviewList.length > 0 ? ` · ${avgRating.toFixed(1)} ★` : ""}
                 </div>
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold shrink-0 ${
+                    contractorAvailability === "busy"
+                      ? "bg-amber-100 text-amber-900"
+                      : "bg-emerald-100 text-emerald-900"
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      contractorAvailability === "busy" ? "bg-amber-500 animate-pulse" : "bg-emerald-500 animate-pulse"
+                    }`}
+                  />
+                  <span>{contractorAvailability === "busy" ? "Busy" : "Available"}</span>
+                </span>
                 <button
                   type="button"
                   onClick={handleShareProfile}
@@ -1791,33 +1937,45 @@ const ContractorProfile = () => {
               </div>
 
               <div className="flex items-center gap-2.5 flex-shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const rawDigits = (profile?.phone || contractor?.phone || "").replace(/\D/g, "");
-                    if (rawDigits.length >= 10) {
-                      window.location.href = `tel:${rawDigits}`;
-                    } else {
-                      setIsBriefModalOpen(true);
-                    }
-                  }}
-                  className="px-4 py-2 rounded-xl border border-gray-300 bg-white hover:bg-gray-50 text-xs sm:text-sm font-semibold text-gray-900 transition cursor-pointer shadow-xs"
-                >
-                  Call back
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (role === "contractor") {
-                      toast.error("Contractor accounts cannot request quotes.");
-                      return;
-                    }
-                    setIsBriefModalOpen(true);
-                  }}
-                  className="px-4 sm:px-5 py-2 rounded-xl bg-[#0a0a0a] hover:bg-black text-white text-xs sm:text-sm font-semibold transition cursor-pointer shadow-xs active:scale-[0.99]"
-                >
-                  Request a quote
-                </button>
+                {isOwnProfile ? (
+                  <button
+                    type="button"
+                    onClick={() => setIsEditProfileOpen(true)}
+                    className="px-4 sm:px-5 py-2 rounded-xl bg-[#0a0a0a] hover:bg-black text-white text-xs sm:text-sm font-semibold transition cursor-pointer shadow-xs active:scale-[0.99] flex items-center gap-1.5"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    Edit Profile
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (role === "contractor") {
+                          toast.error("Contractor accounts cannot request callbacks.");
+                          return;
+                        }
+                        setIsCallbackModalOpen(true);
+                      }}
+                      className="px-4 py-2 rounded-xl border border-gray-300 bg-white hover:bg-gray-50 text-xs sm:text-sm font-semibold text-gray-900 transition cursor-pointer shadow-xs"
+                    >
+                      Request a callback
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (role === "contractor") {
+                          toast.error("Contractor accounts cannot request quotes.");
+                          return;
+                        }
+                        setIsBriefModalOpen(true);
+                      }}
+                      className="px-4 sm:px-5 py-2 rounded-xl bg-[#0a0a0a] hover:bg-black text-white text-xs sm:text-sm font-semibold transition cursor-pointer shadow-xs active:scale-[0.99]"
+                    >
+                      Request a quote
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           </div>,
@@ -1910,43 +2068,20 @@ const ContractorProfile = () => {
         </DialogContent>
       </Dialog>
 
-      {/* Portfolio Gallery Modal */}
-      <Dialog open={isPortfolioModalOpen} onOpenChange={setIsPortfolioModalOpen}>
-        <DialogContent className="max-w-4xl max-h-[85vh] overflow-y-auto bg-white text-gray-900 border-gray-200 p-6 sm:p-8 rounded-2xl">
-          <DialogHeader>
-            <DialogTitle className="text-xl font-bold text-gray-900">
-              Project Portfolio Photos ({portfolioImages.length})
-            </DialogTitle>
-            <DialogDescription className="text-xs sm:text-sm text-gray-500">
-              Work showcase photos uploaded by {contractor?.business_name || "this contractor"}.
-            </DialogDescription>
-          </DialogHeader>
-          {portfolioImages.length > 0 ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 pt-4">
-              {portfolioImages.map((imgUrl: string, idx: number) => (
-                <div key={idx} className="aspect-4/3 rounded-xl overflow-hidden bg-gray-100 border border-gray-200 shadow-2xs">
-                  <img
-                    src={imgUrl}
-                    alt={`Portfolio Photo ${idx + 1}`}
-                    className="w-full h-full object-cover hover:scale-105 transition duration-300"
-                  />
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="py-12 text-center text-sm text-gray-500">
-              No portfolio photos uploaded yet.
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
-
       <StructuredBriefModal
         isOpen={isBriefModalOpen}
         onClose={() => setIsBriefModalOpen(false)}
         recipientId={contractor.id}
         recipientName={contractor.business_name}
         recipientType="contractor"
+      />
+
+      <RequestCallbackModal
+        isOpen={isCallbackModalOpen}
+        onClose={() => setIsCallbackModalOpen(false)}
+        contractorId={contractor.id}
+        contractorName={contractor.business_name}
+        contractorPhone={displayPhone !== "Contact via quote or callback" ? displayPhone : null}
       />
 
       <WriteReviewModal
@@ -1972,8 +2107,27 @@ const ContractorProfile = () => {
           queryClient.invalidateQueries({ queryKey: ["contractor-profile"] });
           queryClient.invalidateQueries({ queryKey: ["contractors-list"] });
           queryClient.invalidateQueries({ queryKey: ["featured-contractors"] });
+          loadProjectExperiences();
         }}
       />
+
+      {contractor && (
+        <ProjectExperienceModal
+          isOpen={isExperienceModalOpen}
+          onClose={() => {
+            setIsExperienceModalOpen(false);
+            setEditingExperience(null);
+          }}
+          contractorId={contractor.id}
+          userId={user?.id}
+          initialData={editingExperience}
+          completedProjects={completedProjects}
+          allProjects={[...ongoingProjects, ...completedProjects]}
+          onSaveSuccess={() => {
+            loadProjectExperiences();
+          }}
+        />
+      )}
     </Layout>
   );
 };

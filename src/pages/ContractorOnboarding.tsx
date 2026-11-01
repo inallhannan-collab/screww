@@ -28,11 +28,18 @@ import { sendOtp, verifyOtp } from "@/services/otpService";
 import {
   Wrench, Briefcase, Camera, ArrowRight, ArrowLeft,
   Upload, Plus, X, CheckCircle2, Building2, MapPin, IndianRupee,
-  Star, Image as ImageIcon, Eye, Clock, CheckCircle, AlertTriangle, AlertCircle, ShieldAlert, Lock, Trash2, Mail, FileText, Globe, Bookmark, Crop, User, LogOut
+  Star, Image as ImageIcon, Eye, Clock, CheckCircle, AlertTriangle, AlertCircle, ShieldAlert, Lock, Trash2, Mail, FileText, Globe, Bookmark, Crop, User, LogOut, Pencil
 } from "lucide-react";
 import ImageCropModal from "@/components/ImageCropModal";
+import ProjectExperienceModal from "@/components/ProjectExperienceModal";
+import {
+  ProjectExperience,
+  formatProjectDateRange,
+  saveContractorProject,
+} from "@/services/contractorExperienceService";
 
-export { POPULAR_LANGUAGES } from "@/data/seedData";
+import { POPULAR_LANGUAGES } from "@/data/seedData";
+export { POPULAR_LANGUAGES };
 
 const CATEGORIES = [
   { value: "builder", label: "Builder / Construction Firm" },
@@ -70,6 +77,7 @@ export interface PricingRate {
 const STEPS = [
   { icon: Briefcase, label: "Basic Info", desc: "Name, trade, languages & banner" },
   { icon: Wrench, label: "Experience", desc: "Location & pricing" },
+  { icon: Building2, label: "Past Projects", desc: "Previous work timeline (optional)" },
   { icon: Camera, label: "Work & Posts", desc: "Photos & description (optional)" },
 ];
 
@@ -78,6 +86,27 @@ const ContractorOnboarding = () => {
   const [isLoading, setIsLoading] = useState(false);
   const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
+
+  // Past Projects & Experience Timeline state (preserved in localStorage between steps)
+  const [pastProjects, setPastProjects] = useState<ProjectExperience[]>(() => {
+    if (typeof window !== "undefined" && user?.id) {
+      try {
+        const saved = localStorage.getItem(`screww_onboarding_projects_${user.id}`);
+        if (saved) return JSON.parse(saved);
+      } catch {}
+    }
+    return [];
+  });
+  const [isProjectModalOpen, setIsProjectModalOpen] = useState(false);
+  const [editingProject, setEditingProject] = useState<ProjectExperience | null>(null);
+
+  useEffect(() => {
+    if (user?.id) {
+      try {
+        localStorage.setItem(`screww_onboarding_projects_${user.id}`, JSON.stringify(pastProjects));
+      } catch {}
+    }
+  }, [pastProjects, user?.id]);
 
   const handleBack = () => {
     if (currentStep > 0) {
@@ -182,8 +211,7 @@ const ContractorOnboarding = () => {
     (user?.email && user.email.toLowerCase().endsWith("@screww.in")) ||
     user?.user_metadata?.phone ||
     (user as any)?.phone ||
-    (user?.id && localStorage.getItem(`screww_verified_phone_${user.id}`)) ||
-    localStorage.getItem("screww_last_signup_phone")
+    (user?.id && localStorage.getItem(`screww_verified_phone_${user.id}`))
   );
 
   const isEmailSignup = !isPhoneSignup && Boolean(user?.email && !user.email.toLowerCase().endsWith("@screww.in"));
@@ -191,12 +219,12 @@ const ContractorOnboarding = () => {
   // Extract verified mobile number strictly for phone signups (scoped strictly to current user)
   const getSignupVerifiedPhone = () => {
     try {
+      if (isEmailSignup) return "";
       const uPhone = (
         user?.user_metadata?.phone ||
         (user as any)?.phone ||
         (user?.email && user.email.toLowerCase().endsWith("@screww.in") ? user.email.split("@")[0] : "") ||
         (user?.id ? localStorage.getItem(`screww_verified_phone_${user.id}`) : "") ||
-        localStorage.getItem("screww_last_signup_phone") ||
         ""
       ).replace(/\D/g, "").slice(-10);
       return uPhone.length === 10 ? uPhone : "";
@@ -374,18 +402,19 @@ const ContractorOnboarding = () => {
         }
       }
       
-      const cleanPhone = (
-        user?.user_metadata?.phone ||
-        (user as any)?.phone ||
-        (user?.email && user.email.toLowerCase().endsWith("@screww.in") ? user.email.split("@")[0] : "") ||
-        (user.id ? localStorage.getItem(`screww_verified_phone_${user.id}`) : "") ||
-        localStorage.getItem("screww_last_signup_phone") ||
-        ""
-      ).replace(/\D/g, "").slice(-10);
+      if (!isEmailSignup) {
+        const cleanPhone = (
+          user?.user_metadata?.phone ||
+          (user as any)?.phone ||
+          (user?.email && user.email.toLowerCase().endsWith("@screww.in") ? user.email.split("@")[0] : "") ||
+          (user.id ? localStorage.getItem(`screww_verified_phone_${user.id}`) : "") ||
+          ""
+        ).replace(/\D/g, "").slice(-10);
 
-      if (cleanPhone && cleanPhone.length === 10) {
-        setPhone(cleanPhone);
-        setVerifiedPhone(cleanPhone);
+        if (cleanPhone && cleanPhone.length === 10) {
+          setPhone(cleanPhone);
+          setVerifiedPhone(cleanPhone);
+        }
       }
       // Do not auto-assign personal user full_name as the business/contractor name.
       // Contractor explicitly enters their business name or can choose to use personal name.
@@ -471,11 +500,13 @@ const ContractorOnboarding = () => {
               setBusinessName(rawBiz);
             }
 
-            const rawPPhone = (Array.isArray(cData.profiles) ? cData.profiles[0]?.phone : (cData.profiles as any)?.phone) || user?.user_metadata?.phone || (user as any)?.phone;
-            const pPhone = (rawPPhone || "").replace(/\D/g, "").slice(-10);
-            if (pPhone && pPhone.length === 10) {
-              setPhone(pPhone);
-              setVerifiedPhone(pPhone);
+            if (!isEmailSignup) {
+              const rawPPhone = (Array.isArray(cData.profiles) ? cData.profiles[0]?.phone : (cData.profiles as any)?.phone) || user?.user_metadata?.phone || (user as any)?.phone;
+              const pPhone = (rawPPhone || "").replace(/\D/g, "").slice(-10);
+              if (pPhone && pPhone.length === 10) {
+                setPhone(pPhone);
+                setVerifiedPhone(pPhone);
+              }
             }
 
             // Only load saved draft rates and experience if contractor had actually filled them
@@ -804,6 +835,20 @@ const ContractorOnboarding = () => {
         }
       }
 
+      // Save entered past projects to contractor_project_experiences
+      if (pastProjects && pastProjects.length > 0) {
+        for (const proj of pastProjects) {
+          try {
+            await saveContractorProject(proj, contractorProfileId, user.id);
+          } catch (projErr) {
+            console.warn("Could not save project during onboarding:", projErr);
+          }
+        }
+        try {
+          localStorage.removeItem(`screww_onboarding_projects_${user.id}`);
+        } catch {}
+      }
+
       // Save social posts locally for instant feed rendering
       if (socialPostsList.length > 0) {
         const postsJson = JSON.stringify(socialPostsList);
@@ -950,7 +995,10 @@ const ContractorOnboarding = () => {
       return true;
     }
     if (currentStep === 2) {
-      return true; // Portfolio photos are optional
+      return true; // Past Projects are optional
+    }
+    if (currentStep === 3) {
+      return true; // Portfolio photos and posts are optional
     }
     return true;
   };
@@ -1058,7 +1106,9 @@ const ContractorOnboarding = () => {
         return;
       }
     } else if (currentStep === 2) {
-      // Portfolio gallery is optional — contractor can proceed with or without photos
+      // Past Projects section is optional — contractor can proceed with or without previous projects
+    } else if (currentStep === 3) {
+      // Portfolio gallery & posts are optional
     }
 
     setFormErrors({});
@@ -1127,7 +1177,7 @@ const ContractorOnboarding = () => {
         {/* Step Progress Pills */}
         <div className="max-w-4xl mx-auto w-full mb-8">
           <Progress value={progress} className="h-2 mb-4 bg-gray-200" />
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {STEPS.map((s, i) => (
               <button
                 key={s.label}
@@ -1978,11 +2028,189 @@ const ContractorOnboarding = () => {
                 </motion.div>
               )}
 
-              {/* STEP 3: WORK SHOWCASE & POSTS */}
+              {/* STEP 3: PAST PROJECTS & EXPERIENCE */}
               {currentStep === 2 && (
-                <motion.div key="step2" {...fadeVariants} transition={{ duration: 0.2 }} className="space-y-6">
+                <motion.div key="step2-projects" {...fadeVariants} transition={{ duration: 0.2 }} className="space-y-6">
                   <div>
-                    <span className="text-xs font-extrabold uppercase tracking-wider text-primary">Step 3 of 3</span>
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-primary">Step 3 of 4</span>
+                    <h2 className="font-display text-2xl font-bold text-gray-900 mt-1 flex items-center gap-2">
+                      <span>Past Projects & Experience</span>
+                      <span className="text-muted-foreground text-sm font-normal">(Optional)</span>
+                    </h2>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      Showcase your previous projects and experience to help homeowners understand your work.
+                    </p>
+                  </div>
+
+                  <div className="space-y-4">
+                    {/* Top Action Banner */}
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 p-4 rounded-xl bg-neutral-900 text-white shadow-xs">
+                      <div className="flex items-start gap-3">
+                        <div className="h-9 w-9 rounded-lg bg-white/10 text-white flex items-center justify-center shrink-0 mt-0.5">
+                          <Building2 className="h-5 w-5" />
+                        </div>
+                        <div>
+                          <h4 className="text-xs font-bold">Add Previous Construction & Renovation Projects</h4>
+                          <p className="text-[11px] text-neutral-300 mt-0.5">
+                            Each project appears in your chronological work experience timeline.
+                          </p>
+                        </div>
+                      </div>
+
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => {
+                          setEditingProject(null);
+                          setIsProjectModalOpen(true);
+                        }}
+                        className="bg-white text-neutral-900 hover:bg-neutral-100 font-bold text-xs gap-1.5 shrink-0 shadow-xs"
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Add Project
+                      </Button>
+                    </div>
+
+                    {/* Added Projects List */}
+                    {pastProjects.length > 0 ? (
+                      <div className="space-y-3">
+                        {pastProjects.map((proj, index) => (
+                          <div
+                            key={proj.id || index}
+                            className="p-4 rounded-xl border border-gray-200 bg-white hover:border-gray-300 transition-all space-y-2.5 shadow-2xs"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="space-y-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-xs font-bold text-gray-900">{proj.project_title}</span>
+                                  {proj.is_ongoing ? (
+                                    <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full">
+                                      Ongoing
+                                    </span>
+                                  ) : null}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                                  <span className="font-semibold text-gray-700">{proj.project_type}</span>
+                                  <span>&bull;</span>
+                                  <span>
+                                    {formatProjectDateRange(
+                                      proj.start_month,
+                                      proj.start_year,
+                                      proj.end_month,
+                                      proj.end_year,
+                                      proj.is_ongoing
+                                    )}
+                                  </span>
+                                  {proj.project_location && (
+                                    <>
+                                      <span>&bull;</span>
+                                      <span>{proj.project_location}</span>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingProject(proj);
+                                    setIsProjectModalOpen(true);
+                                  }}
+                                  className="p-1.5 rounded-lg text-gray-500 hover:text-gray-900 hover:bg-gray-100 transition-colors"
+                                  title="Edit project"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPastProjects((prev) => prev.filter((_, i) => i !== index));
+                                    toast.success("Project entry removed");
+                                  }}
+                                  className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                                  title="Remove project"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+
+                            {proj.description && (
+                              <p className="text-xs text-gray-600 line-clamp-2">{proj.description}</p>
+                            )}
+
+                            {proj.project_images && proj.project_images.length > 0 && (
+                              <div className="flex items-center gap-2 pt-1">
+                                <span className="text-[10px] text-gray-400 font-medium">
+                                  📷 {proj.project_images.length} {proj.project_images.length === 1 ? "photo" : "photos"}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        ))}
+
+                        <div className="flex items-center justify-between pt-2">
+                          <p className="text-xs text-muted-foreground">
+                            {pastProjects.length} {pastProjects.length === 1 ? "project" : "projects"} added &bull; Stored automatically
+                          </p>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setEditingProject(null);
+                              setIsProjectModalOpen(true);
+                            }}
+                            className="text-xs font-bold gap-1 text-primary border-primary/40 hover:bg-primary/5"
+                          >
+                            <Plus className="h-3.5 w-3.5" /> Add Another Project
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="rounded-xl border-2 border-dashed border-gray-200 p-8 text-center bg-gray-50/50 space-y-3">
+                        <div className="mx-auto h-12 w-12 rounded-full bg-primary/10 text-primary flex items-center justify-center">
+                          <Building2 className="h-6 w-6" />
+                        </div>
+                        <div>
+                          <h4 className="text-sm font-bold text-gray-800">No past projects added yet</h4>
+                          <p className="text-xs text-muted-foreground max-w-md mx-auto mt-1">
+                            This section is optional. You can showcase previous client work now to impress homeowners, or skip and add your projects anytime later from your profile.
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() => {
+                              setEditingProject(null);
+                              setIsProjectModalOpen(true);
+                            }}
+                            className="bg-primary text-primary-foreground font-bold text-xs gap-1.5"
+                          >
+                            <Plus className="h-3.5 w-3.5" /> Add Project Experience
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={handleContinue}
+                            className="text-xs text-muted-foreground hover:text-gray-900"
+                          >
+                            Skip & Complete Later &rarr;
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </motion.div>
+              )}
+
+              {/* STEP 4: WORK SHOWCASE & POSTS */}
+              {currentStep === 3 && (
+                <motion.div key="step3" {...fadeVariants} transition={{ duration: 0.2 }} className="space-y-6">
+                  <div>
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-primary">Step 4 of 4</span>
                     <h2 className="font-display text-2xl font-bold text-gray-900 mt-1 flex items-center gap-2">
                       <span>
                         {isInterior 
@@ -2330,6 +2558,29 @@ const ContractorOnboarding = () => {
         onCropSave={handleCropSave}
         title="Edit Profile Photo"
         description="Crop and adjust your contractor profile photo"
+      />
+
+      {/* Past Project Experience Modal */}
+      <ProjectExperienceModal
+        isOpen={isProjectModalOpen}
+        onClose={() => {
+          setIsProjectModalOpen(false);
+          setEditingProject(null);
+        }}
+        contractorId={user?.id || "draft"}
+        userId={user?.id}
+        initialData={editingProject}
+        onSaveSuccess={(savedProject) => {
+          setPastProjects((prev) => {
+            const existingIdx = prev.findIndex((p) => p.id === savedProject.id);
+            if (existingIdx >= 0) {
+              const updated = [...prev];
+              updated[existingIdx] = savedProject;
+              return updated;
+            }
+            return [savedProject, ...prev];
+          });
+        }}
       />
     </div>
   );

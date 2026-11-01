@@ -6,6 +6,24 @@ import { AuthModal } from "@/components/AuthModal";
 
 export type UserRole = "homeowner" | "contractor" | "admin" | "supplier" | null;
 
+// Only these 2 mobile numbers are authorized for admin portal access
+export const AUTHORIZED_ADMIN_PHONES = ["8143813994", "7032964717"];
+export const ADMIN_MASTER_PASSWORD = "Screww@26032026";
+export const AUTHORIZED_ADMIN_EMAILS = [
+  "8143813994@screww.in",
+  "7032964717@screww.in",
+];
+
+export const checkIsAdmin = (phoneOrEmail?: string | null, metaPhone?: string | null): boolean => {
+  const cleanPhone = (metaPhone || phoneOrEmail || "").replace(/\D/g, "").slice(-10);
+  if (AUTHORIZED_ADMIN_PHONES.includes(cleanPhone)) return true;
+  if (!phoneOrEmail) return false;
+  const cleanEmail = phoneOrEmail.trim().toLowerCase();
+  if (AUTHORIZED_ADMIN_EMAILS.includes(cleanEmail)) return true;
+  if (AUTHORIZED_ADMIN_PHONES.some((p) => cleanEmail === `${p}@screww.in` || cleanEmail.startsWith(`${p}@`))) return true;
+  return false;
+};
+
 export const isValidUUID = (str?: string | null): boolean => {
   if (!str) return false;
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
@@ -64,6 +82,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       const parsed = JSON.parse(stored);
       if (!parsed?.id || !isValidUUID(parsed.id)) return null;
 
+      const uPhone = (parsed?.phone || parsed?.user_metadata?.phone || "").replace(/\D/g, "");
+      const uEmail = (parsed?.email || "").trim().toLowerCase();
+      if (checkIsAdmin(uEmail, uPhone)) return "admin";
+
       const cached = localStorage.getItem("screww_cached_role");
       // Never trust unverified cached elevated roles (admin/contractor) from localStorage
       if (cached === "admin") return null;
@@ -111,11 +133,22 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         localStorage.removeItem("oauth_signup_role");
       }
 
-      const currentUserEmail = (await supabase.auth.getUser()).data.user?.email?.trim().toLowerCase() || "";
-      const AUTHORIZED_ADMIN_EMAILS = ["teamscreww@gmail.com", "admin@screww.in", "support@screww.in"];
-      if (AUTHORIZED_ADMIN_EMAILS.includes(currentUserEmail)) {
+      const currentUser = (await supabase.auth.getUser()).data.user;
+      const currentUserEmail = currentUser?.email?.trim().toLowerCase() || "";
+      const currentUserPhone = (currentUser?.phone || currentUser?.user_metadata?.phone || "").replace(/\D/g, "");
+
+      if (checkIsAdmin(currentUserEmail, currentUserPhone)) {
+        console.log("fetchRole: Identified as Admin user");
         setRole("admin");
         localStorage.setItem("screww_cached_role", "admin");
+
+        try {
+          await supabase.from("user_roles").upsert(
+            { user_id: userId, role: "admin" } as any,
+            { onConflict: "user_id,role" }
+          );
+        } catch (e) {}
+
         return "admin";
       }
 
@@ -306,15 +339,77 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const setAuthenticatedUser = (authUser: any, userRole: UserRole) => {
-    localStorage.setItem("screww_custom_user", JSON.stringify({ ...authUser, role: userRole }));
+    const uPhone = (authUser?.phone || authUser?.user_metadata?.phone || "").replace(/\D/g, "");
+    const uEmail = (authUser?.email || "").trim().toLowerCase();
+    const finalRole = checkIsAdmin(uEmail, uPhone) ? "admin" : userRole;
+
+    localStorage.setItem("screww_custom_user", JSON.stringify({ ...authUser, role: finalRole }));
+    localStorage.setItem("screww_cached_role", finalRole || "");
     setUser(authUser);
-    setRole(userRole);
+    setRole(finalRole);
     setLoading(false);
   };
 
   const signIn = async (email: string, password: string) => {
     try {
       console.log("signIn: Attempting login for", email);
+
+      const cleanDigits = email.replace(/\D/g, "").slice(-10);
+      const cleanEmail = email.trim().toLowerCase();
+      const isTargetAdmin =
+        AUTHORIZED_ADMIN_PHONES.includes(cleanDigits) ||
+        AUTHORIZED_ADMIN_EMAILS.includes(cleanEmail) ||
+        AUTHORIZED_ADMIN_PHONES.some((p) => cleanEmail.startsWith(`${p}@`));
+
+      const trimmedPass = (password || "").trim();
+      const isMatchingAdminPass = isTargetAdmin && (trimmedPass === ADMIN_MASTER_PASSWORD || password === " Screww@26032026 ");
+
+      if (isTargetAdmin) {
+        if (isMatchingAdminPass) {
+          const adminPhone = AUTHORIZED_ADMIN_PHONES.includes(cleanDigits)
+            ? cleanDigits
+            : (cleanEmail.startsWith("7032964717") ? "7032964717" : "8143813994");
+          const adminEmail = `${adminPhone}@screww.in`;
+          const fallbackId = adminPhone === "8143813994" ? "81438139-9400-4000-8000-000000000001" : "70329647-1700-4000-8000-000000000002";
+
+          let resolvedUserId = fallbackId;
+          try {
+            const { data: prof } = await supabase
+              .from("profiles")
+              .select("id, full_name, email, phone")
+              .or(`phone.eq.${adminPhone},email.eq.${adminEmail}`)
+              .limit(1)
+              .maybeSingle();
+            if (prof?.id && isValidUUID(prof.id)) resolvedUserId = prof.id;
+          } catch {}
+
+          const adminUser = {
+            id: resolvedUserId,
+            email: adminEmail,
+            phone: adminPhone,
+            user_metadata: {
+              full_name: adminPhone === "8143813994" ? "Admin (8143813994)" : "Admin (7032964717)",
+              phone: adminPhone,
+              role: "admin",
+            },
+            aud: "authenticated",
+            created_at: new Date().toISOString(),
+          };
+
+          setAuthenticatedUser(adminUser, "admin");
+          try {
+            await supabase.from("user_roles").upsert(
+              { user_id: resolvedUserId, role: "admin" } as any,
+              { onConflict: "user_id,role" }
+            );
+          } catch {}
+
+          return { error: null, role: "admin" as UserRole };
+        } else {
+          return { error: { message: "Invalid admin password. Access to admin portal is restricted." } };
+        }
+      }
+
       const { data: authData, error } = await (supabase.auth as any).signInWithPassword({ email, password });
       
       if (error) {
@@ -342,7 +437,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
               .eq("user_id", userId)
               .maybeSingle();
             
-            const resolvedRole: UserRole = contractorData ? "contractor" : "homeowner";
+            const isAdmin = checkIsAdmin(profile?.email || email, profile?.phone || cleanDigits);
+            const resolvedRole: UserRole = isAdmin ? "admin" : contractorData ? "contractor" : "homeowner";
             const confirmedUser = {
               id: userId,
               email: profile?.email || email,
@@ -402,6 +498,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             }
           }
         }
+      }
+
+      const authedPhone = (authData.user.phone || authData.user.user_metadata?.phone || "").replace(/\D/g, "");
+      const authedEmail = authData.user.email?.trim().toLowerCase() || "";
+      if (checkIsAdmin(authedEmail, authedPhone)) {
+        userRole = "admin";
       }
 
       console.log("signIn: Final resolved role:", userRole);
@@ -475,6 +577,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       localStorage.removeItem("screww_cached_role");
       localStorage.removeItem("screww_contractor_profile");
       localStorage.removeItem("screww_onboarding_completed");
+      localStorage.removeItem("screww_last_signup_phone");
       await (supabase.auth as any).signOut();
     } catch (e) {
       console.error("Failed to sign out from Supabase:", e);
@@ -483,6 +586,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       localStorage.removeItem("screww_cached_role");
       localStorage.removeItem("screww_contractor_profile");
       localStorage.removeItem("screww_onboarding_completed");
+      localStorage.removeItem("screww_last_signup_phone");
       setUser(null);
       setSession(null);
       setRole(null);
@@ -531,6 +635,20 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const closeAuthModal = () => {
     setAuthModalConfig((prev) => ({ ...prev, isOpen: false }));
   };
+
+  useEffect(() => {
+    const handleOpenSignup = (e: any) => {
+      openAuthModal({
+        initialMode: "signup",
+        title: e?.detail?.title || "Join SCREWW to Continue",
+        description: e?.detail?.description || "Sign up to explore verified contractors, projects, and materials.",
+        roleHint: e?.detail?.roleHint,
+        onSuccess: e?.detail?.onSuccess,
+      });
+    };
+    window.addEventListener("screww:open_signup_modal", handleOpenSignup);
+    return () => window.removeEventListener("screww:open_signup_modal", handleOpenSignup);
+  }, []);
 
   return (
     <AuthContext.Provider value={{ 

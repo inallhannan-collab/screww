@@ -5,7 +5,7 @@
 
 @layer base {
   :root {
-    --background: 0 0% 98%;
+    --background: 0 0% 100%;
     --foreground: 0 0% 13%;
 
     --card: 0 0% 100%;
@@ -98,7 +98,8 @@
   html,
   body {
     font-family: Arial, Helvetica, sans-serif !important;
-    @apply bg-background text-foreground antialiased;
+    background-color: #ffffff !important;
+    @apply bg-white text-foreground antialiased;
     overflow-x: clip;
     width: 100%;
     min-height: 100%;
@@ -330,4 +331,12 @@
   .screww-main-container {
     padding-bottom: 0;
   }
+}
+
+/* Modal open background scroll lock */
+body.modal-open-scroll-lock,
+html.modal-open-scroll-lock {
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+  touch-action: none !important;
 }

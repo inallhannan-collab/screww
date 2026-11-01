@@ -11,15 +11,15 @@ interface PricingModalProps {
 const PricingModal = ({ isOpen, onClose }: PricingModalProps) => {
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-[600px] rounded-3xl p-0 overflow-hidden border-none shadow-2xl">
-        <div className="bg-primary p-6 text-primary-foreground">
-          <div className="flex items-center gap-2 text-xs font-bold text-accent uppercase tracking-widest mb-1">
-            <Sparkles className="h-4 w-4" /> Clear & Transparent Pricing
+      <DialogContent className="sm:max-w-[600px] rounded-3xl p-0 overflow-hidden border-none shadow-2xl [&>button]:text-black [&>button]:bg-white hover:[&>button]:bg-neutral-200 [&>button]:rounded-full [&>button]:w-8 [&>button]:h-8 [&>button]:flex [&>button]:items-center [&>button]:justify-center [&>button]:opacity-100 [&>button]:right-4 [&>button]:top-4 [&>button]:transition-all [&>button]:shadow-md [&>button]:border [&>button]:border-neutral-200 [&>button]:z-50 focus:[&>button]:ring-2 focus:[&>button]:ring-white [&>button>svg]:h-4.5 [&>button>svg]:w-4.5 [&>button>svg]:stroke-[2.5] cursor-pointer">
+        <div className="bg-black p-6 pr-14 text-white">
+          <div className="flex items-center gap-2 text-xs font-bold text-amber-400 uppercase tracking-widest mb-1">
+            <Sparkles className="h-4 w-4 text-amber-400" /> Clear & Transparent Pricing
           </div>
           <DialogTitle className="text-2xl font-display font-extrabold text-white">
             Contractor Lead Pricing & Platform Fees
           </DialogTitle>
-          <DialogDescription className="text-primary-foreground/80 text-xs mt-1">
+          <DialogDescription className="text-white/80 text-xs mt-1">
             Zero hidden charges. Pay only for verified homeowner leads with guaranteed PIN code matching.
           </DialogDescription>
         </div>

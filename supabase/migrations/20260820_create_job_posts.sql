@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS public.job_posts (
   budget_range TEXT DEFAULT '',
   urgency TEXT DEFAULT 'Flexible',
   post_type TEXT DEFAULT 'contractor', -- 'contractor', 'supplier', or 'both'
+  visibility TEXT DEFAULT 'public',    -- 'public' (browse board) or 'private' (direct quote requests only)
   status TEXT DEFAULT 'open',          -- 'open', 'filled', 'closed'
   interested_count INTEGER DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),

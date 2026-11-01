@@ -8,6 +8,7 @@ import { AuthProvider, useAuth } from "@/hooks/useAuth";
 import ScrollToTop from "@/components/ScrollToTop";
 import { SwipeNavigationProvider } from "@/context/SwipeNavigationContext";
 import { supabase } from "@/integrations/supabase/client";
+import PullToRefresh from "@/components/PullToRefresh";
 
 // Core routes loaded directly for instant rendering without loading screens
 import Index from "./pages/Index.tsx";
@@ -30,6 +31,9 @@ const ContractorFollowers = lazy(() => import("./pages/ContractorFollowers.tsx")
 const Settings = lazy(() => import("./pages/Settings.tsx"));
 const Profile = lazy(() => import("./pages/Profile.tsx"));
 const SavedContractors = lazy(() => import("./pages/SavedContractors.tsx"));
+const LikedPosts = lazy(() => import("./pages/LikedPosts.tsx"));
+const CommentedPosts = lazy(() => import("./pages/CommentedPosts.tsx"));
+const SavedPosts = lazy(() => import("./pages/SavedPosts.tsx"));
 const Notifications = lazy(() => import("./pages/Notifications.tsx"));
 const NotFound = lazy(() => import("./pages/NotFound.tsx"));
 
@@ -80,8 +84,22 @@ const OnboardingRouteGuard = () => {
 
     if (!isContractor) return;
 
-    // Allow informational pages and auth flows
-    const allowedPrefixes = ["/onboarding", "/auth", "/terms", "/about", "/how-it-works"];
+    // Allow informational pages, auth flows, and contractor-only pages
+    // (contractor dashboard is only reachable by authenticated contractors — no need to
+    //  re-check onboarding status there; that causes a redirect loop on page refresh)
+    const allowedPrefixes = [
+      "/onboarding",
+      "/auth",
+      "/terms",
+      "/about",
+      "/how-it-works",
+      "/contractor-dashboard",
+      "/dashboard",
+      "/feed",
+      "/profile",
+      "/settings",
+      "/notifications",
+    ];
     const isAllowed = allowedPrefixes.some(
       (prefix) => location.pathname === prefix || location.pathname.startsWith(prefix)
     );
@@ -94,24 +112,44 @@ const OnboardingRouteGuard = () => {
       return;
     }
 
-    // Authoritative check against Supabase contractor_profiles
+    // If onboarding is confirmed complete (localStorage or sessionStorage), skip the
+    // Supabase round-trip. This prevents page refreshes from triggering a redirect race
+    // where the async DB check fires before the page fully renders and bounces the user
+    // to /onboarding even though they are already fully onboarded.
+    const sessionKey = `screww_guard_passed_${user.id}`;
+    if (localStatus === "true" || sessionStorage.getItem(sessionKey) === "true") {
+      sessionStorage.setItem(sessionKey, "true");
+      return;
+    }
+
+    // Authoritative check against Supabase contractor_profiles (first run per session only)
     supabase
       .from("contractor_profiles")
       .select("onboarding_completed")
       .eq("user_id", user.id)
       .maybeSingle()
       .then(
-        ({ data }) => {
-          if (!data || data.onboarding_completed !== true) {
+        ({ data, error }) => {
+          if (error) {
+            // Network/DB error — do NOT redirect; assume complete to avoid false lockouts
+            return;
+          }
+          if (data && data.onboarding_completed === true) {
+            localStorage.setItem(`screww_onboarding_completed_${user.id}`, "true");
+            sessionStorage.setItem(sessionKey, "true");
+          } else if (data && data.onboarding_completed === false) {
+            // Only redirect when the DB explicitly says false
             localStorage.setItem(`screww_onboarding_completed_${user.id}`, "false");
+            sessionStorage.removeItem(sessionKey);
             localStorage.removeItem(`screww_contractor_profile_${user.id}`);
             localStorage.removeItem("screww_contractor_profile");
             navigate("/onboarding", { replace: true });
-          } else {
-            localStorage.setItem(`screww_onboarding_completed_${user.id}`, "true");
           }
+          // data === null means no profile row yet — do NOT redirect (profile may still be creating)
         },
-        () => {}
+        () => {
+          // Promise rejection — silently ignore, do NOT redirect
+        }
       );
   }, [user, role, loading, location.pathname, navigate]);
 
@@ -164,14 +202,18 @@ const App = () => {
           <ScrollToTop />
           <AuthProvider>
             <SwipeNavigationProvider>
+              <PullToRefresh />
               <AuthRecoveryRedirector />
               <OnboardingRouteGuard />
               <Suspense fallback={<PageLoadingFallback />}>
                 <Routes>
                   <Route path="/" element={<Index />} />
                   <Route path="/contractors" element={<Contractors />} />
+                  <Route path="/contractor" element={<Navigate to="/contractors" replace />} />
                   <Route path="/saved-contractors" element={<SavedContractors />} />
-                  <Route path="/saved-posts" element={<Navigate to="/profile?section=saved-posts" replace />} />
+                  <Route path="/liked-posts" element={<LikedPosts />} />
+                  <Route path="/commented-posts" element={<CommentedPosts />} />
+                  <Route path="/saved-posts" element={<SavedPosts />} />
                   <Route path="/contractor/:id" element={<ContractorProfile />} />
                   <Route path="/contractors/:id" element={<ContractorProfile />} />
                   <Route path="/contractor-profile/:id" element={<ContractorProfile />} />

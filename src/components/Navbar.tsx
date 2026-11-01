@@ -23,9 +23,11 @@ import {
   MoreVertical,
   Building2,
   BarChart3,
+  ThumbsUp,
+  MessageSquare,
 } from "lucide-react";
 import ScrewwIcon from "@/components/ScrewwIcon";
-import { useAuth, isValidUUID } from "@/hooks/useAuth";
+import { useAuth, isValidUUID, checkIsAdmin } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import SupportModal from "@/components/SupportModal";
 import ContractorEditProfileModal from "@/components/ContractorEditProfileModal";
@@ -95,6 +97,23 @@ const Navbar = () => {
       return location.pathname === path && location.search === `?${search}`;
     }
     return location.pathname === to;
+  };
+
+  const handleProtectedNav = (to: string, label: string) => {
+    if (!user) {
+      openAuthModal({
+        initialMode: "signup",
+        title: "Join SCREWW to Continue",
+        description: `Sign up to access ${label}.`,
+        onSuccess: () => {
+          navigate(to);
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        },
+      });
+      return;
+    }
+    navigate(to);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   // Single source for navigation links - accessible for all roles, About Us is the last button
@@ -333,17 +352,9 @@ const Navbar = () => {
         </DropdownMenuLabel>
         <DropdownMenuSeparator className="my-1" />
         {role === "contractor" && (
-          <>
-            <DropdownMenuItem 
-              onClick={() => navigate("/dashboard")} 
-              className="cursor-pointer text-xs font-semibold py-2"
-            >
-              <ScrewwIcon className="h-3.5 w-3.5 mr-2" /> Contractor Dashboard
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => navigate(`/contractor/${user.id}`)} className="cursor-pointer text-xs font-semibold py-2">
-              <Eye className="h-3.5 w-3.5 mr-2 text-gray-500" /> View Public Profile
-            </DropdownMenuItem>
-          </>
+          <DropdownMenuItem onClick={() => navigate(`/contractor/${user.id}`)} className="cursor-pointer text-xs font-semibold py-2">
+            <Eye className="h-3.5 w-3.5 mr-2 text-gray-500" /> View Public Profile
+          </DropdownMenuItem>
         )}
         {!isContractorUser && role !== "admin" && (
           <DropdownMenuItem 
@@ -353,7 +364,7 @@ const Navbar = () => {
             <Briefcase className="h-3.5 w-3.5 mr-2 text-gray-500" /> My Projects
           </DropdownMenuItem>
         )}
-        {role === "admin" && (
+        {(role === "admin" || checkIsAdmin(user?.email, user?.phone || (user?.user_metadata as any)?.phone)) && (
           <DropdownMenuItem onClick={() => navigate("/admin")} className="cursor-pointer text-xs font-semibold py-2">
             <ShieldCheck className="h-3.5 w-3.5 mr-2" /> Admin Dashboard
           </DropdownMenuItem>
@@ -366,6 +377,12 @@ const Navbar = () => {
             <User className="h-3.5 w-3.5 mr-2 text-gray-500" /> Edit Profile
           </DropdownMenuItem>
         )}
+        <DropdownMenuItem 
+          onClick={() => navigate("/saved-contractors")} 
+          className="cursor-pointer text-xs font-semibold py-2"
+        >
+          <Bookmark className="h-3.5 w-3.5 mr-2 text-gray-500" /> Saved Contractors
+        </DropdownMenuItem>
         <DropdownMenuItem 
           onClick={() => navigate("/settings")} 
           className="cursor-pointer text-xs font-semibold py-2"
@@ -388,7 +405,7 @@ const Navbar = () => {
           }} 
           className="cursor-pointer text-xs font-semibold py-2"
         >
-          <Clock className="h-3.5 w-3.5 mr-2 text-black" /> Help
+          <Clock className="h-3.5 w-3.5 mr-2 text-black" /> My Support Requests
         </DropdownMenuItem>
         <DropdownMenuItem 
           onClick={() => navigate("/terms")} 
@@ -409,7 +426,7 @@ const Navbar = () => {
 
   return (
     <>
-      <header className="fixed top-0 left-0 right-0 z-50 border-b border-border/50 bg-white shadow-xs pt-[env(safe-area-inset-top,0px)] shadow-[0_-100px_0_0_#ffffff,0_1px_2px_0_rgb(0_0_0_/_0.05)] before:content-[''] before:absolute before:inset-x-0 before:-top-32 before:h-32 before:bg-white before:pointer-events-none">
+      <header className="fixed top-0 left-0 right-0 z-50 border-none bg-white pt-[env(safe-area-inset-top,0px)] before:content-[''] before:absolute before:inset-x-0 before:-top-32 before:h-32 before:bg-white before:pointer-events-none">
       <div className="container flex h-16 items-center justify-between">
         <Link
           to={isContractorUser ? "/contractor-dashboard" : "/"}
@@ -428,7 +445,20 @@ const Navbar = () => {
             <Link
               key={link.to}
               to={link.to}
-              onClick={() => {
+              onClick={(e) => {
+                if (!user) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  openAuthModal({
+                    initialMode: "signup",
+                    title: "Join SCREWW to Continue",
+                    description: `Sign up to access ${link.label}.`,
+                    onSuccess: () => {
+                      navigate(link.to);
+                    },
+                  });
+                  return;
+                }
                 if (link.to === "/feed" && location.pathname === "/feed") {
                   window.dispatchEvent(new CustomEvent("screww_refresh_feed"));
                 }
@@ -479,95 +509,167 @@ const Navbar = () => {
           )}
 
           {/* 3-Dot Vertical Menu - on extreme right beside notification button */}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                className={`flex items-center justify-center h-9 w-9 rounded-full transition-colors cursor-pointer outline-none hover:bg-neutral-100 ${
-                  location.pathname === "/about" || location.pathname === "/settings"
-                    ? "text-black bg-neutral-100 font-bold"
-                    : "text-neutral-700"
-                }`}
-                aria-label="More options"
+          {!(
+            location.pathname === "/profile" ||
+            location.pathname.startsWith("/profile/") ||
+            location.pathname.startsWith("/contractor/") ||
+            location.pathname.startsWith("/contractor-profile/")
+          ) && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className={`flex items-center justify-center h-9 w-9 rounded-full transition-colors cursor-pointer outline-none hover:bg-neutral-100 ${
+                    location.pathname === "/about" || location.pathname === "/settings" || location.search.includes("view=")
+                      ? "text-black bg-neutral-100 font-bold"
+                      : "text-neutral-700"
+                  }`}
+                  aria-label="More options"
+                >
+                  <MoreVertical className="h-5 w-5" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                side="bottom"
+                sideOffset={8}
+                className="w-52 rounded-2xl p-1.5 bg-white shadow-2xl border border-neutral-200 animate-in fade-in zoom-in-95"
               >
-                <MoreVertical className="h-5 w-5" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="end"
-              side="bottom"
-              sideOffset={8}
-              className="w-48 rounded-2xl p-1.5 bg-white shadow-2xl border border-neutral-200 animate-in fade-in zoom-in-95 z-[70]"
-            >
-              {isContractorUser && (
-                <>
-                  <DropdownMenuItem
-                    onClick={() => {
-                      navigate(`/contractor/${user?.id}`);
-                      window.scrollTo({ top: 0, behavior: "smooth" });
-                    }}
-                    className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-neutral-800 hover:bg-neutral-100 hover:text-black cursor-pointer"
-                  >
-                    <Eye className="h-4 w-4 text-neutral-600" />
-                    <span>Public Profile</span>
-                  </DropdownMenuItem>
+                {/* 1. Feed Page Menu Options */}
+                {location.pathname === "/feed" ||
+                location.pathname.startsWith("/feed") ||
+                location.pathname === "/liked-posts" ||
+                location.pathname === "/commented-posts" ||
+                location.pathname === "/saved-posts" ? (
+                  <>
+                    <DropdownMenuItem
+                      onClick={() => handleProtectedNav("/liked-posts", "Liked Posts")}
+                      className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-neutral-800 hover:bg-neutral-100 hover:text-black cursor-pointer"
+                    >
+                      <ThumbsUp className="h-4 w-4 text-neutral-700" />
+                      <span>Liked Posts</span>
+                    </DropdownMenuItem>
 
-                  <DropdownMenuItem
-                    onClick={() => {
-                      navigate("/feed/analytics");
-                      window.scrollTo({ top: 0, behavior: "smooth" });
-                    }}
-                    className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-neutral-800 hover:bg-neutral-100 hover:text-black cursor-pointer"
-                  >
-                    <BarChart3 className="h-4 w-4 text-neutral-600" />
-                    <span>Feed Analytics</span>
-                  </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => handleProtectedNav("/commented-posts", "Commented Posts")}
+                      className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-neutral-800 hover:bg-neutral-100 hover:text-black cursor-pointer"
+                    >
+                      <MessageSquare className="h-4 w-4 text-neutral-700" />
+                      <span>Commented Posts</span>
+                    </DropdownMenuItem>
 
-                  <DropdownMenuItem
-                    onClick={() => {
-                      setIsEditProfileOpen(true);
-                    }}
-                    className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-neutral-800 hover:bg-neutral-100 hover:text-black cursor-pointer"
-                  >
-                    <User className="h-4 w-4 text-neutral-600" />
-                    <span>Edit Profile</span>
-                  </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => handleProtectedNav("/saved-posts", "Saved Posts")}
+                      className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-neutral-800 hover:bg-neutral-100 hover:text-black cursor-pointer"
+                    >
+                      <Bookmark className="h-4 w-4 text-neutral-700" />
+                      <span>Saved Posts</span>
+                    </DropdownMenuItem>
 
-                  <DropdownMenuItem
-                    onClick={() => {
-                      setIsAddProjectOpen(true);
-                    }}
-                    className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-neutral-800 hover:bg-neutral-100 hover:text-black cursor-pointer"
-                  >
-                    <PlusCircle className="h-4 w-4 text-neutral-600" />
-                    <span>Add Project</span>
-                  </DropdownMenuItem>
-                </>
-              )}
+                    {(location.pathname === "/liked-posts" ||
+                      location.pathname === "/commented-posts" ||
+                      location.pathname === "/saved-posts") && (
+                      <DropdownMenuItem
+                        onClick={() => handleProtectedNav("/feed", "All Feed Posts")}
+                        className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-neutral-800 hover:bg-neutral-100 hover:text-black cursor-pointer border-t border-neutral-100 mt-1"
+                      >
+                        <Flame className="h-4 w-4 text-neutral-700" />
+                        <span>All Feed Posts</span>
+                      </DropdownMenuItem>
+                    )}
+                  </>
+                ) : location.pathname === "/contractors" ||
+                  location.pathname.startsWith("/contractors") ||
+                  location.pathname === "/saved-contractors" ? (
+                  /* 2. Contractors Page Menu Options */
+                  <>
+                    <DropdownMenuItem
+                      onClick={() => handleProtectedNav("/saved-contractors", "Saved Contractors")}
+                      className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-neutral-800 hover:bg-neutral-100 hover:text-black cursor-pointer"
+                    >
+                      <Bookmark className="h-4 w-4 text-neutral-700" />
+                      <span>Saved Contractors</span>
+                    </DropdownMenuItem>
 
-              <DropdownMenuItem
-                onClick={() => {
-                  navigate("/about");
-                  window.scrollTo({ top: 0, behavior: "smooth" });
-                }}
-                className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-neutral-800 hover:bg-neutral-100 hover:text-black cursor-pointer"
-              >
-                <Building2 className="h-4 w-4 text-neutral-600" />
-                <span>About Us</span>
-              </DropdownMenuItem>
+                    {location.pathname === "/saved-contractors" && (
+                      <DropdownMenuItem
+                        onClick={() => handleProtectedNav("/contractors", "Browse Contractors")}
+                        className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-neutral-800 hover:bg-neutral-100 hover:text-black cursor-pointer border-t border-neutral-100 mt-1"
+                      >
+                        <Users className="h-4 w-4 text-neutral-700" />
+                        <span>Browse Contractors</span>
+                      </DropdownMenuItem>
+                    )}
+                  </>
+                ) : (
+                  /* 3. Home Page, Post Page & Other Pages - Keep existing options exactly as now */
+                  <>
+                    {isContractorUser && (
+                      <>
+                        <DropdownMenuItem
+                          onClick={() => {
+                            navigate(`/contractor/${user?.id}`);
+                            window.scrollTo({ top: 0, behavior: "smooth" });
+                          }}
+                          className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-neutral-800 hover:bg-neutral-100 hover:text-black cursor-pointer"
+                        >
+                          <Eye className="h-4 w-4 text-neutral-600" />
+                          <span>Public Profile</span>
+                        </DropdownMenuItem>
 
-              <DropdownMenuItem
-                onClick={() => {
-                  navigate("/settings");
-                  window.scrollTo({ top: 0, behavior: "smooth" });
-                }}
-                className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-neutral-800 hover:bg-neutral-100 hover:text-black cursor-pointer"
-              >
-                <SettingsIcon className="h-4 w-4 text-neutral-600" />
-                <span>Settings</span>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+                        <DropdownMenuItem
+                          onClick={() => {
+                            navigate("/feed/analytics");
+                            window.scrollTo({ top: 0, behavior: "smooth" });
+                          }}
+                          className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-neutral-800 hover:bg-neutral-100 hover:text-black cursor-pointer"
+                        >
+                          <BarChart3 className="h-4 w-4 text-neutral-600" />
+                          <span>Feed Analytics</span>
+                        </DropdownMenuItem>
+
+                        <DropdownMenuItem
+                          onClick={() => {
+                            setIsEditProfileOpen(true);
+                          }}
+                          className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-neutral-800 hover:bg-neutral-100 hover:text-black cursor-pointer"
+                        >
+                          <User className="h-4 w-4 text-neutral-600" />
+                          <span>Edit Profile</span>
+                        </DropdownMenuItem>
+
+                        <DropdownMenuItem
+                          onClick={() => {
+                            setIsAddProjectOpen(true);
+                          }}
+                          className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-neutral-800 hover:bg-neutral-100 hover:text-black cursor-pointer"
+                        >
+                          <PlusCircle className="h-4 w-4 text-neutral-600" />
+                          <span>Add Project</span>
+                        </DropdownMenuItem>
+                      </>
+                    )}
+
+                    <DropdownMenuItem
+                      onClick={() => handleProtectedNav("/about", "About Us")}
+                      className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-neutral-800 hover:bg-neutral-100 hover:text-black cursor-pointer"
+                    >
+                      <Building2 className="h-4 w-4 text-neutral-600" />
+                      <span>About Us</span>
+                    </DropdownMenuItem>
+
+                    <DropdownMenuItem
+                      onClick={() => handleProtectedNav("/settings", "Settings")}
+                      className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-semibold text-neutral-800 hover:bg-neutral-100 hover:text-black cursor-pointer"
+                    >
+                      <SettingsIcon className="h-4 w-4 text-neutral-600" />
+                      <span>Settings</span>
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
         </div>
       </div>
     </header>
@@ -579,7 +681,7 @@ const Navbar = () => {
       createPortal(
         <nav
           aria-label="Mobile Navigation"
-          className="screww-mobile-bottom-nav fixed bottom-[-8px] inset-x-0 left-0 right-0 w-full z-50 lg:hidden bg-white border-t border-gray-200"
+          className="screww-mobile-bottom-nav fixed bottom-[-8px] inset-x-0 left-0 right-0 w-full z-50 lg:hidden bg-white border-none border-t-0 shadow-[0_-4px_16px_rgba(0,0,0,0.03)]"
           style={{
             position: "fixed",
             bottom: "-8px",
@@ -599,12 +701,37 @@ const Navbar = () => {
                 <Link
                   key={link.to}
                   to={link.to}
-                  onClick={() => {
+                  onClick={(e) => {
+                    if (!user) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      openAuthModal({
+                        initialMode: "signup",
+                        title: "Join SCREWW to Continue",
+                        description: `Sign up to access ${link.label}.`,
+                        onSuccess: () => {
+                          navigate(link.to);
+                          const currentIdx = getCurrentTabIndex();
+                          if (currentIdx >= 0 && idx !== currentIdx) {
+                            triggerSlide(idx > currentIdx ? "from-right" : "from-left");
+                          }
+                        },
+                      });
+                      return;
+                    }
+                    const currentIdx = getCurrentTabIndex();
+                    // If tapping the already-active tab, reload the current page
+                    // (same behaviour as native iOS/Android apps)
+                    if (active || idx === currentIdx) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      window.location.reload();
+                      return;
+                    }
                     if (link.to === "/feed" && location.pathname === "/feed") {
                       window.dispatchEvent(new CustomEvent("screww_refresh_feed"));
                     }
                     window.scrollTo({ top: 0, behavior: "smooth" });
-                    const currentIdx = getCurrentTabIndex();
                     if (currentIdx >= 0 && idx !== currentIdx) {
                       triggerSlide(idx > currentIdx ? "from-right" : "from-left");
                     }

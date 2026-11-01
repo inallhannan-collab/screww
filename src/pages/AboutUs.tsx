@@ -132,7 +132,7 @@ const AboutUs = () => {
                 <h2 className="text-2xl sm:text-3xl md:text-[32px] font-bold text-[#1a1a1a] tracking-tight leading-[1.25]">
                   Born from a simple{" "}
                   <br className="hidden sm:inline" />
-                  question — why is it so hard{" "}
+                  question: why is it so hard{" "}
                   <br className="hidden sm:inline" />
                   to find the right people{" "}
                   <br className="hidden sm:inline" />
@@ -141,7 +141,7 @@ const AboutUs = () => {
 
                 <div className="space-y-4 text-gray-600 text-[13.5px] sm:text-sm leading-relaxed pt-1">
                   <p>
-                    We saw homeowners struggling with endless referrals, fragmented local networks and no real way to compare quality, pricing or past work. So we decided to build something better — a platform that puts transparency, choice and control back in the hands of the people who matter.
+                    We saw homeowners struggling with endless referrals, fragmented local networks and no real way to compare quality, pricing or past work. So we decided to build something better: a platform that puts transparency, choice and control back in the hands of the people who matter.
                   </p>
                   <p>
                     What started as a small idea between a few passionate builders and technologists is now a growing platform on a mission to transform how India builds.
@@ -247,7 +247,7 @@ const AboutUs = () => {
                 </h3>
 
                 <p className="text-gray-300 text-[13.5px] sm:text-sm leading-relaxed pt-1 font-normal">
-                  Homeowners face too many uncertainties — unreliable information, no price transparency, and little visibility into a professional's real work. On the other side, skilled professionals struggle to find consistent work and the right clients.
+                  Homeowners face too many uncertainties: unreliable information, no price transparency, and little visibility into a professional's real work. On the other side, skilled professionals struggle to find consistent work and the right clients.
                 </p>
 
                 <p className="text-gray-100 font-semibold text-sm pt-1">
@@ -274,7 +274,7 @@ const AboutUs = () => {
                 </h3>
 
                 <p className="text-gray-300 text-[13.5px] sm:text-sm leading-relaxed pt-1 font-normal">
-                  We're not just creating a marketplace. We're building a long-term ecosystem that will go far beyond contractor discovery — including construction materials, labour hiring, project management and more.
+                  We're not just creating a marketplace. We're building a long-term ecosystem that will go far beyond contractor discovery, including construction materials, labour hiring, project management and more.
                 </p>
 
                 <p className="text-gray-100 font-semibold text-sm pt-1">
@@ -332,7 +332,7 @@ const AboutUs = () => {
 
                 <div className="space-y-4 text-gray-600 text-[13.5px] sm:text-sm leading-relaxed pt-1">
                   <p>
-                    We envision a future where building a home is as easy as planning a trip — with the right information, the right people and the right tools, all in one place.
+                    We envision a future where building a home is as easy as planning a trip with the right information, the right people and the right tools, all in one place.
                   </p>
                   <p>
                     From finding skilled professionals to sourcing materials, hiring labour and managing your project, Screww aims to be the go-to platform for every stage of construction.
@@ -372,7 +372,7 @@ const AboutUs = () => {
                 </h3>
 
                 <p className="text-gray-400 text-xs sm:text-[13px] leading-relaxed pt-1 max-w-sm">
-                  We're a team of builders, problem-solvers and dreamers — working towards a future where construction is simpler, more transparent and more accessible for everyone.
+                  We're a team of builders, problem-solvers and dreamers working towards a future where construction is simpler, more transparent and more accessible for everyone.
                 </p>
               </motion.div>
 
@@ -483,7 +483,7 @@ const AboutUs = () => {
 
                 <div className="space-y-3.5 text-gray-300 text-[13px] sm:text-sm leading-relaxed pt-1 font-normal">
                   <p>
-                    Thank you for being part of this journey — whether you're a homeowner, a skilled professional, or someone who believes in a simpler, more connected construction future.
+                    Thank you for being part of this journey, whether you're a homeowner, a skilled professional, or someone who believes in a simpler, more connected construction future.
                   </p>
                   <p className="text-gray-200">
                     Because at Screww, we believe:{" "}
@@ -504,7 +504,7 @@ const AboutUs = () => {
                   <blockquote className="italic text-gray-200 text-base sm:text-[17px] leading-snug">
                     “To the homeowners chasing their dreams,{" "}
                     <br className="hidden sm:inline" />
-                    and the skilled hands with the talent to build them —{" "}
+                    and the skilled hands with the talent to build them,{" "}
                     <br className="hidden sm:inline" />
                     this is for you.”
                   </blockquote>
@@ -514,7 +514,7 @@ const AboutUs = () => {
                       CRAFTING DREAMS. BUILDING REALITY.
                     </p>
                     <p className="text-xs sm:text-sm font-bold tracking-wider text-white">
-                      — HANNAN & AKSHITH
+                      HANNAN & AKSHITH
                     </p>
                     <p className="text-[11px] sm:text-xs text-gray-400">
                       (Co-founders of Screww)

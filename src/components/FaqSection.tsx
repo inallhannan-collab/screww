@@ -45,7 +45,7 @@ const faqs = [
   {
     id: "item-6",
     question: "Can I manage milestones and active projects on SCREWW?",
-    answer: "Yes! The platform includes interactive status tracking, milestone management, and verified client review features so you can track progress from foundation to finish seamlessly.",
+    answer: "Yes! The platform includes interactive status tracking, milestone management, and client review features so you can track progress from foundation to finish seamlessly.",
     icon: CheckCircle2,
   },
 ];

@@ -15,13 +15,9 @@ interface EditProfileModalProps {
 }
 
 const POPULAR_CITIES = [
-  "Visakhapatnam",
-  "Hyderabad",
-  "Bangalore",
-  "Vijayawada",
-  "Chennai",
-  "Mumbai",
+  "Bengaluru",
   "Delhi",
+  "Hyderabad",
 ];
 
 const EditProfileModal = ({ isOpen, onClose }: EditProfileModalProps) => {
@@ -232,14 +228,11 @@ const EditProfileModal = ({ isOpen, onClose }: EditProfileModalProps) => {
                   <Mail className="h-3.5 w-3.5 text-neutral-800" />
                   <span className="font-semibold text-gray-800 dark:text-gray-200 truncate max-w-[200px]">{user.email}</span>
                 </div>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-neutral-100 text-neutral-800 border border-neutral-300 flex items-center gap-1">
-                  <CheckCircle2 className="h-3 w-3 text-neutral-800" /> Verified
-                </span>
               </div>
             )}
             {!formattedPhone && (!user?.email || isSyntheticEmail) && (
               <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">Account Verified</span>
+                <span className="text-muted-foreground">Account Status</span>
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-neutral-100 text-neutral-800 border border-neutral-300 flex items-center gap-1">
                   <CheckCircle2 className="h-3 w-3 text-neutral-800" /> Active
                 </span>
@@ -271,7 +264,7 @@ const EditProfileModal = ({ isOpen, onClose }: EditProfileModalProps) => {
             </Label>
             <Input
               type="text"
-              placeholder="e.g. Visakhapatnam, Andhra Pradesh"
+              placeholder="e.g. Bengaluru, Karnataka"
               value={location}
               onChange={(e) => setLocation(autoCapitalizeFirstLetter(e.target.value))}
               onBlur={() => setLocation(toTitleCase(location.trim()))}

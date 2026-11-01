@@ -23,16 +23,52 @@ TabsList.displayName = TabsPrimitive.List.displayName;
 const TabsTrigger = React.forwardRef<
   React.ElementRef<typeof TabsPrimitive.Trigger>,
   React.ComponentPropsWithoutRef<typeof TabsPrimitive.Trigger>
->(({ className, ...props }, ref) => (
-  <TabsPrimitive.Trigger
-    ref={ref}
-    className={cn(
-      "inline-flex items-center justify-center whitespace-nowrap rounded-sm px-3 py-1.5 text-sm font-medium ring-offset-background transition-all data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50",
-      className,
-    )}
-    {...props}
-  />
-));
+>(({ className, onClick, ...props }, ref) => {
+  const innerRef = React.useRef<HTMLButtonElement | null>(null);
+
+  React.useImperativeHandle(ref, () => innerRef.current as HTMLButtonElement);
+
+  const handleClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    // Check local authentication state
+    const customUser = localStorage.getItem("screww_custom_user");
+    const supabaseSession = localStorage.getItem("sb-zcgfskkewvrmxeyqfptj-auth-token") || localStorage.getItem("supabase.auth.token");
+    const isAuthed = Boolean(customUser || supabaseSession);
+
+    if (!isAuthed) {
+      e.preventDefault();
+      e.stopPropagation();
+      const tabLabel = typeof props.children === "string" ? props.children : "this tab";
+      window.dispatchEvent(
+        new CustomEvent("screww:open_signup_modal", {
+          detail: {
+            title: "Join SCREWW to Continue",
+            description: `Sign up to view ${tabLabel}.`,
+            onSuccess: () => {
+              if (innerRef.current) {
+                innerRef.current.click();
+              }
+            },
+          },
+        })
+      );
+      return;
+    }
+
+    onClick?.(e);
+  };
+
+  return (
+    <TabsPrimitive.Trigger
+      ref={innerRef}
+      onClick={handleClick}
+      className={cn(
+        "inline-flex items-center justify-center whitespace-nowrap rounded-sm px-3 py-1.5 text-sm font-medium ring-offset-background transition-all data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50",
+        className,
+      )}
+      {...props}
+    />
+  );
+});
 TabsTrigger.displayName = TabsPrimitive.Trigger.displayName;
 
 const TabsContent = React.forwardRef<

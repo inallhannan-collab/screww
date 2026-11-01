@@ -1,7 +1,13 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
-import { useAuth } from "@/hooks/useAuth";
+import {
+  useAuth,
+  checkIsAdmin,
+  AUTHORIZED_ADMIN_PHONES,
+  AUTHORIZED_ADMIN_EMAILS,
+  ADMIN_MASTER_PASSWORD,
+} from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -15,7 +21,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import Layout from "@/components/Layout";
 import {
   Users, ShieldCheck, ShieldAlert, UserX, CheckCircle2, XCircle,
-  Search, AlertTriangle, Activity, Eye, Ban, Unlock, Wrench, RefreshCcw, Package, ExternalLink,
+  Search, AlertTriangle, Activity, Eye, EyeOff, Lock, Ban, Unlock, Wrench, RefreshCcw, Package, ExternalLink,
   MapPin, FileText, Phone, Mail, Calendar, Shield, Info, Edit, LogOut, Headphones, Trash2, Bug
 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -100,8 +106,15 @@ const maskAadhaar = (aadhar?: string | null): string => {
 };
 
 const AdminDashboard = () => {
-  const { user, role, loading, signOut } = useAuth();
+  const { user, role, loading, signOut, signIn } = useAuth();
   const navigate = useNavigate();
+
+  // Admin Portal Gate State
+  const [adminPhoneInput, setAdminPhoneInput] = useState("");
+  const [adminPassInput, setAdminPassInput] = useState("");
+  const [showAdminPass, setShowAdminPass] = useState(false);
+  const [adminLoginError, setAdminLoginError] = useState<string | null>(null);
+  const [isAdminSubmitting, setIsAdminSubmitting] = useState(false);
 
   const handleSignOut = async () => {
     await signOut();
@@ -276,35 +289,49 @@ const AdminDashboard = () => {
     }
   };
 
-  const AUTHORIZED_ADMIN_EMAILS = [
-    "teamscreww@gmail.com",
-    "admin@screww.in",
-    "support@screww.in",
-  ];
+  const isAuthorizedAdmin = (email?: string | null, _userRole?: string | null, phone?: string | null) => {
+    const cleanPhone = (phone || (email?.includes("@screww.in") ? email.split("@")[0] : "") || "").replace(/\D/g, "").slice(-10);
+    const cleanEmail = (email || "").trim().toLowerCase();
 
-  const isAuthorizedAdmin = (email?: string | null, userRole?: string | null) => {
-    if (userRole === "admin") return true;
-    if (!email) return false;
-    const cleanEmail = email.trim().toLowerCase();
-    return AUTHORIZED_ADMIN_EMAILS.includes(cleanEmail);
+    // STRICT: Only the 2 designated admin mobile numbers (or their @screww.in emails) are authorized
+    if (AUTHORIZED_ADMIN_PHONES.includes(cleanPhone)) return true;
+    if (AUTHORIZED_ADMIN_EMAILS.includes(cleanEmail)) return true;
+    return false;
   };
 
-  useEffect(() => {
-    if (!loading) {
-      if (!user) {
-        navigate("/auth?mode=login");
-      } else if (role !== null && role !== "admin") {
-        const hasAdminAccess = isAuthorizedAdmin(user.email, role);
-        if (!hasAdminAccess) {
-          navigate("/");
-          toast.error("Access denied. Admin only.");
-        }
-      }
+  const handleAdminGateLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAdminLoginError(null);
+    const clean = adminPhoneInput.replace(/\D/g, "").slice(-10);
+    if (!AUTHORIZED_ADMIN_PHONES.includes(clean)) {
+      setAdminLoginError("Access Denied: Only authorized mobile numbers (8143813994, 7032964717) can access the admin portal.");
+      return;
     }
-  }, [user, loading, role, navigate]);
+    const trimmed = adminPassInput.trim();
+    if (trimmed !== ADMIN_MASTER_PASSWORD && adminPassInput !== " Screww@26032026 ") {
+      setAdminLoginError("Invalid password. Please enter the authorized admin password.");
+      return;
+    }
+
+    setIsAdminSubmitting(true);
+    const { error } = await signIn(clean, adminPassInput);
+    setIsAdminSubmitting(false);
+
+    if (error) {
+      setAdminLoginError(error.message || "Failed to authenticate admin.");
+    } else {
+      toast.success("Admin portal unlocked successfully!");
+    }
+
+
+  };
+
+
+
 
   useEffect(() => {
-    const hasAdminAccess = isAuthorizedAdmin(user?.email, role);
+    const uPhone = user?.phone || (user?.user_metadata as any)?.phone;
+    const hasAdminAccess = isAuthorizedAdmin(user?.email, role, uPhone);
     if (hasAdminAccess) {
       fetchData();
     }
@@ -437,12 +464,27 @@ const AdminDashboard = () => {
       // 2. Call RPC if configured (purges candidate tables and storage.objects)
       const { data, error } = await supabase.rpc("purge_test_launch_data");
 
-      // 3. Direct database cleanup fallback
+      // 3. Direct database cleanup fallback in cascading foreign-key safe order
       try {
+        // Child tables first (tables that reference other records)
+        await supabase.from("contractor_projects" as any).delete().neq("id", "00000000-0000-0000-0000-000000000000");
         await supabase.from("contractor_portfolio").delete().neq("id", "00000000-0000-0000-0000-000000000000");
         await supabase.from("contractor_reviews").delete().neq("id", "00000000-0000-0000-0000-000000000000");
+        await supabase.from("job_interests" as any).delete().neq("id", "00000000-0000-0000-0000-000000000000");
+        await supabase.from("job_bids" as any).delete().neq("id", "00000000-0000-0000-0000-000000000000");
+        await supabase.from("project_requests").delete().neq("id", "00000000-0000-0000-0000-000000000000");
+        await supabase.from("contractor_leads" as any).delete().neq("id", "00000000-0000-0000-0000-000000000000");
+        await supabase.from("supplier_inquiries" as any).delete().neq("id", "00000000-0000-0000-0000-000000000000");
+        await supabase.from("supplier_reviews" as any).delete().neq("id", "00000000-0000-0000-0000-000000000000");
+        await supabase.from("supplier_products" as any).delete().neq("id", "00000000-0000-0000-0000-000000000000");
+        await supabase.from("notifications").delete().neq("id", "00000000-0000-0000-0000-000000000000");
+
+        // Parent contractor & supplier profiles next
         await supabase.from("contractor_profiles").delete().neq("id", "00000000-0000-0000-0000-000000000000");
-      } catch { }
+        await supabase.from("supplier_profiles" as any).delete().neq("id", "00000000-0000-0000-0000-000000000000");
+      } catch (err) {
+        console.warn("Direct DB cleanup note:", err);
+      }
 
       if (error) {
         toast.info("Please execute clean_launch_data.sql in Supabase SQL editor: " + error.message, { duration: 8000 });
@@ -465,7 +507,116 @@ const AdminDashboard = () => {
   };
 
   if (loading) return <Layout><div className="container py-20 text-center">Loading...</div></Layout>;
-  if (role !== "admin") return null;
+  const uPhone = user?.phone || (user?.user_metadata as any)?.phone;
+  const hasAdminAccess = isAuthorizedAdmin(user?.email, role, uPhone);
+
+  if (!hasAdminAccess) {
+    return (
+      <Layout>
+        <div className="min-h-[80vh] flex items-center justify-center py-12 px-4 sm:px-6">
+          <Card className="max-w-md w-full shadow-2xl border-neutral-200 rounded-2xl overflow-hidden bg-white">
+            <div className="bg-neutral-950 text-white p-6 sm:p-8 text-center relative">
+              <div className="w-14 h-14 rounded-2xl bg-white/10 flex items-center justify-center mx-auto mb-4 border border-white/20">
+                <ShieldCheck className="h-7 w-7 text-amber-400" />
+              </div>
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight">SCREWW Admin Portal</h1>
+              <p className="text-xs text-neutral-400 mt-1.5">
+                Restricted access for authorized administrators only.
+              </p>
+              <div className="mt-3 inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-400/20 text-amber-300 border border-amber-400/30">
+                <Lock className="h-3 w-3" /> Protected System
+              </div>
+            </div>
+
+            <CardContent className="p-6 sm:p-8">
+              <form onSubmit={handleAdminGateLogin} className="space-y-4">
+                {adminLoginError && (
+                  <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-medium text-red-800 flex items-start gap-2">
+                    <AlertTriangle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
+                    <span>{adminLoginError}</span>
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="admin-phone" className="text-xs font-bold text-neutral-700">
+                    Admin Mobile Number
+                  </Label>
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-neutral-500">
+                      +91
+                    </span>
+                    <Input
+                      id="admin-phone"
+                      type="tel"
+                      maxLength={10}
+                      value={adminPhoneInput}
+                      onChange={(e) => setAdminPhoneInput(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                      placeholder="8143813994 or 7032964717"
+                      className="pl-11 h-11 text-sm font-medium rounded-xl border-neutral-300 focus-visible:ring-black"
+                      required
+                    />
+                  </div>
+                  <p className="text-[10px] text-neutral-500">
+                    Access restricted strictly to 8143813994 &amp; 7032964717
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="admin-password" className="text-xs font-bold text-neutral-700">
+                    Admin Password
+                  </Label>
+                  <div className="relative">
+                    <Input
+                      id="admin-password"
+                      type={showAdminPass ? "text" : "password"}
+                      value={adminPassInput}
+                      onChange={(e) => setAdminPassInput(e.target.value)}
+                      placeholder="Enter admin password"
+                      className="pr-10 h-11 text-sm font-medium rounded-xl border-neutral-300 focus-visible:ring-black"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowAdminPass(!showAdminPass)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700 cursor-pointer"
+                    >
+                      {showAdminPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <Button
+                  type="submit"
+                  disabled={isAdminSubmitting}
+                  className="w-full h-11 rounded-xl bg-neutral-950 hover:bg-neutral-800 text-white font-semibold text-sm shadow-md transition-all mt-2 cursor-pointer"
+                >
+                  {isAdminSubmitting ? (
+                    <span className="flex items-center gap-2">
+                      <RefreshCcw className="h-4 w-4 animate-spin" /> Verifying Credentials...
+                    </span>
+                  ) : (
+                    <span className="flex items-center gap-2">
+                      <Unlock className="h-4 w-4" /> Access Admin Portal
+                    </span>
+                  )}
+                </Button>
+
+                <div className="text-center pt-2">
+                  <button
+                    type="button"
+                    onClick={() => navigate("/")}
+                    className="text-xs text-neutral-500 hover:text-neutral-900 font-medium underline underline-offset-4 cursor-pointer"
+                  >
+                    Return to Homepage
+                  </button>
+                </div>
+              </form>
+            </CardContent>
+          </Card>
+        </div>
+      </Layout>
+    );
+  }
 
   return (
     <Layout>

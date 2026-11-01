@@ -14,6 +14,66 @@ export type Database = {
   }
   public: {
     Tables: {
+      contractor_project_experiences: {
+        Row: {
+          client_name: string | null
+          client_phone: string | null
+          contractor_id: string
+          created_at: string
+          description: string | null
+          end_month: number | null
+          end_year: number | null
+          id: string
+          is_ongoing: boolean
+          project_budget: number | null
+          project_images: string[] | null
+          project_location: string | null
+          project_title: string
+          project_type: string
+          start_month: number
+          start_year: number
+          updated_at: string
+        }
+        Insert: {
+          client_name?: string | null
+          client_phone?: string | null
+          contractor_id: string
+          created_at?: string
+          description?: string | null
+          end_month?: number | null
+          end_year?: number | null
+          id?: string
+          is_ongoing?: boolean
+          project_budget?: number | null
+          project_images?: string[] | null
+          project_location?: string | null
+          project_title: string
+          project_type?: string
+          start_month: number
+          start_year: number
+          updated_at?: string
+        }
+        Update: {
+          client_name?: string | null
+          client_phone?: string | null
+          contractor_id?: string
+          created_at?: string
+          description?: string | null
+          end_month?: number | null
+          end_year?: number | null
+          id?: string
+          is_ongoing?: boolean
+          project_budget?: number | null
+          project_images?: string[] | null
+          project_location?: string | null
+          project_title?: string
+          project_type?: string
+          start_month?: number
+          start_year?: number
+          updated_at?: string
+        }
+        Relationships: []
+      }
       contractor_portfolio: {
         Row: {
           contractor_id: string
@@ -72,6 +132,7 @@ export type Database = {
           portfolio_images: string[] | null
           pricing_max: number | null
           pricing_min: number | null
+          pricing_unit: string | null
           reference_contacts: Json | null
           reference_details: string | null
           trust_score: number | null
@@ -99,6 +160,7 @@ export type Database = {
           portfolio_images?: string[] | null
           pricing_max?: number | null
           pricing_min?: number | null
+          pricing_unit?: string | null
           reference_contacts?: Json | null
           reference_details?: string | null
           trust_score?: number | null
@@ -126,6 +188,7 @@ export type Database = {
           portfolio_images?: string[] | null
           pricing_max?: number | null
           pricing_min?: number | null
+          pricing_unit?: string | null
           reference_contacts?: Json | null
           reference_details?: string | null
           trust_score?: number | null
@@ -602,6 +665,7 @@ export type Database = {
           budget_range: string | null
           urgency: string | null
           post_type: string | null
+          visibility: string | null
           status: string
           interested_count: number | null
           created_at: string
@@ -619,6 +683,7 @@ export type Database = {
           budget_range?: string | null
           urgency?: string | null
           post_type?: string | null
+          visibility?: string | null
           status?: string
           interested_count?: number | null
           created_at?: string
@@ -636,6 +701,7 @@ export type Database = {
           budget_range?: string | null
           urgency?: string | null
           post_type?: string | null
+          visibility?: string | null
           status?: string
           interested_count?: number | null
           created_at?: string

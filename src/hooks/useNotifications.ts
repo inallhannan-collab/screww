@@ -4,6 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { 
   AppNotification, 
   fetchUserNotifications, 
+  getCachedUserNotifications,
   markNotificationAsRead, 
   markAllNotificationsAsRead,
   deleteNotification,
@@ -14,8 +15,28 @@ import { toast } from "sonner";
 
 export function useNotifications() {
   const { user } = useAuth();
-  const [notifications, setNotifications] = useState<AppNotification[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [notifications, setNotifications] = useState<AppNotification[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const rawUser = localStorage.getItem("screww_custom_user");
+      const uid = user?.id || (rawUser ? JSON.parse(rawUser)?.id : undefined);
+      return uid ? getCachedUserNotifications(uid) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [loading, setLoading] = useState(notifications.length === 0);
+
+  // Sync from cache if user ID becomes available after initial render
+  useEffect(() => {
+    if (user?.id) {
+      const cached = getCachedUserNotifications(user.id);
+      if (cached.length > 0) {
+        setNotifications((prev) => (prev.length === 0 ? cached : prev));
+        setLoading(false);
+      }
+    }
+  }, [user?.id]);
 
   const refreshNotifications = useCallback(async () => {
     if (!user) {
@@ -25,6 +46,11 @@ export function useNotifications() {
     }
 
     try {
+      const cached = getCachedUserNotifications(user.id);
+      if (cached.length > 0) {
+        setNotifications((prev) => (prev.length === 0 ? cached : prev));
+      }
+
       const data = await fetchUserNotifications(user.id);
       setNotifications(data);
     } catch (err) {

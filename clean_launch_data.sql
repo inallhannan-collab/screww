@@ -3,8 +3,8 @@
 -- =========================================================================
 -- Purpose: Remove all test/mock contractor profiles, test suppliers, test
 -- reviews, test job posts, test inquiries, and fake profiles before launch.
--- Safe: Uses dynamic existence checks (to_regclass) so missing optional
--- tables never cause errors.
+-- Safe: Strictly cascades children before parents, protecting authorized
+-- admin phone accounts (8143813994, 7032964717) and verified admin emails.
 --
 -- HOW TO RUN:
 -- 1. Go to Supabase Dashboard -> https://supabase.com/dashboard/project/fulsknlolavjzutgafpr
@@ -15,24 +15,27 @@
 DO $$
 DECLARE
   tbl text;
+  -- Tables arranged strictly in child-first foreign key dependency order
   candidate_tables text[] := ARRAY[
-    'contractor_reviews',
-    'contractor_portfolio',
-    'project_requests',
-    'contractor_leads',
-    'contractor_profiles',
-    'supplier_inquiries',
-    'supplier_products',
-    'supplier_reviews',
-    'supplier_profiles',
-    'job_bids',
-    'job_posts',
-    'support_tickets',
-    'suspicious_activity_log',
-    'notifications'
+    'contractor_projects',        -- child: references contractor_profiles(id)
+    'contractor_portfolio',       -- child: references contractor_profiles(id)
+    'contractor_reviews',         -- child: references contractor_profiles(id)
+    'job_interests',              -- child: references contractor_profiles / job_posts
+    'job_bids',                   -- child: references job_posts
+    'project_requests',           -- child: references contractor_profiles / profiles
+    'contractor_leads',           -- child: references contractor_profiles
+    'supplier_inquiries',         -- child: references supplier_profiles
+    'supplier_reviews',           -- child: references supplier_profiles
+    'supplier_products',          -- child: references supplier_profiles
+    'notifications',              -- child: references profiles(id)
+    'support_tickets',            -- child: references profiles(id)
+    'suspicious_activity_log',    -- child
+    'job_posts',                  -- parent of job_bids & job_interests
+    'contractor_profiles',        -- parent of projects/portfolio/reviews
+    'supplier_profiles'           -- parent of products/inquiries/reviews
   ];
 BEGIN
-  -- 1. Safely delete from all candidate tables if they exist
+  -- 1. Safely delete from all candidate tables in child-to-parent order
   FOREACH tbl IN ARRAY candidate_tables
   LOOP
     IF to_regclass('public.' || tbl) IS NOT NULL THEN
@@ -41,42 +44,33 @@ BEGIN
     END IF;
   END LOOP;
 
-  -- 2. Delete test profiles & synthetic accounts (keep admin account if needed)
+  -- 2. Delete test profiles & synthetic accounts while strictly protecting admin phone numbers & admin emails
   IF to_regclass('public.profiles') IS NOT NULL THEN
     DELETE FROM public.profiles 
     WHERE email NOT LIKE 'admin%' 
-      AND email NOT IN ('teamscreww@gmail.com');
-    RAISE NOTICE 'Cleaned non-admin profiles';
+      AND email NOT IN ('teamscreww@gmail.com')
+      AND (phone IS NULL OR phone NOT IN ('8143813994', '7032964717', '+918143813994', '+917032964717'));
+    RAISE NOTICE 'Cleaned non-admin profiles (preserved admin phones 8143813994 & 7032964717)';
   END IF;
 
-  -- 3. Clean up auth.users for deleted profiles
+  -- 3. Clean up auth.users for deleted profiles, preserving admin accounts
   IF to_regclass('auth.users') IS NOT NULL THEN
     DELETE FROM auth.users 
     WHERE email LIKE '%@screww.in' 
-       OR (email NOT LIKE 'admin%' AND email NOT IN ('teamscreww@gmail.com'));
-    RAISE NOTICE 'Cleaned synthetic auth users';
-  END IF;
-
-  -- 4. Fix any legacy "My Business" entries by copying actual full_name
-  IF to_regclass('public.contractor_profiles') IS NOT NULL AND to_regclass('public.profiles') IS NOT NULL THEN
-    UPDATE public.contractor_profiles c
-    SET business_name = p.full_name
-    FROM public.profiles p
-    WHERE c.user_id = p.id
-      AND (c.business_name = 'My Business' OR c.business_name IS NULL OR c.business_name = '')
-      AND p.full_name IS NOT NULL
-      AND p.full_name != '';
-    RAISE NOTICE 'Fixed contractor business names';
+       OR (
+         email NOT LIKE 'admin%' 
+         AND email NOT IN ('teamscreww@gmail.com')
+         AND (phone IS NULL OR phone NOT IN ('8143813994', '7032964717', '+918143813994', '+917032964717'))
+       );
+    RAISE NOTICE 'Cleaned synthetic auth users (preserved admin phones 8143813994 & 7032964717)';
   END IF;
 END $$;
 
 -- -------------------------------------------------------------------------
 -- Configure Storage Delete Policy for Admin & Users via Storage API
--- (Supabase requires deletions to go through the Storage API, not raw SQL)
 -- -------------------------------------------------------------------------
 DO $$
 BEGIN
-  -- Enable delete permission on contractor-uploads bucket for authenticated users & admins
   DROP POLICY IF EXISTS "Authenticated Delete Access" ON storage.objects;
   DROP POLICY IF EXISTS "Allow Admin Storage Delete" ON storage.objects;
   DROP POLICY IF EXISTS "Allow Full Storage Delete" ON storage.objects;
@@ -84,7 +78,7 @@ BEGIN
   CREATE POLICY "Allow Full Storage Delete"
   ON storage.objects FOR DELETE
   TO authenticated, anon
-  USING (bucket_id = 'contractor-uploads');
+  USING (bucket_id IN ('contractor-uploads', 'avatars', 'portfolio'));
 EXCEPTION
   WHEN OTHERS THEN
     RAISE NOTICE 'Storage policy update skipped or already applied: %', SQLERRM;
@@ -103,20 +97,22 @@ DECLARE
   tbl text;
   contractor_count INT := 0;
   candidate_tables text[] := ARRAY[
-    'contractor_reviews',
+    'contractor_projects',
     'contractor_portfolio',
+    'contractor_reviews',
+    'job_interests',
+    'job_bids',
     'project_requests',
     'contractor_leads',
-    'contractor_profiles',
     'supplier_inquiries',
-    'supplier_products',
     'supplier_reviews',
-    'supplier_profiles',
-    'job_bids',
-    'job_posts',
+    'supplier_products',
+    'notifications',
     'support_tickets',
     'suspicious_activity_log',
-    'notifications'
+    'job_posts',
+    'contractor_profiles',
+    'supplier_profiles'
   ];
 BEGIN
   IF to_regclass('public.contractor_profiles') IS NOT NULL THEN
@@ -133,13 +129,18 @@ BEGIN
   IF to_regclass('public.profiles') IS NOT NULL THEN
     DELETE FROM public.profiles 
     WHERE email NOT LIKE 'admin%' 
-      AND email NOT IN ('teamscreww@gmail.com');
+      AND email NOT IN ('teamscreww@gmail.com')
+      AND (phone IS NULL OR phone NOT IN ('8143813994', '7032964717', '+918143813994', '+917032964717'));
   END IF;
 
   IF to_regclass('auth.users') IS NOT NULL THEN
     DELETE FROM auth.users 
     WHERE email LIKE '%@screww.in' 
-       OR (email NOT LIKE 'admin%' AND email NOT IN ('teamscreww@gmail.com'));
+       OR (
+         email NOT LIKE 'admin%' 
+         AND email NOT IN ('teamscreww@gmail.com')
+         AND (phone IS NULL OR phone NOT IN ('8143813994', '7032964717', '+918143813994', '+917032964717'))
+       );
   END IF;
 
   RETURN jsonb_build_object(

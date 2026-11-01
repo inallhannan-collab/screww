@@ -20,6 +20,7 @@ import {
   BarChart3,
   Bookmark,
   Play,
+  Lock,
 } from "lucide-react";
 import ScrewwIcon from "@/components/ScrewwIcon";
 import { Button } from "@/components/ui/button";
@@ -613,7 +614,7 @@ const FeedPostCard: React.FC<{
 
     const author =
       user?.user_metadata?.full_name ||
-      (user?.email ? user.email.split("@")[0] : "Verified Client");
+      (user?.email ? user.email.split("@")[0] : "User");
 
     const nowIso = getNowIST();
     const newComment: FeedComment = {
@@ -630,6 +631,14 @@ const FeedPostCard: React.FC<{
 
     localStorage.setItem(`screww_feed_comments_${post.id}`, JSON.stringify(updated));
     localStorage.setItem(`screww_feed_comments_count_${post.id}`, String(updated.length));
+    localStorage.setItem(`screww_user_commented_${post.id}`, "true");
+    try {
+      const existing = JSON.parse(localStorage.getItem("screww_commented_post_ids") || "[]");
+      if (!existing.includes(post.id)) {
+        existing.push(post.id);
+        localStorage.setItem("screww_commented_post_ids", JSON.stringify(existing));
+      }
+    } catch {}
 
     // Update parent state immediately
     onUpdatePost?.(post.id, { comments: updated, commentsCount: updated.length });
@@ -1029,7 +1038,7 @@ const Feed = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const targetPostId = routePostId || searchParams.get("post") || null;
 
-  const { user, role } = useAuth();
+  const { user, role, loading, openAuthModal } = useAuth();
   const [posts, setPosts] = useState<FeedPost[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [activePostIndex, setActivePostIndex] = useState(0);
@@ -1117,6 +1126,10 @@ const Feed = () => {
 
   // Fetch only REAL contractor posts from Supabase and verified localStorage posts
   const loadRealPosts = useCallback(async (isSilent = false, isRefresh = false) => {
+    if (!user) {
+      setIsLoading(false);
+      return;
+    }
     if (isRefresh) {
       setIsLoading(true);
       refreshCycleRef.current += 1;
@@ -1138,7 +1151,7 @@ const Feed = () => {
 
           return {
             id: String(c.id || `c-${Math.random().toString(36).substring(7)}`),
-            authorName: c.authorName || c.author_name || "Verified Client",
+            authorName: c.authorName || c.author_name || "User",
             text: c.text || c.content || "",
             createdAt,
             timeAgo: formatRealtimeTimeAgo(createdAt || c.timeAgo),
@@ -1764,6 +1777,9 @@ const Feed = () => {
       }
 
       setPosts(ranked);
+      try {
+        localStorage.setItem("screww_feed_cached_posts_v1", JSON.stringify(ranked));
+      } catch {}
 
       if (isRefresh) {
         window.scrollTo({ top: 0, behavior: "smooth" });
@@ -1818,7 +1834,7 @@ const Feed = () => {
 
                 cMap.set(c.id, {
                   id: String(c.id),
-                  authorName: c.authorName || c.author_name || "Verified Client",
+                  authorName: c.authorName || c.author_name || "User",
                   text: c.text || c.content || "",
                   createdAt,
                   timeAgo: formatRealtimeTimeAgo(createdAt || c.timeAgo),
@@ -1830,7 +1846,7 @@ const Feed = () => {
               const createdAt = nc.createdAt || getNowIST();
               const normalized: FeedComment = {
                 id: String(nc.id),
-                authorName: nc.authorName || "Verified Client",
+                authorName: nc.authorName || "User",
                 text: nc.text,
                 createdAt,
                 timeAgo: formatRealtimeTimeAgo(createdAt),
@@ -1892,6 +1908,21 @@ const Feed = () => {
       window.removeEventListener("storage", onPostsUpdated);
     };
   }, [loadRealPosts, searchParams, routePostId, navigate, setSearchParams]);
+
+  // Prompt authentication modal when an unauthenticated visitor enters /feed directly
+  useEffect(() => {
+    if (!loading && !user) {
+      openAuthModal({
+        initialMode: "signup",
+        title: "Join SCREWW to View Feed",
+        description: "Sign in or create an account to view live contractor projects, photos, and updates.",
+        roleHint: "homeowner",
+        onSuccess: () => {
+          loadRealPosts();
+        },
+      });
+    }
+  }, [loading, user, loadRealPosts]);
 
   const openLightbox = (images: FeedMediaItem[], index: number) => {
     setLightboxState({
@@ -1980,7 +2011,66 @@ const Feed = () => {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [activePostIndex, scrollToPost]);
+  }, [activePostIndex]);
+
+  if (loading) {
+    return (
+      <Layout hideFooter={true}>
+        <div className="flex h-[80vh] flex-col items-center justify-center gap-4 bg-[#fafafa]">
+          <Loader2 className="h-10 w-10 animate-spin text-gray-900" />
+          <p className="text-gray-500 font-medium text-sm">Loading...</p>
+        </div>
+      </Layout>
+    );
+  }
+
+  if (!user) {
+    return (
+      <Layout hideFooter={true}>
+        <div className="container max-w-xl mx-auto px-4 py-16 sm:py-24 flex flex-col items-center justify-center min-h-[75vh]">
+          <div className="w-full bg-white rounded-2xl border border-gray-200 p-8 sm:p-10 text-center shadow-xs">
+            <div className="w-16 h-16 rounded-2xl bg-black text-white flex items-center justify-center mx-auto mb-5 shadow-xs">
+              <Lock className="w-7 h-7 text-white" />
+            </div>
+            <h1 className="font-display text-2xl font-bold text-gray-950 mb-2">
+              Sign in to View Feed
+            </h1>
+            <p className="text-sm text-gray-600 mb-8 max-w-md mx-auto leading-relaxed">
+              Explore live project showcases, construction progress photos, and updates from verified contractors across SCREWW.
+            </p>
+            <div className="flex flex-col sm:flex-row gap-3 justify-center">
+              <Button
+                type="button"
+                onClick={() => {
+                  openAuthModal({
+                    initialMode: "signup",
+                    title: "Join SCREWW to View Feed",
+                    description: "Sign in or create an account to view contractor posts, photos, and updates.",
+                    roleHint: "homeowner",
+                    onSuccess: () => {
+                      loadRealPosts();
+                    },
+                  });
+                }}
+                className="bg-black hover:bg-neutral-800 text-white font-bold h-11 px-6 rounded-xl shadow-xs"
+              >
+                Sign In / Join SCREWW
+              </Button>
+              <Link to="/">
+                <Button
+                  variant="outline"
+                  type="button"
+                  className="w-full sm:w-auto border-gray-300 font-semibold h-11 px-6 rounded-xl"
+                >
+                  Return to Home
+                </Button>
+              </Link>
+            </div>
+          </div>
+        </div>
+      </Layout>
+    );
+  }
 
   return (
     <Layout hideFooter={true}>

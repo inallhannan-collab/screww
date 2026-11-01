@@ -15,6 +15,7 @@ export interface BriefMeta {
   budgetRange?: string;
   selectedServices?: string[];
   images?: string[];
+  visibility?: "public" | "private";
   [key: string]: any;
 }
 
@@ -31,6 +32,7 @@ export interface ParsedJobBrief {
   images: string[];
   rawMeta?: BriefMeta;
   hasStructuredSpecs: boolean;
+  visibility?: "public" | "private";
 }
 
 /**
@@ -287,6 +289,7 @@ export function parseJobBrief(
     images,
     rawMeta: meta,
     hasStructuredSpecs,
+    visibility: meta?.visibility || ((job as any)?.visibility as "public" | "private") || "public",
   };
 }
 
@@ -313,6 +316,7 @@ export function formatProjectBriefDescription(params: {
   contactEmail?: string;
   selectedServices?: string[];
   images?: string[];
+  visibility?: "public" | "private";
 }): string {
   const {
     description,
@@ -333,6 +337,7 @@ export function formatProjectBriefDescription(params: {
     contactEmail,
     selectedServices,
     images,
+    visibility = "public",
   } = params;
 
   const sanitizedImages = (images || []).map(sanitizeImageUrl).filter(Boolean);
@@ -413,6 +418,7 @@ export function formatProjectBriefDescription(params: {
     contactEmail,
     selectedServices,
     images: sanitizedImages.length > 0 ? sanitizedImages : undefined,
+    visibility,
   };
 
   const metaTag = `\n<!-- BRIEF_META: ${JSON.stringify(meta)} -->`;
@@ -439,4 +445,29 @@ export function formatRelativeTime(dateString?: string | null): string {
   if (diffDays < 30) return `${Math.floor(diffDays / 7)}w ago`;
   return date.toLocaleDateString("en-IN", { month: "short", day: "numeric" });
 }
+
+/**
+ * Resolves whether a project is public or private.
+ * Defaults to 'public' if not explicitly marked 'private'.
+ */
+export function getProjectVisibility(job: any): "public" | "private" {
+  if (!job) return "public";
+  if (job.visibility === "private" || job.visibility === "public") {
+    return job.visibility;
+  }
+  try {
+    const parsed = parseJobBrief(job);
+    if (parsed.rawMeta?.visibility === "private" || parsed.rawMeta?.visibility === "public") {
+      return parsed.rawMeta.visibility;
+    }
+  } catch {}
+  if (typeof window !== "undefined" && job.id) {
+    try {
+      const local = localStorage.getItem(`screww_project_visibility_${job.id}`);
+      if (local === "private" || local === "public") return local as "public" | "private";
+    } catch {}
+  }
+  return "public";
+}
+
 
