@@ -25,3 +25,10 @@ dist-ssr
 *.tsbuildinfo
 *.timestamp-*.mjs
 supabase/.temp/
+
+# Android Gradle build outputs
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+release-builds/
