@@ -832,10 +832,18 @@ const Contractors = () => {
           </div>
 
           <h1 className="font-display text-3xl md:text-5xl font-black tracking-tight text-white mb-2 drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
-            Find Trusted Contractors
+            {selectedTrade !== "All Trades" && city && city !== "All Cities"
+              ? `Verified ${selectedTrade}s in ${city}`
+              : selectedTrade !== "All Trades"
+              ? `Verified ${selectedTrade}s & Construction Experts`
+              : city && city !== "All Cities"
+              ? `Verified Construction Contractors in ${city}`
+              : "Find Trusted Construction Contractors & Trades"}
           </h1>
           <p className="hidden md:block text-sm md:text-base text-white font-semibold max-w-2xl mb-8 drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
-            Connect with verified and experienced professionals for your construction needs.
+            {selectedTrade !== "All Trades"
+              ? `Browse top-rated, background-verified ${selectedTrade.toLowerCase()} contractors${city && city !== "All Cities" ? ` active in ${city}` : " across India"}. Transparent rates and direct quotes.`
+              : "Connect with verified and experienced building professionals, civil contractors, and skilled trades for your construction needs."}
           </p>
 
           {/* Search Card */}
