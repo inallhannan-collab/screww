@@ -879,64 +879,60 @@ const Auth = () => {
     }
     setIsLoading(true);
 
-    const targetIdentifier = forgotPasswordTargetPhone || forgotPasswordTargetEmail || forgotPasswordIdentifier;
+    // Collect all possible identifier variants to guarantee matching auth.users or profiles
+    const candidateIdentifiers = Array.from(
+      new Set(
+        [
+          forgotPasswordTargetEmail,
+          forgotPasswordTargetPhone ? `${forgotPasswordTargetPhone.replace(/\D/g, "").slice(-10)}@screww.in` : "",
+          forgotPasswordTargetPhone ? forgotPasswordTargetPhone.replace(/\D/g, "").slice(-10) : "",
+          forgotPasswordTargetPhone ? `+91${forgotPasswordTargetPhone.replace(/\D/g, "").slice(-10)}` : "",
+          forgotPasswordIdentifier,
+          forgotPasswordIdentifier.includes("@")
+            ? forgotPasswordIdentifier
+            : `${forgotPasswordIdentifier.replace(/\D/g, "").slice(-10)}@screww.in`,
+          forgotPasswordIdentifier.replace(/\D/g, "").length === 10
+            ? forgotPasswordIdentifier.replace(/\D/g, "").slice(-10)
+            : "",
+        ].filter((val): val is string => Boolean(val && val.trim()))
+      )
+    );
 
     let resetSuccess = false;
 
-    // 1. Try secure Postgres RPC function (works without an active login session)
-    if (targetIdentifier) {
+    // 1. Try secure Postgres RPC function with each candidate identifier
+    for (const ident of candidateIdentifiers) {
+      if (resetSuccess) break;
       try {
         const { data: rpcResult, error: rpcError } = await (supabase.rpc as any)(
           "reset_user_password_by_identifier",
           {
-            _identifier: targetIdentifier,
+            _identifier: ident,
             _new_password: resetPasswordVal,
           }
         );
         if (!rpcError && rpcResult === true) {
           resetSuccess = true;
+          break;
         }
       } catch (rpcErr) {
-        console.warn("RPC reset error:", rpcErr);
+        console.warn("RPC reset error for identifier:", ident, rpcErr);
       }
     }
 
     // 2. If user landed from email recovery link or has active session, call Supabase updateUser
-    try {
-      const { data: updateData, error: updateErr } = await (supabase.auth as any).updateUser({ password: resetPasswordVal });
-      if (!updateErr && updateData?.user) {
-        resetSuccess = true;
-      } else if (!updateErr) {
-        resetSuccess = true;
-      } else {
-        console.warn("Session update password error:", updateErr);
-      }
-    } catch (sessionErr) {
-      console.warn("Session update password error:", sessionErr);
-    }
-
-    // 3. Fallback to Edge function if deployed
-    if (!resetSuccess && targetIdentifier) {
+    if (!resetSuccess) {
       try {
-        let profileId: string | null = null;
-        if (forgotPasswordTargetEmail) {
-          const { data } = await supabase.from("profiles").select("id").ilike("email", forgotPasswordTargetEmail).maybeSingle();
-          profileId = data?.id || null;
+        const { data: updateData, error: updateErr } = await (supabase.auth as any).updateUser({ password: resetPasswordVal });
+        if (!updateErr && updateData?.user) {
+          resetSuccess = true;
+        } else if (!updateErr) {
+          resetSuccess = true;
+        } else {
+          console.warn("Session update password error:", updateErr);
         }
-        if (!profileId && forgotPasswordTargetPhone) {
-          const { data } = await supabase.from("profiles").select("id").eq("phone", forgotPasswordTargetPhone).maybeSingle();
-          profileId = data?.id || null;
-        }
-        if (profileId) {
-          const { data: fnData, error: fnError } = await supabase.functions.invoke("update-user-password", {
-            body: { user_id: profileId, new_password: resetPasswordVal },
-          });
-          if (!fnError && !fnData?.error) {
-            resetSuccess = true;
-          }
-        }
-      } catch (fnErr) {
-        console.warn("Edge function password update error:", fnErr);
+      } catch (sessionErr) {
+        console.warn("Session update password error:", sessionErr);
       }
     }
 
