@@ -12,6 +12,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { motion } from "framer-motion";
 import Loading from "@/components/Loading";
+import { HomeSEOSection } from "@/components/HomeSEOSection";
 import { getCookie, safeSetCookie, hasCookieConsent } from "@/lib/cookies";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
@@ -528,6 +529,9 @@ const Index = () => {
           </motion.div>
         </div>
       </section>
+
+      {/* SEO Rich Content, Trade Directory & FAQ */}
+      <HomeSEOSection />
     </Layout>
   );
 };
