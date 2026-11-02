@@ -25,21 +25,14 @@ for (const dir of drawableDirs) {
   }
 }
 
-// Replace launcher icons
-const mipmapDirs = fs.readdirSync(resDir).filter(d => d.startsWith('mipmap') && !d.includes('anydpi'));
-for (const dir of mipmapDirs) {
-  const targetDir = path.join(resDir, dir);
-  if (fs.statSync(targetDir).isDirectory()) {
-    const iconPath = path.join(targetDir, 'ic_launcher.png');
-    const roundIconPath = path.join(targetDir, 'ic_launcher_round.png');
-    const foregroundPath = path.join(targetDir, 'ic_launcher_foreground.png');
-    fs.copyFileSync(sourceFile, iconPath);
-    fs.copyFileSync(sourceFile, roundIconPath);
-    if (fs.existsSync(foregroundPath)) {
-      fs.copyFileSync(sourceFile, foregroundPath);
-    }
-    console.log('Copied icons to:', dir);
-  }
+import { execSync } from 'child_process';
+
+// Regenerate crisp padded adaptive icons using safe-zone generator
+try {
+  execSync('powershell -ExecutionPolicy Bypass -File scripts/generate-padded-icons.ps1', { stdio: 'inherit' });
+} catch (e) {
+  console.error('Failed to run generate-padded-icons.ps1:', e);
 }
 
 console.log('All Android splash and icon assets updated successfully!');
+
