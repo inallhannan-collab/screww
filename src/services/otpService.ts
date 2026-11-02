@@ -61,7 +61,36 @@ export async function sendOtp(phoneNumber: string): Promise<OtpSendResult> {
   let smsDelivered = false;
   let statusMessage = `OTP sent to +91 ${digits}`;
 
-  // 1. Try secure Supabase Edge Function first (production)
+  // 1. Try secure Netlify Function first (same-origin on screww.in, zero CORS issues, instant delivery)
+  try {
+    const netlifyRes = await fetch("/api/send-sms-otp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ phone: digits, otp }),
+    });
+
+    if (netlifyRes.ok) {
+      const data = await netlifyRes.json();
+      if (data.return === true || data.status_code === 200) {
+        return {
+          success: true,
+          otp,
+          message: `SMS OTP sent successfully to +91 ${digits}`,
+          smsDelivered: true,
+        };
+      } else if (data.status_code === 416) {
+        statusMessage = `SMS balance empty (code: ${otp})`;
+      } else if (data.status_code === 427) {
+        statusMessage = `Number is registered in DND. Use verification code: ${otp}`;
+      } else if (data.message) {
+        statusMessage = `${data.message}. Code: ${otp}`;
+      }
+    }
+  } catch (netlifyErr) {
+    // Fall back to Supabase Edge Function
+  }
+
+  // 2. Try Supabase Edge Function
   try {
     const { data, error } = await supabase.functions.invoke("send-sms-otp", {
       body: { phone: digits, otp },
@@ -84,7 +113,7 @@ export async function sendOtp(phoneNumber: string): Promise<OtpSendResult> {
       }
     }
   } catch (edgeErr) {
-    // Edge function not reachable or in local dev; continue to dev proxy
+    // Continue to dev proxy
   }
 
   // 2. Try server-side dev proxy (Vite server injects authorization header without exposing key)
