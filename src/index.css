@@ -47,41 +47,41 @@
   }
 
   .dark {
-    --background: 0 0% 9%;
-    --foreground: 0 0% 98%;
+    --background: 0 0% 7%;
+    --foreground: 0 0% 100%;
 
-    --card: 0 0% 12%;
-    --card-foreground: 0 0% 98%;
+    --card: 0 0% 9%;
+    --card-foreground: 0 0% 100%;
 
-    --popover: 0 0% 12%;
-    --popover-foreground: 0 0% 98%;
+    --popover: 0 0% 9%;
+    --popover-foreground: 0 0% 100%;
 
-    --primary: 0 0% 98%;
-    --primary-foreground: 0 0% 9%;
+    --primary: 0 0% 100%;
+    --primary-foreground: 0 0% 7%;
 
-    --secondary: 0 0% 18%;
-    --secondary-foreground: 0 0% 98%;
+    --secondary: 0 0% 12%;
+    --secondary-foreground: 0 0% 100%;
 
-    --muted: 0 0% 18%;
-    --muted-foreground: 0 0% 65%;
+    --muted: 0 0% 12%;
+    --muted-foreground: 0 0% 75%;
 
-    --accent: 0 0% 98%;
-    --accent-foreground: 0 0% 9%;
+    --accent: 0 0% 100%;
+    --accent-foreground: 0 0% 7%;
 
     --destructive: 0 72% 51%;
     --destructive-foreground: 0 0% 100%;
 
-    --border: 0 0% 22%;
-    --input: 0 0% 22%;
+    --border: 0 0% 16%;
+    --input: 0 0% 16%;
     --ring: 0 0% 80%;
 
-    --sidebar-background: 0 0% 9%;
-    --sidebar-foreground: 0 0% 98%;
-    --sidebar-primary: 0 0% 98%;
-    --sidebar-primary-foreground: 0 0% 9%;
-    --sidebar-accent: 0 0% 18%;
-    --sidebar-accent-foreground: 0 0% 98%;
-    --sidebar-border: 0 0% 22%;
+    --sidebar-background: 0 0% 7%;
+    --sidebar-foreground: 0 0% 100%;
+    --sidebar-primary: 0 0% 100%;
+    --sidebar-primary-foreground: 0 0% 7%;
+    --sidebar-accent: 0 0% 12%;
+    --sidebar-accent-foreground: 0 0% 100%;
+    --sidebar-border: 0 0% 16%;
     --sidebar-ring: 0 0% 80%;
   }
 }
@@ -371,143 +371,179 @@ input, textarea, [contenteditable="true"] {
 /* ==========================================================================
    SCREWW FULL-APP REAL-TIME DARK / CHARCOAL THEME ENGINE
    Matches device system appearance instantaneously (0ms)
-   White -> Premium Charcoal/Black (#121212 / #1c1c1e / #262628)
-   Dark Text -> Crisp White / Soft Platinum (#f9fafb / #e5e7eb)
+   White & Grey -> Pure Deep Charcoal Black (#121212 canvas, #161618 cards, #1c1c1f sub-elements)
+   Dark Text -> Crisp Pure White (#ffffff) / Clear Soft Gray (#d1d5db)
    ========================================================================== */
 
 html.dark {
   color-scheme: dark;
   background-color: #121212 !important;
-  color: #f9fafb !important;
+  color: #ffffff !important;
 }
 
 html.dark body,
 html.dark #root {
   background-color: #121212 !important;
-  color: #f9fafb !important;
+  color: #ffffff !important;
 }
 
-/* 1. Surfaces: White & off-white containers -> Premium Charcoal */
+/* 1. Mobile Bottom Navigation Bar & Contractor Bar in Dark Mode */
+html.dark .screww-mobile-bottom-nav {
+  background-color: #121212 !important;
+  border-top-color: #242428 !important;
+  box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.4), 0 30px 0 0 #121212 !important;
+}
+
+html.dark .screww-mobile-bottom-nav::after {
+  background-color: #121212 !important;
+}
+
+html.dark .screww-contractor-sticky-bar {
+  background-color: #121212 !important;
+  border-top-color: #242428 !important;
+  box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.3) !important;
+}
+
+/* 2. Surfaces: White, Off-white & Grey backgrounds -> Pure Deep Charcoal Black (NO dull greys) */
 html.dark .bg-white,
 html.dark [class*="bg-white/"]:not([class*="bg-white/10"]):not([class*="bg-white/20"]):not([class*="bg-white/5"]),
-html.dark .bg-\[\#f8f9fa\],
-html.dark .bg-\[\#f9fafb\],
-html.dark .bg-slate-50,
-html.dark .bg-gray-50,
-html.dark .bg-zinc-50,
-html.dark .bg-neutral-50 {
-  background-color: #1c1c1e !important;
+html.dark [class*="bg-[#fafafa]"],
+html.dark [class*="bg-[#fbfbfb]"],
+html.dark [class*="bg-[#f8f9fa]"],
+html.dark [class*="bg-[#f9fafb]"],
+html.dark [class*="bg-[#f5f5f7]"],
+html.dark [class*="bg-[#f4f4f5]"],
+html.dark [class*="bg-[#f0f2f5]"],
+html.dark [class*="bg-slate-50"],
+html.dark [class*="bg-gray-50"],
+html.dark [class*="bg-zinc-50"],
+html.dark [class*="bg-neutral-50"] {
+  background-color: #161618 !important;
 }
 
-html.dark .bg-gray-100,
-html.dark .bg-slate-100,
-html.dark .bg-zinc-100,
-html.dark .bg-neutral-100 {
-  background-color: #262628 !important;
+/* Sub-containers & secondary cards that used light grays -> Rich charcoal (#18181b / #1c1c1f) instead of washed-out grey */
+html.dark [class*="bg-gray-100"],
+html.dark [class*="bg-slate-100"],
+html.dark [class*="bg-zinc-100"],
+html.dark [class*="bg-neutral-100"],
+html.dark [class*="bg-gray-200"],
+html.dark [class*="bg-slate-200"],
+html.dark [class*="bg-zinc-200"],
+html.dark [class*="bg-neutral-200"] {
+  background-color: #1c1c1f !important;
 }
 
-html.dark .bg-gray-200,
-html.dark .bg-slate-200,
-html.dark .bg-zinc-200,
-html.dark .bg-neutral-200 {
-  background-color: #323236 !important;
+/* Layout Page Canvas: main backgrounds stay pitch charcoal */
+html.dark main,
+html.dark .screww-main-container,
+html.dark [class*="bg-neutral-50/70"],
+html.dark [class*="bg-gray-50/95"] {
+  background-color: #121212 !important;
 }
 
-/* 2. Navigation, Headers, Tabs & Sticky Toolbars */
+/* 3. Navigation, Headers, Tabs & Sticky Toolbars */
 html.dark nav,
 html.dark header,
-html.dark .screww-contractor-sticky-bar,
 html.dark [role="tablist"],
 html.dark [role="dialog"],
 html.dark [data-radix-portal] > div,
 html.dark [data-radix-popper-content-wrapper] > div,
-html.dark [role="menu"] {
-  background-color: #18181a !important;
-  border-color: #2e2e32 !important;
+html.dark [role="menu"],
+html.dark [role="listbox"] {
+  background-color: #141416 !important;
+  border-color: #26262a !important;
+  color: #ffffff !important;
 }
 
-/* 3. Text Inversion: Dark Text -> Crisp White / Soft Gray */
+/* 4. Text Inversion: Universal crisp white & clear contrast (NO black-on-black or merged text) */
 html.dark .text-black,
+html.dark .text-gray-950,
+html.dark .text-neutral-950,
+html.dark .text-slate-950,
+html.dark .text-zinc-950,
 html.dark .text-gray-900,
 html.dark .text-slate-900,
 html.dark .text-neutral-900,
 html.dark .text-zinc-900,
-html.dark .text-\[\#1a1a1a\],
-html.dark .text-\[\#14171c\],
-html.dark .text-\[\#2b2b2b\] {
-  color: #f9fafb !important;
-}
-
 html.dark .text-gray-800,
 html.dark .text-slate-800,
 html.dark .text-neutral-800,
 html.dark .text-zinc-800,
-html.dark .text-\[\#333333\] {
-  color: #f3f4f6 !important;
-}
-
 html.dark .text-gray-700,
 html.dark .text-slate-700,
 html.dark .text-neutral-700,
-html.dark .text-zinc-700 {
-  color: #d1d5db !important;
+html.dark .text-zinc-700,
+html.dark [class*="text-[#1a1a1a]"],
+html.dark [class*="text-[#14171c]"],
+html.dark [class*="text-[#2b2b2b]"],
+html.dark [class*="text-[#333333]"],
+html.dark [class*="text-[#242424]"] {
+  color: #ffffff !important;
 }
 
 html.dark .text-gray-600,
 html.dark .text-slate-600,
 html.dark .text-neutral-600,
-html.dark .text-zinc-600 {
-  color: #9ca3af !important;
-}
-
+html.dark .text-zinc-600,
 html.dark .text-gray-500,
 html.dark .text-slate-500,
 html.dark .text-neutral-500,
-html.dark .text-zinc-500 {
-  color: #9ca3af !important;
+html.dark .text-zinc-500,
+html.dark .text-gray-400,
+html.dark .text-slate-400,
+html.dark .text-neutral-400,
+html.dark .text-zinc-400 {
+  color: #d1d5db !important;
 }
 
-/* 4. Borders & Dividers */
-html.dark .border-gray-100,
-html.dark .border-slate-100,
-html.dark .border-neutral-100,
-html.dark .border-gray-200,
-html.dark .border-slate-200,
-html.dark .border-neutral-200,
-html.dark .border-zinc-200 {
-  border-color: #2a2a2e !important;
+/* 5. Icon fills & strokes standard */
+html.dark .fill-black,
+html.dark .fill-neutral-950,
+html.dark .fill-neutral-900,
+html.dark .stroke-black,
+html.dark .stroke-neutral-950 {
+  fill: #ffffff !important;
+  stroke: #ffffff !important;
 }
 
-html.dark .border-gray-300,
-html.dark .border-slate-300,
-html.dark .border-neutral-300,
-html.dark .border-zinc-300 {
-  border-color: #3a3a40 !important;
+/* 6. Borders & Dividers */
+html.dark [class*="border-gray-100"],
+html.dark [class*="border-slate-100"],
+html.dark [class*="border-neutral-100"],
+html.dark [class*="border-gray-200"],
+html.dark [class*="border-slate-200"],
+html.dark [class*="border-neutral-200"],
+html.dark [class*="border-zinc-200"] {
+  border-color: #27272a !important;
 }
 
-html.dark .divide-gray-100 > :not([hidden]) ~ :not([hidden]),
-html.dark .divide-gray-200 > :not([hidden]) ~ :not([hidden]),
-html.dark .divide-slate-200 > :not([hidden]) ~ :not([hidden]),
-html.dark .divide-neutral-200 > :not([hidden]) ~ :not([hidden]) {
-  border-color: #2a2a2e !important;
+html.dark [class*="border-gray-300"],
+html.dark [class*="border-slate-300"],
+html.dark [class*="border-neutral-300"],
+html.dark [class*="border-zinc-300"] {
+  border-color: #333337 !important;
 }
 
-/* 5. Inputs, Selects, and Textareas */
+html.dark [class*="divide-"] > :not([hidden]) ~ :not([hidden]) {
+  border-color: #27272a !important;
+}
+
+/* 7. Inputs, Selects, and Textareas */
 html.dark input:not([type="checkbox"]):not([type="radio"]),
 html.dark textarea,
 html.dark select,
 html.dark [role="combobox"] {
-  background-color: #202023 !important;
+  background-color: #18181b !important;
   color: #ffffff !important;
-  border-color: #38383e !important;
+  border-color: #2e2e32 !important;
 }
 
 html.dark input::placeholder,
 html.dark textarea::placeholder {
-  color: #71717a !important;
+  color: #8e8e93 !important;
 }
 
-/* 6. Invert Brand Logos to Crisp White in Dark Mode */
+/* 8. Invert Brand Logos to Crisp White in Dark Mode */
 html.dark img[src*="logo-original"],
 html.dark img[src*="screww-logo.png"],
 html.dark img[src*="screww-logo-black"],
@@ -515,25 +551,27 @@ html.dark img[src*="screww-logo-full"] {
   filter: brightness(0) invert(1);
 }
 
-/* 7. Buttons: Outline & Light Buttons adaptation */
+/* 9. Buttons: Outline & Light Buttons adaptation */
 html.dark button[class*="border-gray-300"],
 html.dark button[class*="border-neutral-300"],
 html.dark button[class*="border-border"] {
-  border-color: #38383e !important;
-  color: #f3f4f6 !important;
+  border-color: #333337 !important;
+  color: #ffffff !important;
 }
 
+html.dark button[class*="hover:bg-gray-50"]:hover,
 html.dark button[class*="hover:bg-gray-100"]:hover,
+html.dark button[class*="hover:bg-neutral-50"]:hover,
 html.dark button[class*="hover:bg-neutral-100"]:hover {
-  background-color: #2a2a2e !important;
+  background-color: #222226 !important;
 }
 
-/* 8. Modals, Sheets & Dropdown Popovers */
+/* 10. Modals, Sheets & Dropdown Popovers */
 html.dark .modal-content,
 html.dark [data-state="open"] > [role="dialog"],
 html.dark [role="dialog"] {
-  background-color: #1a1a1c !important;
-  color: #f9fafb !important;
-  border-color: #2e2e34 !important;
+  background-color: #161618 !important;
+  color: #ffffff !important;
+  border-color: #27272a !important;
 }
 

@@ -9,7 +9,18 @@
     <meta name="description" content="SCREWW is your one-stop construction platform. Find verified contractors, source quality materials, and build your dream home with confidence." />
     <meta name="author" content="SCREWW" />
     <meta name="robots" content="index, follow" />
-    <meta name="theme-color" content="#ffffff" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)" />
+    <script>
+      (function() {
+        try {
+          if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
+            document.documentElement.classList.add('dark');
+            document.documentElement.style.colorScheme = 'dark';
+          }
+        } catch(e) {}
+      })();
+    </script>
 
     <!-- Open Graph -->
     <meta property="og:title" content="Screww" />

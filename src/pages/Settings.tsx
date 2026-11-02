@@ -262,11 +262,7 @@ export const Settings: React.FC = () => {
   ).replace(/\D/g, "");
   const formattedPhone = cleanPhoneDigits.length >= 10 ? `+91 ${cleanPhoneDigits.slice(-10)}` : cleanPhoneDigits;
 
-  // Ensure dark mode is cleared
-  useEffect(() => {
-    document.documentElement.classList.remove("dark");
-    localStorage.removeItem("screww_theme");
-  }, []);
+
 
   // Populate user data
   useEffect(() => {

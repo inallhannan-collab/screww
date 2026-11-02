@@ -189,14 +189,14 @@ const Index = () => {
     <Layout>
       {/* ── Direct Sticky Search & All Cities Filter Bar (Stays directly at top throughout scrolling) ── */}
       <div
-        className={`fixed top-16 left-0 right-0 z-40 bg-white/95 backdrop-blur-md shadow-xs transition-all duration-300 ease-out ${
+        className={`fixed top-16 left-0 right-0 z-40 bg-white/95 dark:bg-[#121212]/95 backdrop-blur-md shadow-xs dark:border-b dark:border-[#222222] transition-all duration-300 ease-out ${
           isScrolled
             ? "translate-y-0 opacity-100 pointer-events-auto"
             : "-translate-y-3 opacity-0 pointer-events-none"
         }`}
       >
         <div className="container max-w-4xl px-3 sm:px-6 py-2.5">
-          <div className="flex items-center gap-2 sm:gap-3 bg-gray-50/95 rounded-xl p-1.5 sm:p-2 border border-gray-200/80 shadow-2xs">
+          <div className="flex items-center gap-2 sm:gap-3 bg-gray-50/95 dark:bg-[#18181b] rounded-xl p-1.5 sm:p-2 border border-gray-200/80 dark:border-[#2a2a2e] shadow-2xs">
             {/* Search Input */}
             <div className="flex items-center flex-1 min-w-0 px-2 sm:px-2.5 h-10 sm:h-11">
               <Search className="h-4.5 w-4.5 text-gray-400 shrink-0 mr-2 sm:mr-2.5" />
@@ -205,7 +205,7 @@ const Index = () => {
                 value={homeSearch}
                 onChange={(e) => setHomeSearch(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && handleSearchSubmit()}
-                className="border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 text-sm sm:text-base text-gray-900 font-medium placeholder:text-gray-400 h-full p-0"
+                className="border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 text-sm sm:text-base text-gray-900 dark:text-white font-medium placeholder:text-gray-400 dark:placeholder:text-gray-500 h-full p-0"
               />
               {homeSearch && (
                 <button
@@ -218,7 +218,7 @@ const Index = () => {
               )}
             </div>
 
-            <div className="w-px h-6 sm:h-7 bg-gray-200 shrink-0" />
+            <div className="w-px h-6 sm:h-7 bg-gray-200 dark:bg-[#2a2a2e] shrink-0" />
 
             {/* City Dropdown (All Cities) */}
             <div className="flex items-center shrink-0">
@@ -228,7 +228,7 @@ const Index = () => {
                 onValueChange={handleCityChange}
                 onOpenChange={setIsSelectOpen}
               >
-                <SelectTrigger className="border-0 bg-transparent focus:ring-0 focus:ring-offset-0 shadow-none text-xs sm:text-sm md:text-base font-semibold text-gray-800 w-28 sm:w-36 md:w-40 h-10 sm:h-11 cursor-pointer px-1.5 sm:px-2">
+                <SelectTrigger className="border-0 bg-transparent focus:ring-0 focus:ring-offset-0 shadow-none text-xs sm:text-sm md:text-base font-semibold text-gray-800 dark:text-white w-28 sm:w-36 md:w-40 h-10 sm:h-11 cursor-pointer px-1.5 sm:px-2">
                   <SelectValue placeholder="All Cities" />
                 </SelectTrigger>
                 <SelectContent
@@ -236,9 +236,9 @@ const Index = () => {
                   side="bottom"
                   sideOffset={6}
                   align="end"
-                  className="max-h-64 sm:max-h-72 w-56 overflow-y-auto bg-white border border-gray-200 shadow-xl rounded-xl z-[100]"
+                  className="max-h-64 sm:max-h-72 w-56 overflow-y-auto bg-white dark:bg-[#18181b] border border-gray-200 dark:border-[#2a2a2e] shadow-xl rounded-xl z-[100]"
                 >
-                  <SelectItem value="All Cities" className="font-bold text-gray-900 text-sm sm:text-base py-2">
+                  <SelectItem value="All Cities" className="font-bold text-gray-900 dark:text-white text-sm sm:text-base py-2">
                     All Cities
                   </SelectItem>
                   {indianCities.map((c) => (
@@ -253,7 +253,7 @@ const Index = () => {
             {/* Search Button */}
             <Button
               onClick={handleSearchSubmit}
-              className="bg-neutral-900 hover:bg-black text-white rounded-lg px-3.5 sm:px-6 font-bold text-xs sm:text-sm md:text-base h-10 sm:h-11 shrink-0 cursor-pointer shadow-xs"
+              className="bg-neutral-900 hover:bg-black text-white dark:bg-white dark:text-black dark:hover:bg-neutral-200 rounded-lg px-3.5 sm:px-6 font-bold text-xs sm:text-sm md:text-base h-10 sm:h-11 shrink-0 cursor-pointer shadow-xs"
             >
               <span className="hidden sm:inline">Search</span>
               <Search className="h-4 w-4 sm:hidden" />

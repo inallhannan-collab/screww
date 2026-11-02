@@ -2346,7 +2346,7 @@ const JobBoard = () => {
       </section>
 
       {/* ── Main Body ── */}
-      <div className="bg-white flex-1 flex flex-col py-4 sm:py-6 w-full">
+      <div className="bg-white dark:bg-[#121212] flex-1 flex flex-col py-4 sm:py-6 w-full">
         <div className="container flex-1 flex flex-col w-full">
           {/* Top Homeowner Navigation: Two Distinct Boxes Beside Each Other (Shown only on the initial selection screen) */}
           {!isContractor && !isSuccess && activeTab === null && (
@@ -2396,7 +2396,7 @@ const JobBoard = () => {
                   className={`w-full h-full flex flex-col items-center justify-between text-center p-6 sm:p-8 rounded-2xl sm:rounded-3xl border transition-all duration-300 group cursor-pointer ${
                     indicatedCard === "post"
                       ? "bg-neutral-950 text-white border-neutral-900 shadow-xl scale-[1.015]"
-                      : "bg-white text-gray-900 border-gray-200/90 shadow-xs hover:border-black/60 hover:shadow-lg"
+                      : "bg-white dark:bg-[#161618] text-gray-900 dark:text-white border-gray-200/90 dark:border-[#27272a] shadow-xs hover:border-black/60 dark:hover:border-white/40 hover:shadow-lg"
                   }`}
                 >
                   {/* Symbol: Document with text lines and plus badge */}
@@ -2404,7 +2404,7 @@ const JobBoard = () => {
                     className={`w-16 h-16 sm:w-20 sm:h-20 rounded-2xl border flex items-center justify-center transition-all duration-300 shadow-2xs mb-4 sm:mb-5 ${
                       indicatedCard === "post"
                         ? "bg-neutral-900 border-neutral-700 text-white scale-105"
-                        : "bg-gray-50 border-gray-200/90 text-gray-900 group-hover:bg-neutral-900 group-hover:text-white group-hover:border-neutral-900 group-hover:scale-105"
+                        : "bg-gray-50 dark:bg-[#1c1c1f] border-gray-200/90 dark:border-[#27272a] text-gray-900 dark:text-white group-hover:bg-neutral-900 group-hover:text-white group-hover:border-neutral-900 group-hover:scale-105"
                     }`}
                   >
                     <svg
@@ -2499,7 +2499,7 @@ const JobBoard = () => {
                   className={`w-full h-full flex flex-col items-center justify-between text-center p-6 sm:p-8 rounded-2xl sm:rounded-3xl border transition-all duration-300 group cursor-pointer ${
                     indicatedCard === "my-projects"
                       ? "bg-neutral-950 text-white border-neutral-900 shadow-xl scale-[1.015]"
-                      : "bg-white text-gray-900 border-gray-200/90 shadow-xs hover:border-black/60 hover:shadow-lg"
+                      : "bg-white dark:bg-[#161618] text-gray-900 dark:text-white border-gray-200/90 dark:border-[#27272a] shadow-xs hover:border-black/60 dark:hover:border-white/40 hover:shadow-lg"
                   }`}
                 >
                   {/* Symbol: Contractor with safety helmet and checkmark badge */}
@@ -2507,7 +2507,7 @@ const JobBoard = () => {
                     className={`w-16 h-16 sm:w-20 sm:h-20 rounded-2xl border flex items-center justify-center transition-all duration-300 shadow-2xs mb-4 sm:mb-5 ${
                       indicatedCard === "my-projects"
                         ? "bg-neutral-900 border-neutral-700 text-white scale-105"
-                        : "bg-gray-50 border-gray-200/90 text-gray-900 group-hover:bg-neutral-900 group-hover:text-white group-hover:border-neutral-900 group-hover:scale-105"
+                        : "bg-gray-50 dark:bg-[#1c1c1f] border-gray-200/90 dark:border-[#27272a] text-gray-900 dark:text-white group-hover:bg-neutral-900 group-hover:text-white group-hover:border-neutral-900 group-hover:scale-105"
                     }`}
                   >
                     <svg
@@ -3419,7 +3419,7 @@ const JobBoard = () => {
                       initial={{ opacity: 0, y: 8 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ duration: 0.25 }}
-                      className="bg-white rounded-xl p-4 sm:p-7 border border-gray-200 shadow-xs space-y-6"
+                      className="bg-white dark:bg-[#161618] rounded-xl p-4 sm:p-7 border border-gray-200 dark:border-[#27272a] shadow-xs space-y-6"
                     >
                       <h2 className="font-display text-lg font-bold text-gray-900 pb-3 border-b border-gray-100 flex items-center justify-between">
                         <span>1. Basic Project Information</span>
@@ -3487,7 +3487,7 @@ const JobBoard = () => {
                       </div>
 
                       {/* ── Budget Range (Optional Min to Max Range, Skippable) ── */}
-                      <div className="space-y-3 pt-1 p-4 rounded-xl border border-gray-200 bg-neutral-50/70">
+                      <div className="space-y-3 pt-1 p-4 rounded-xl border border-gray-200 dark:border-[#27272a] bg-neutral-50/70 dark:bg-[#18181b]">
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                           <div>
                             <Label className="text-sm font-semibold text-gray-800 flex items-center gap-1.5">
@@ -3725,8 +3725,8 @@ const JobBoard = () => {
                             }}
                             className={`p-4 rounded-xl border text-left cursor-pointer transition-all flex flex-col justify-between ${
                               projectVisibility === "public"
-                                ? "border-black bg-neutral-50/80 ring-1 ring-black shadow-xs"
-                                : "border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50/40"
+                                ? "border-black dark:border-white bg-neutral-50/80 dark:bg-[#1e1e22] ring-1 ring-black dark:ring-white shadow-xs"
+                                : "border-gray-200 dark:border-[#27272a] bg-white dark:bg-[#161618] hover:border-gray-300 dark:hover:border-[#333337] hover:bg-gray-50/40 dark:hover:bg-[#1a1a1d]"
                             }`}
                           >
                             <div>
@@ -3774,8 +3774,8 @@ const JobBoard = () => {
                             }}
                             className={`p-4 rounded-xl border text-left cursor-pointer transition-all flex flex-col justify-between ${
                               projectVisibility === "private"
-                                ? "border-black bg-neutral-50/80 ring-1 ring-black shadow-xs"
-                                : "border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50/40"
+                                ? "border-black dark:border-white bg-neutral-50/80 dark:bg-[#1e1e22] ring-1 ring-black dark:ring-white shadow-xs"
+                                : "border-gray-200 dark:border-[#27272a] bg-white dark:bg-[#161618] hover:border-gray-300 dark:hover:border-[#333337] hover:bg-gray-50/40 dark:hover:bg-[#1a1a1d]"
                             }`}
                           >
                             <div>
@@ -3841,7 +3841,7 @@ const JobBoard = () => {
                       initial={{ opacity: 0, y: 8 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ duration: 0.25 }}
-                      className="bg-white rounded-xl p-4 sm:p-7 border border-gray-200 shadow-xs space-y-6"
+                      className="bg-white dark:bg-[#161618] rounded-xl p-4 sm:p-7 border border-gray-200 dark:border-[#27272a] shadow-xs space-y-6"
                     >
                       <h2 className="font-display text-lg font-bold text-gray-900 pb-3 border-b border-gray-100 flex items-center justify-between">
                         <span>2. Location Details</span>
@@ -4048,7 +4048,7 @@ const JobBoard = () => {
                       initial={{ opacity: 0, y: 8 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ duration: 0.25 }}
-                      className="bg-white rounded-xl p-4 sm:p-7 border border-gray-200 shadow-xs space-y-6"
+                      className="bg-white dark:bg-[#161618] rounded-xl p-4 sm:p-7 border border-gray-200 dark:border-[#27272a] shadow-xs space-y-6"
                     >
                       <h2 className="font-display text-lg font-bold text-gray-900 pb-3 border-b border-gray-100 flex items-center justify-between">
                         <span>3. Project Specifications</span>
@@ -4283,7 +4283,7 @@ const JobBoard = () => {
                               toast.success(`${files.length} file(s) added`);
                             }
                           }}
-                          className="border-2 border-dashed border-gray-300 hover:border-gray-500 rounded-xl p-8 text-center bg-gray-50/50 hover:bg-gray-100/50 transition-all cursor-pointer group"
+                          className="border-2 border-dashed border-gray-300 dark:border-[#333337] hover:border-gray-500 dark:hover:border-gray-400 rounded-xl p-8 text-center bg-gray-50/50 dark:bg-[#18181b] hover:bg-gray-100/50 dark:hover:bg-[#202023] transition-all cursor-pointer group"
                         >
                           <UploadCloud className="h-10 w-10 text-gray-400 group-hover:text-gray-700 mx-auto mb-2 transition-colors" />
                           <p className="text-sm font-bold text-gray-800">
@@ -4301,7 +4301,7 @@ const JobBoard = () => {
                               {uploadedFiles.map((file, idx) => (
                                 <div
                                   key={idx}
-                                  className="flex items-center justify-between p-2.5 rounded-xl border border-gray-200 bg-white shadow-2xs hover:border-gray-300 text-sm"
+                                  className="flex items-center justify-between p-2.5 rounded-xl border border-gray-200 dark:border-[#27272a] bg-white dark:bg-[#161618] shadow-2xs hover:border-gray-300 dark:hover:border-[#333337] text-sm"
                                 >
                                   <div className="flex items-center gap-3 truncate pr-2">
                                     {file.isImage && file.previewUrl ? (
@@ -4338,7 +4338,7 @@ const JobBoard = () => {
                       </div>
 
                       {/* Section 5: Your Contact Information */}
-                      <div className="bg-white rounded-xl p-4 sm:p-7 border border-gray-200 shadow-xs space-y-5">
+                      <div className="bg-white dark:bg-[#161618] rounded-xl p-4 sm:p-7 border border-gray-200 dark:border-[#27272a] shadow-xs space-y-5">
                         <h2 className="font-display text-lg font-bold text-gray-900 pb-3 border-b border-gray-100">
                           5. Your Contact Information
                         </h2>

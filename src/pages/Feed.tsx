@@ -688,9 +688,9 @@ const FeedPostCard: React.FC<{
   const currentMedia = media[currentMediaIdx] || media[0];
 
   return (
-    <article ref={cardRef} className="w-full bg-white rounded-2xl border border-gray-200/90 shadow-md hover:shadow-lg transition-shadow flex flex-col overflow-hidden select-none">
+    <article ref={cardRef} className="w-full bg-white dark:bg-[#161618] rounded-2xl border border-gray-200/90 dark:border-[#27272a] shadow-md hover:shadow-lg transition-shadow flex flex-col overflow-hidden select-none">
       {/* Header */}
-      <div className="p-3 sm:px-4 sm:py-3 pb-2.5 flex items-center justify-between gap-2.5 border-b border-gray-100 shrink-0 bg-white">
+      <div className="p-3 sm:px-4 sm:py-3 pb-2.5 flex items-center justify-between gap-2.5 border-b border-gray-100 dark:border-[#27272a] shrink-0 bg-white dark:bg-[#161618]">
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <Link
             to={`/contractor/${targetContractorId}`}
@@ -723,7 +723,7 @@ const FeedPostCard: React.FC<{
             <div className="flex items-center gap-1.5 flex-wrap">
               <Link
                 to={`/contractor/${targetContractorId}`}
-                className="font-display font-bold text-sm text-gray-950 hover:text-neutral-700 transition-colors truncate"
+                className="font-display font-bold text-sm text-gray-950 dark:text-white hover:text-neutral-700 dark:hover:text-gray-300 transition-colors truncate"
               >
                 {post.contractorName}
               </Link>
@@ -847,7 +847,7 @@ const FeedPostCard: React.FC<{
 
       {/* Clean text-only post content (when contractor posts without photos/videos) */}
       {media.length === 0 && post.content && (
-        <div className="px-4 py-3.5 bg-white text-sm text-gray-900 leading-relaxed break-words">
+        <div className="px-4 py-3.5 bg-white dark:bg-[#161618] text-sm text-gray-900 dark:text-white leading-relaxed break-words">
           <p className="whitespace-pre-line">
             {post.content.length > 280 && !showFullCaption ? (
               <>
@@ -879,20 +879,20 @@ const FeedPostCard: React.FC<{
       )}
 
       {/* Actions Bar: Like, Comment, Share */}
-      <div className="px-4 py-2 border-t border-gray-100 flex items-center justify-between shrink-0 bg-white">
+      <div className="px-4 py-2 border-t border-gray-100 dark:border-[#27272a] flex items-center justify-between shrink-0 bg-white dark:bg-[#161618]">
         <div className="flex items-center gap-4">
           {/* Like */}
           <button
             type="button"
             onClick={handleToggleLike}
             className={`flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-              liked ? "text-neutral-950 font-bold" : "text-neutral-600 hover:text-neutral-950"
+              liked ? "text-neutral-950 dark:text-white font-bold" : "text-neutral-600 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white"
             }`}
             aria-label="Like post"
           >
             <ThumbsUp
               className={`h-4 w-4 transition-transform active:scale-125 ${
-                liked ? "fill-neutral-950 stroke-neutral-950 text-neutral-950" : "text-neutral-600"
+                liked ? "fill-neutral-950 dark:fill-white stroke-neutral-950 dark:stroke-white text-neutral-950 dark:text-white" : "text-neutral-600 dark:text-neutral-300"
               }`}
             />
             <span>{likesCount}</span>
@@ -926,8 +926,8 @@ const FeedPostCard: React.FC<{
             onClick={handleToggleSavePost}
             className={`flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer ${
               isPostSavedState
-                ? "text-black font-bold"
-                : "text-neutral-600 hover:text-neutral-950"
+                ? "text-black dark:text-white font-bold"
+                : "text-neutral-600 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white"
             }`}
             aria-label={isPostSavedState ? "Unsave post" : "Save post"}
             title={isPostSavedState ? "Saved to Profile" : "Save Post"}
@@ -935,7 +935,7 @@ const FeedPostCard: React.FC<{
             <Bookmark
               className={`h-4 w-4 transition-transform active:scale-125 ${
                 isPostSavedState
-                  ? "fill-black stroke-black text-black"
+                  ? "fill-black dark:fill-white stroke-black dark:stroke-white text-black dark:text-white"
                   : "text-neutral-600"
               }`}
             />
@@ -952,9 +952,9 @@ const FeedPostCard: React.FC<{
 
       {/* Caption Preview with expandable toggle (only for posts with media attached) */}
       {media.length > 0 && post.content && (
-        <div className="px-4 py-2 shrink-0 bg-white text-xs text-gray-800 border-t border-gray-100">
+        <div className="px-4 py-2 shrink-0 bg-white dark:bg-[#161618] text-xs text-gray-800 dark:text-gray-200 border-t border-gray-100 dark:border-[#27272a]">
           <p className="leading-relaxed">
-            <span className="font-bold text-gray-950 mr-1.5">{post.contractorName}</span>
+            <span className="font-bold text-gray-950 dark:text-white mr-1.5">{post.contractorName}</span>
             {post.content.length > 110 && !showFullCaption ? (
               <>
                 {post.content.slice(0, 110)}
@@ -986,14 +986,14 @@ const FeedPostCard: React.FC<{
 
       {/* Expandable Comments Drawer inside card */}
       {showComments && (
-        <div className="border-t border-gray-100 bg-gray-50/90 p-3 space-y-2.5 shrink-0 max-h-44 overflow-y-auto animate-in fade-in duration-150">
+        <div className="border-t border-gray-100 dark:border-[#27272a] bg-gray-50/90 dark:bg-[#141416] p-3 space-y-2.5 shrink-0 max-h-44 overflow-y-auto animate-in fade-in duration-150">
           <form onSubmit={handleAddComment} className="flex items-center gap-2">
             <Input
               type="text"
               placeholder="Write a comment..."
               value={newCommentText}
               onChange={(e) => setNewCommentText(e.target.value)}
-              className="h-8 text-xs bg-white border-gray-300"
+              className="h-8 text-xs bg-white dark:bg-[#18181b] border-gray-300 dark:border-[#2e2e32] dark:text-white"
             />
             <Button
               type="submit"
@@ -1010,13 +1010,13 @@ const FeedPostCard: React.FC<{
               {comments.map((comment) => (
                 <div
                   key={comment.id}
-                  className="p-2 rounded-lg bg-white border border-gray-200/70 text-xs text-gray-800 space-y-0.5"
+                  className="p-2 rounded-lg bg-white dark:bg-[#18181b] border border-gray-200/70 dark:border-[#27272a] text-xs text-gray-800 dark:text-gray-200 space-y-0.5"
                 >
                   <div className="flex items-center justify-between">
-                    <span className="font-bold text-gray-900 text-[11px]">{comment.authorName}</span>
+                    <span className="font-bold text-gray-900 dark:text-white text-[11px]">{comment.authorName}</span>
                     <RealtimeTimeAgo date={comment.createdAt} fallback={comment.timeAgo} className="text-[9px] text-gray-400 font-medium" />
                   </div>
-                  <p className="text-gray-700 text-xs leading-tight">{comment.text}</p>
+                  <p className="text-gray-700 dark:text-gray-300 text-xs leading-tight">{comment.text}</p>
                 </div>
               ))}
             </div>
@@ -2074,10 +2074,10 @@ const Feed = () => {
 
   return (
     <Layout hideFooter={true}>
-      <div className="relative w-full h-[calc(100dvh-7.5rem)] lg:h-[calc(100dvh-4rem)] bg-[#fafafa] overflow-hidden select-none">
+      <div className="relative w-full h-[calc(100dvh-7.5rem)] lg:h-[calc(100dvh-4rem)] bg-[#fafafa] dark:bg-[#121212] overflow-hidden select-none">
         {/* Fixed Contractor Post Button strictly for contractor accounts (hidden on single post view) */}
         {!targetPostId && isContractorUser && (
-          <div className="absolute top-0 left-0 right-0 z-30 flex items-center justify-end px-4 sm:px-8 py-3 bg-gradient-to-b from-[#fafafa] via-[#fafafa]/90 to-transparent pointer-events-none">
+          <div className="absolute top-0 left-0 right-0 z-30 flex items-center justify-end px-4 sm:px-8 py-3 bg-gradient-to-b from-[#fafafa] dark:from-[#121212] via-[#fafafa]/90 dark:via-[#121212]/90 to-transparent pointer-events-none">
             <button
               type="button"
               onClick={() => setShowComposerModal(true)}
@@ -2109,12 +2109,12 @@ const Feed = () => {
                     setSearchParams({});
                     navigate("/feed", { replace: true });
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-gray-200 text-xs font-bold text-gray-800 hover:bg-gray-50 transition shadow-xs cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white dark:bg-[#161618] border border-gray-200 dark:border-[#27272a] text-xs font-bold text-gray-800 dark:text-white hover:bg-gray-50 dark:hover:bg-[#202023] transition shadow-xs cursor-pointer"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
                   <span>View Full Feed</span>
                 </button>
-                <span className="text-[11px] font-semibold text-gray-500 bg-gray-100 px-2.5 py-1 rounded-full border border-gray-200">
+                <span className="text-[11px] font-semibold text-gray-500 dark:text-gray-300 bg-gray-100 dark:bg-[#1e1e22] px-2.5 py-1 rounded-full border border-gray-200 dark:border-[#27272a]">
                   Shared Post
                 </span>
               </div>

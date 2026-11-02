@@ -96,3 +96,4 @@ foreach ($cfg in $configs) {
 
 $srcImg.Dispose()
 Write-Host "All Android icons regenerated with professional safe-zone zoom-out!"
+

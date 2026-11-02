@@ -385,7 +385,7 @@ const ProfilePage: React.FC = () => {
 
   return (
     <Layout>
-      <div className="flex-1 flex flex-col bg-neutral-50/70 py-4 sm:py-6 px-4 pb-2">
+      <div className="flex-1 flex flex-col bg-neutral-50/70 dark:bg-[#121212] py-4 sm:py-6 px-4 pb-2">
         <div className="max-w-xl mx-auto w-full flex-1 flex flex-col gap-3">
 
           {/* ======================================================== */}
@@ -395,7 +395,7 @@ const ProfilePage: React.FC = () => {
             <div className="flex-1 flex flex-col justify-between gap-3 animate-in fade-in duration-200">
               {/* Header Title */}
               <div>
-                <h1 className="text-2xl font-bold text-neutral-900 tracking-tight">
+                <h1 className="text-2xl font-bold text-neutral-900 dark:text-white tracking-tight">
                   Profile
                 </h1>
                 <p className="text-xs text-neutral-500 mt-0.5">
@@ -404,13 +404,13 @@ const ProfilePage: React.FC = () => {
               </div>
 
               {/* User Identity Card */}
-              <div className="bg-white rounded-2xl border border-neutral-200/80 p-4 shadow-[0_1px_3px_rgba(0,0,0,0.02)] flex items-center gap-3.5">
+              <div className="bg-white dark:bg-[#161618] rounded-2xl border border-neutral-200/80 dark:border-[#27272a] p-4 shadow-[0_1px_3px_rgba(0,0,0,0.02)] flex items-center gap-3.5">
                 <span className="flex items-center justify-center h-12 w-12 rounded-full bg-neutral-900 text-white font-bold text-base shrink-0 select-none shadow-xs">
                   {userInitial}
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
-                    <h2 className="text-sm font-bold text-neutral-900 truncate">
+                    <h2 className="text-sm font-bold text-neutral-900 dark:text-white truncate">
                       {userDisplayName}
                     </h2>
                     {role === "contractor" && (
@@ -433,7 +433,7 @@ const ProfilePage: React.FC = () => {
               </div>
 
               {/* Clean List of Titles / Other Pages */}
-              <div className="bg-white rounded-2xl border border-neutral-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden divide-y divide-neutral-100 flex-1 flex flex-col justify-between">
+              <div className="bg-white dark:bg-[#161618] rounded-2xl border border-neutral-200/80 dark:border-[#27272a] shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden divide-y divide-neutral-100 dark:divide-[#242428] flex-1 flex flex-col justify-between">
                 {/* Contractor Specific Titles */}
                 {role === "contractor" && (
                   <>
@@ -734,7 +734,7 @@ const ProfilePage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowSignOutConfirm(true)}
-                  className="w-full p-4 rounded-2xl bg-white border border-red-200/80 hover:bg-red-50/40 text-red-600 transition-colors flex items-center justify-center gap-2 font-bold text-sm shadow-[0_1px_3px_rgba(0,0,0,0.02)] cursor-pointer"
+                  className="w-full p-4 rounded-2xl bg-white dark:bg-[#161618] border border-red-200/80 dark:border-red-950/60 hover:bg-red-50/40 dark:hover:bg-red-950/20 text-red-600 dark:text-red-400 transition-colors flex items-center justify-center gap-2 font-bold text-sm shadow-[0_1px_3px_rgba(0,0,0,0.02)] cursor-pointer"
                 >
                   <LogOut className="h-4 w-4" />
                   <span>Sign Out</span>

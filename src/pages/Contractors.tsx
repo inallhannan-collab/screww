@@ -647,22 +647,22 @@ const Contractors = () => {
     <Layout>
       {/* ── Direct Sticky Filters Bar (Stays directly at top throughout scrolling) ── */}
       <div
-        className={`fixed top-16 left-0 right-0 z-40 bg-white/95 backdrop-blur-md shadow-xs transition-all duration-300 ease-out ${
+        className={`fixed top-16 left-0 right-0 z-40 bg-white/95 dark:bg-[#121212]/95 backdrop-blur-md shadow-xs dark:border-b dark:border-[#222222] transition-all duration-300 ease-out ${
           isScrolled
             ? "translate-y-0 opacity-100 pointer-events-auto"
             : "-translate-y-3 opacity-0 pointer-events-none"
         }`}
       >
         <div className="container max-w-7xl px-3 sm:px-6 py-2">
-          <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-2 sm:gap-2.5 bg-gray-50/95 rounded-xl p-1.5 sm:p-2 border border-gray-200/80 shadow-2xs">
+          <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-2 sm:gap-2.5 bg-gray-50/95 dark:bg-[#18181b] rounded-xl p-1.5 sm:p-2 border border-gray-200/80 dark:border-[#2a2a2e] shadow-2xs">
             {/* 1. Search Input */}
-            <div className="flex items-center flex-1 min-w-[180px] px-2.5 h-10 sm:h-11 bg-white lg:bg-transparent rounded-lg border lg:border-0 border-gray-200">
+            <div className="flex items-center flex-1 min-w-[180px] px-2.5 h-10 sm:h-11 bg-white lg:bg-transparent dark:bg-[#141416] lg:dark:bg-transparent rounded-lg border lg:border-0 border-gray-200 dark:border-[#2a2a2e]">
               <Search className="h-4.5 w-4.5 text-gray-400 shrink-0 mr-2" />
               <Input
                 placeholder="Search by trade or contractor name..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 text-xs sm:text-sm md:text-base text-gray-900 font-medium placeholder:text-gray-400 h-full p-0"
+                className="border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 text-xs sm:text-sm md:text-base text-gray-900 dark:text-white font-medium placeholder:text-gray-400 dark:placeholder:text-gray-500 h-full p-0"
               />
               {search && (
                 <button
@@ -675,7 +675,7 @@ const Contractors = () => {
               )}
             </div>
 
-            <div className="hidden lg:block w-px h-7 bg-gray-200 shrink-0" />
+            <div className="hidden lg:block w-px h-7 bg-gray-200 dark:bg-[#2a2a2e] shrink-0" />
 
             {/* Dropdown Filters Row */}
             <div className="grid grid-cols-2 sm:grid-cols-4 lg:flex lg:items-center gap-2 shrink-0">
@@ -686,7 +686,7 @@ const Contractors = () => {
                   onValueChange={setSelectedTrade}
                   onOpenChange={setIsStickyDropdownOpen}
                 >
-                  <SelectTrigger className="h-10 sm:h-11 w-full text-xs sm:text-sm md:text-base bg-white lg:bg-transparent border border-gray-200 lg:border-0 rounded-lg shadow-none font-semibold text-gray-900 cursor-pointer px-2.5">
+                  <SelectTrigger className="h-10 sm:h-11 w-full text-xs sm:text-sm md:text-base bg-white lg:bg-transparent dark:bg-[#141416] lg:dark:bg-transparent border border-gray-200 lg:border-0 dark:border-[#2a2a2e] rounded-lg shadow-none font-semibold text-gray-900 dark:text-white cursor-pointer px-2.5">
                     <SelectValue placeholder="All Trades" />
                   </SelectTrigger>
                   <SelectContent
@@ -694,9 +694,9 @@ const Contractors = () => {
                     side="bottom"
                     sideOffset={6}
                     align="start"
-                    className="max-h-72 w-56 overflow-y-auto bg-white border border-gray-200 shadow-xl rounded-xl"
+                    className="max-h-72 w-56 overflow-y-auto bg-white dark:bg-[#18181b] border border-gray-200 dark:border-[#2a2a2e] shadow-xl rounded-xl"
                   >
-                    <SelectItem value="All Trades" className="font-bold text-gray-900 text-sm sm:text-base py-2">
+                    <SelectItem value="All Trades" className="font-bold text-gray-900 dark:text-white text-sm sm:text-base py-2">
                       All Trades
                     </SelectItem>
                     {trades.map((t) => (
@@ -708,7 +708,7 @@ const Contractors = () => {
                 </Select>
               </div>
 
-              <div className="hidden lg:block w-px h-7 bg-gray-200 shrink-0" />
+              <div className="hidden lg:block w-px h-7 bg-gray-200 dark:bg-[#2a2a2e] shrink-0" />
 
               {/* 3. City Filter */}
               <div className="w-full lg:w-40 flex items-center">
@@ -718,7 +718,7 @@ const Contractors = () => {
                   onValueChange={(val) => setCity(val === "all" ? "" : val)}
                   onOpenChange={setIsStickyDropdownOpen}
                 >
-                  <SelectTrigger className="h-10 sm:h-11 w-full text-xs sm:text-sm md:text-base bg-white lg:bg-transparent border border-gray-200 lg:border-0 rounded-lg shadow-none font-semibold text-gray-900 cursor-pointer px-2.5">
+                  <SelectTrigger className="h-10 sm:h-11 w-full text-xs sm:text-sm md:text-base bg-white lg:bg-transparent dark:bg-[#141416] lg:dark:bg-transparent border border-gray-200 lg:border-0 dark:border-[#2a2a2e] rounded-lg shadow-none font-semibold text-gray-900 dark:text-white cursor-pointer px-2.5">
                     <div className="truncate">
                       <SelectValue placeholder="All Cities">
                         {city || "All Cities"}
@@ -730,7 +730,7 @@ const Contractors = () => {
                     side="bottom"
                     sideOffset={6}
                     align="start"
-                    className="max-h-72 w-56 overflow-y-auto bg-white border border-gray-200 shadow-xl rounded-xl"
+                    className="max-h-72 w-56 overflow-y-auto bg-white dark:bg-[#18181b] border border-gray-200 dark:border-[#2a2a2e] shadow-xl rounded-xl"
                   >
                     <SelectItem value="all" className="font-bold text-gray-900 text-sm sm:text-base py-2">
                       All Cities
@@ -744,7 +744,7 @@ const Contractors = () => {
                 </Select>
               </div>
 
-              <div className="hidden lg:block w-px h-7 bg-gray-200 shrink-0" />
+              <div className="hidden lg:block w-px h-7 bg-gray-200 dark:bg-[#2a2a2e] shrink-0" />
 
               {/* 4. Rating Filter */}
               <div className="w-full lg:w-36">
@@ -753,7 +753,7 @@ const Contractors = () => {
                   onValueChange={(v) => setMinRating(v === "any" ? 0 : parseFloat(v))}
                   onOpenChange={setIsStickyDropdownOpen}
                 >
-                  <SelectTrigger className="h-10 sm:h-11 w-full text-xs sm:text-sm md:text-base bg-white lg:bg-transparent border border-gray-200 lg:border-0 rounded-lg shadow-none font-semibold text-gray-900 cursor-pointer px-2.5">
+                  <SelectTrigger className="h-10 sm:h-11 w-full text-xs sm:text-sm md:text-base bg-white lg:bg-transparent dark:bg-[#141416] lg:dark:bg-transparent border border-gray-200 lg:border-0 dark:border-[#2a2a2e] rounded-lg shadow-none font-semibold text-gray-900 dark:text-white cursor-pointer px-2.5">
                     <SelectValue placeholder="Rating" />
                   </SelectTrigger>
                   <SelectContent
@@ -771,7 +771,7 @@ const Contractors = () => {
                 </Select>
               </div>
 
-              <div className="hidden lg:block w-px h-7 bg-gray-200 shrink-0" />
+              <div className="hidden lg:block w-px h-7 bg-gray-200 dark:bg-[#2a2a2e] shrink-0" />
 
               {/* 5. Sort Filter */}
               <div className="w-full lg:w-44">
@@ -780,7 +780,7 @@ const Contractors = () => {
                   onValueChange={setSortBy}
                   onOpenChange={setIsStickyDropdownOpen}
                 >
-                  <SelectTrigger className="h-10 sm:h-11 w-full text-xs sm:text-sm md:text-base bg-white lg:bg-transparent border border-gray-200 lg:border-0 rounded-lg shadow-none font-semibold text-gray-900 cursor-pointer px-2.5">
+                  <SelectTrigger className="h-10 sm:h-11 w-full text-xs sm:text-sm md:text-base bg-white lg:bg-transparent dark:bg-[#141416] lg:dark:bg-transparent border border-gray-200 lg:border-0 dark:border-[#2a2a2e] rounded-lg shadow-none font-semibold text-gray-900 dark:text-white cursor-pointer px-2.5">
                     <SelectValue placeholder="Sort" />
                   </SelectTrigger>
                   <SelectContent
