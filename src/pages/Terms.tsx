@@ -488,8 +488,15 @@ const Terms = () => {
         ========================================= */}
         <section className="bg-gradient-to-br from-[#14171c] via-[#1a1d24] to-[#121417] text-white py-14 md:py-20 border-b border-gray-800">
           <div className="w-full max-w-[1500px] mx-auto px-6 sm:px-10 lg:px-14">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 mb-8">
-              
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
+              <button
+                type="button"
+                onClick={handleBack}
+                className="inline-flex items-center gap-2 text-xs font-semibold text-gray-300 hover:text-white transition-colors py-1.5 px-3 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 w-fit"
+              >
+                <ArrowLeft className="h-4 w-4 shrink-0" />
+                <span>Return to Previous Page</span>
+              </button>
 
               <div className="flex items-center gap-3">
                 <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-gray-200 bg-[#2b2b2b] border border-gray-700 px-3.5 py-1 rounded-full shadow-xs">
@@ -693,19 +700,22 @@ const Terms = () => {
                   </p>
                 </div>
 
-                <div className="flex items-center gap-3 w-full sm:w-auto">
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full sm:w-auto shrink-0">
                   <Button
+                    type="button"
                     onClick={() => setIsSupportOpen(true)}
-                    className="w-full sm:w-auto bg-[#2b2b2b] hover:bg-[#1a1a1a] text-white font-bold h-11 px-6 rounded-xl text-xs shadow-xs"
+                    className="w-full sm:w-auto bg-[#2b2b2b] hover:bg-[#1a1a1a] text-white font-bold h-11 px-5 rounded-xl text-xs shadow-xs justify-center text-center whitespace-nowrap"
                   >
                     Contact Support
                   </Button>
                   <Button
+                    type="button"
                     variant="outline"
                     onClick={handleBack}
-                    className="w-full sm:w-auto border-gray-300 text-gray-800 hover:bg-gray-100 font-bold h-11 px-6 rounded-xl text-xs"
+                    className="w-full sm:w-auto border-gray-300 text-gray-800 hover:bg-gray-100 font-bold h-11 px-5 rounded-xl text-xs justify-center text-center whitespace-nowrap inline-flex items-center gap-2"
                   >
-                    Return to Previous Page
+                    <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
+                    <span>Return to Previous Page</span>
                   </Button>
                 </div>
               </div>
