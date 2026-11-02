@@ -76,3 +76,4 @@ END;
 $$;
 
 GRANT EXECUTE ON FUNCTION public.reset_user_password_by_identifier(TEXT, TEXT) TO anon, authenticated, service_role;
+
