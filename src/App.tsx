@@ -10,6 +10,7 @@ import { SwipeNavigationProvider } from "@/context/SwipeNavigationContext";
 import { supabase } from "@/integrations/supabase/client";
 import PullToRefresh from "@/components/PullToRefresh";
 import { MobileAppBridge } from "@/components/MobileAppBridge";
+import { SEOManager } from "@/components/SEOManager";
 
 // Core routes loaded directly for instant rendering without loading screens
 import Index from "./pages/Index.tsx";
@@ -197,6 +198,7 @@ const App = () => {
         <Toaster />
         <Sonner />
         <BrowserRouter>
+          <SEOManager />
           <MobileAppBridge />
           <ScrollToTop />
           <AuthProvider>
