@@ -159,9 +159,6 @@ const OnboardingRouteGuard = () => {
 
 const App = () => {
   useEffect(() => {
-    document.documentElement.classList.remove("dark");
-    localStorage.removeItem("screww_theme");
-
     // Purge legacy shared and contaminated cache keys
     try {
       localStorage.removeItem("screww_contractor_profile");

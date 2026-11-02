@@ -32,17 +32,56 @@ export const MobileAppBridge: React.FC = () => {
     return () => clearTimeout(timer);
   }, []);
 
-  // 2. Status Bar configuration
+  // 2. Instant Real-Time System Dark / Light Mode Sync
   useEffect(() => {
-    if (Capacitor.isNativePlatform()) {
-      try {
-        StatusBar.setStyle({ style: Style.Light });
-        StatusBar.setBackgroundColor({ color: "#FFFFFF" });
-        StatusBar.setOverlaysWebView({ overlay: false });
-      } catch {
-        // Native bridge fallback
+    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
+
+    const syncTheme = (isDark: boolean) => {
+      if (isDark) {
+        document.documentElement.classList.add("dark");
+        document.documentElement.style.colorScheme = "dark";
+        if (Capacitor.isNativePlatform()) {
+          try {
+            StatusBar.setStyle({ style: Style.Dark });
+            StatusBar.setBackgroundColor({ color: "#121212" });
+            StatusBar.setOverlaysWebView({ overlay: false });
+          } catch {}
+        }
+      } else {
+        document.documentElement.classList.remove("dark");
+        document.documentElement.style.colorScheme = "light";
+        if (Capacitor.isNativePlatform()) {
+          try {
+            StatusBar.setStyle({ style: Style.Light });
+            StatusBar.setBackgroundColor({ color: "#FFFFFF" });
+            StatusBar.setOverlaysWebView({ overlay: false });
+          } catch {}
+        }
       }
+    };
+
+    // Instant initial check
+    syncTheme(mediaQuery.matches);
+
+    // Instant real-time listener whenever device/system toggles dark mode
+    const handler = (e: MediaQueryListEvent) => {
+      syncTheme(e.matches);
+    };
+
+    try {
+      mediaQuery.addEventListener("change", handler);
+    } catch {
+      // Legacy browser fallback
+      (mediaQuery as any).addListener(handler);
     }
+
+    return () => {
+      try {
+        mediaQuery.removeEventListener("change", handler);
+      } catch {
+        (mediaQuery as any).removeListener(handler);
+      }
+    };
   }, []);
 
   // 3. Android Hardware & Gesture Back Button Handling
@@ -163,7 +202,7 @@ export const MobileAppBridge: React.FC = () => {
       {/* Branded Logo Splash Screen for initial 2.5s */}
       {showSplash && (
         <div
-          className={`fixed inset-0 z-[999999] bg-white flex flex-col items-center justify-center transition-opacity duration-500 ${
+          className={`fixed inset-0 z-[999999] bg-white dark:bg-[#121212] flex flex-col items-center justify-center transition-opacity duration-500 ${
             showSplash ? "opacity-100" : "opacity-0 pointer-events-none"
           }`}
           style={{
@@ -175,16 +214,16 @@ export const MobileAppBridge: React.FC = () => {
             <img
               src="/screww-logo-full.png"
               alt="SCREWW"
-              className="w-48 max-w-[70vw] h-auto object-contain"
+              className="w-48 max-w-[70vw] h-auto object-contain dark:brightness-0 dark:invert"
               onError={(e) => {
                 // Fallback if full logo missing
                 (e.currentTarget as HTMLImageElement).src = "/screww-logo.png";
               }}
             />
             <div className="flex items-center gap-1.5 mt-2">
-              <span className="w-2 h-2 rounded-full bg-slate-900 animate-bounce [animation-delay:-0.3s]"></span>
-              <span className="w-2 h-2 rounded-full bg-slate-900 animate-bounce [animation-delay:-0.15s]"></span>
-              <span className="w-2 h-2 rounded-full bg-slate-900 animate-bounce"></span>
+              <span className="w-2 h-2 rounded-full bg-slate-900 dark:bg-white animate-bounce [animation-delay:-0.3s]"></span>
+              <span className="w-2 h-2 rounded-full bg-slate-900 dark:bg-white animate-bounce [animation-delay:-0.15s]"></span>
+              <span className="w-2 h-2 rounded-full bg-slate-900 dark:bg-white animate-bounce"></span>
             </div>
           </div>
         </div>
@@ -192,3 +231,4 @@ export const MobileAppBridge: React.FC = () => {
     </>
   );
 };
+
