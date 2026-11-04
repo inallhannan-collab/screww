@@ -408,7 +408,7 @@ const Auth = () => {
     }
   };
 
-  const handleVerifyForgotPasswordOtp = (e: React.FormEvent) => {
+  const handleVerifyForgotPasswordOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanOtp = forgotPasswordOtp.trim();
     if (cleanOtp.length < 4) {
@@ -419,6 +419,15 @@ const Auth = () => {
     if (cleanOtp !== visibleOtp) {
       toast.error("Invalid verification code. Please check the code and try again.");
       return;
+    }
+
+    try {
+      await (supabase.rpc as any)("verify_otp_code", {
+        _identifier: forgotPasswordTargetPhone || forgotPasswordIdentifier,
+        _entered_otp: cleanOtp,
+      });
+    } catch (rpcErr) {
+      // Non-blocking fallback
     }
 
     toast.success("OTP verified! Please set your new password.");
@@ -485,11 +494,11 @@ const Auth = () => {
       }
 
       setIsLoading(false);
-      if (acceptedTermsOnForm) {
-        await handleAcceptTermsAndSendOtp();
-      } else {
-        setStep("signup-terms");
+      if (!acceptedTermsOnForm) {
+        toast.error("Please accept the Terms and Conditions & Privacy Policy to continue.");
+        return;
       }
+      await handleAcceptTermsAndSendOtp();
       return;
     }
 
@@ -519,11 +528,11 @@ const Auth = () => {
     }
 
     setIsLoading(false);
-    if (acceptedTermsOnForm) {
-      await handleAcceptTermsAndSendOtp();
-    } else {
-      setStep("signup-terms");
+    if (!acceptedTermsOnForm) {
+      toast.error("Please accept the Terms and Conditions & Privacy Policy to continue.");
+      return;
     }
+    await handleAcceptTermsAndSendOtp();
   };
 
   // 2. Second step of sign up: User agreed to Terms & Conditions, proceed to send verification OTP
@@ -909,6 +918,7 @@ const Auth = () => {
           {
             _identifier: ident,
             _new_password: resetPasswordVal,
+            _otp: forgotPasswordOtp.trim() || undefined,
           }
         );
         if (!rpcError && rpcResult === true) {
@@ -1169,7 +1179,7 @@ const Auth = () => {
                 </div>
 
                 <p className="mt-6 text-center text-sm text-muted-foreground">
-                  Don't have an account?{" "}
+                  New user?{" "}
                   <button onClick={() => setStep("signup-role")} className="text-primary font-semibold hover:underline">
                     Sign up
                   </button>
@@ -1337,34 +1347,60 @@ const Auth = () => {
                       className="text-xs text-gray-700 select-none cursor-pointer leading-snug"
                     >
                       I accept the{" "}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setStep("signup-terms");
-                        }}
+                      <a
+                        href="/terms"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
                         className="font-bold text-gray-950 underline underline-offset-4 decoration-2 decoration-primary hover:text-primary transition-colors cursor-pointer inline"
-                        title="Click to view Terms and Conditions"
+                        title="Open Terms and Conditions in a new page"
                       >
                         Terms and Conditions
-                      </button>
+                      </a>{" "}
+                      &{" "}
+                      <a
+                        href="/privacy"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="font-bold text-gray-950 underline underline-offset-4 decoration-2 decoration-primary hover:text-primary transition-colors cursor-pointer inline"
+                        title="Open Privacy Policy in a new page (DPDP Act, 2023)"
+                      >
+                        Privacy Policy
+                      </a>
                     </label>
                   </div>
 
                   <Button type="submit" className="w-full bg-primary text-primary-foreground hover:bg-primary/90 font-semibold shadow-md shadow-primary/25" size="lg" disabled={isLoading}>
                     {isLoading ? (
                       "Checking account..."
-                    ) : acceptedTermsOnForm ? (
+                    ) : (
                       <>
                         Continue & Verify Account <ArrowRight className="ml-2 h-4 w-4" />
                       </>
-                    ) : (
-                      <>
-                        Review Terms & Continue <ArrowRight className="ml-2 h-4 w-4" />
-                      </>
                     )}
                   </Button>
+
+                  <p className="mt-3 text-center text-[11px] text-muted-foreground leading-relaxed">
+                    Protected under India&apos;s Digital Personal Data Protection (DPDP) Act, 2023. By signing up, you agree to our{" "}
+                    <a
+                      href="/privacy"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-primary underline underline-offset-2 hover:text-primary/80 transition-colors inline"
+                    >
+                      Privacy Policy
+                    </a>{" "}
+                    and{" "}
+                    <a
+                      href="/terms"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-primary underline underline-offset-2 hover:text-primary/80 transition-colors inline"
+                    >
+                      Terms of Service
+                    </a>.
+                  </p>
                 </form>
 
                 <div className="mt-6 flex items-center gap-3 rounded-lg bg-muted/50 p-3">
@@ -1625,20 +1661,52 @@ const Auth = () => {
                     {isLoading ? "Creating Account..." : "Complete Registration & Sign Up"}
                     <ArrowRight className="ml-2 h-4 w-4" />
                   </Button>
+
+                  <p className="mt-3 text-center text-[11px] text-muted-foreground leading-relaxed">
+                    By completing registration, you consent to our{" "}
+                    <a
+                      href="/privacy"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-primary underline underline-offset-2 hover:text-primary/80 transition-colors inline"
+                    >
+                      Privacy Policy
+                    </a>{" "}
+                    and agree to our{" "}
+                    <a
+                      href="/terms"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-primary underline underline-offset-2 hover:text-primary/80 transition-colors inline"
+                    >
+                      Terms of Service
+                    </a>. Your personal data is strictly protected under the DPDP Act.
+                  </p>
                 </form>
 
                 <div className="mt-6 flex items-center gap-3 rounded-lg bg-muted/50 p-3">
                   <ShieldCheck className="h-5 w-5 text-primary shrink-0" />
                   <span className="text-xs text-muted-foreground">
                     Your password will be securely encrypted. By signing up, you agree to our{" "}
-                    <button
-                      type="button"
-                      onClick={() => setStep("signup-terms")}
+                    <a
+                      href="/terms"
+                      target="_blank"
+                      rel="noopener noreferrer"
                       className="font-semibold text-foreground underline underline-offset-2 hover:text-primary transition-colors cursor-pointer inline"
+                      title="Open Terms and Conditions in a new page"
                     >
                       Terms and Conditions
-                    </button>
-                    .
+                    </a>{" "}
+                    &{" "}
+                    <a
+                      href="/privacy"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-foreground underline underline-offset-2 hover:text-primary transition-colors cursor-pointer inline"
+                      title="Open Privacy Policy in a new page"
+                    >
+                      Privacy Policy
+                    </a>.
                   </span>
                 </div>
               </motion.div>

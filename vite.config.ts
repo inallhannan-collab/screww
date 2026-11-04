@@ -9,8 +9,21 @@ export default defineConfig(({ mode }) => {
 
   return {
     server: {
-      host: "::",
+      host: "0.0.0.0",
       port: 8080,
+      watch: {
+        ignored: [
+          "**/dist/**",
+          "**/android/**",
+          "**/supabase/**",
+          "**/.git/**",
+          "**/node_modules/**",
+          "**/*.aab",
+          "**/*.apk",
+          "**/*.jks",
+          "**/*.keystore",
+        ],
+      },
       hmr: {
         overlay: false,
       },

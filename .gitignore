@@ -32,3 +32,5 @@ android/build/
 android/app/build/
 android/local.properties
 release-builds/
+*.aab
+*.apk

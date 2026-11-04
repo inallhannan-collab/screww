@@ -160,6 +160,128 @@ export async function fetchAllSupportTickets(): Promise<SupportTicket[]> {
 }
 
 /**
+ * DPDP Act Strict User Isolation:
+ * Fetches ONLY the support tickets belonging to the requested user.
+ * Prevents any user from accessing or querying other users' support inquiries.
+ */
+export async function fetchUserSupportTickets(
+  userId?: string | null,
+  userEmail?: string | null
+): Promise<SupportTicket[]> {
+  if (!userId && !userEmail) return [];
+
+  const localList = getLocalSupportTickets().filter((t) => {
+    if (userId && t.user_id === userId) return true;
+    if (userEmail && t.user_email && !userEmail.toLowerCase().endsWith("@screww.in") && t.user_email.toLowerCase() === userEmail.toLowerCase()) return true;
+    return false;
+  });
+
+  const ticketMap = new Map<string, SupportTicket>();
+  localList.forEach((t) => {
+    if (t.id) ticketMap.set(t.id, t);
+  });
+
+  // Query notifications store strictly scoped to the user
+  if (userId) {
+    try {
+      const { data: notifData } = await (supabase as any)
+        .from("notifications")
+        .select("*")
+        .eq("type", "support_ticket")
+        .eq("user_id", userId)
+        .order("created_at", { ascending: false });
+
+      if (Array.isArray(notifData)) {
+        notifData.forEach((row: any) => {
+          const payload = row.data || {};
+          const ticketId = payload.id || payload.ticket_id || payload.ticket_number || `TKT-${row.id.substring(0, 6)}`;
+          
+          const ticketFromNotif: SupportTicket = {
+            id: ticketId,
+            notification_id: row.id,
+            user_id: payload.user_id || row.user_id,
+            user_name: payload.user_name || "User",
+            user_email: payload.user_email || "Not provided",
+            user_phone: payload.user_phone || "Not provided",
+            category: payload.category || "General Inquiry",
+            subject: payload.subject || row.title || "Support Request",
+            message: payload.message || row.message || "",
+            urgency: payload.urgency || "medium",
+            status: payload.status || (row.is_read ? "in_progress" : "open"),
+            admin_reply: payload.admin_reply,
+            created_at: payload.created_at || row.created_at || new Date().toISOString(),
+            updated_at: payload.updated_at || row.created_at || new Date().toISOString(),
+          };
+
+          const existing = ticketMap.get(ticketId);
+          if (!existing) {
+            ticketMap.set(ticketId, ticketFromNotif);
+          } else {
+            ticketMap.set(ticketId, {
+              ...ticketFromNotif,
+              ...existing,
+              notification_id: row.id,
+              admin_reply: existing.admin_reply || ticketFromNotif.admin_reply,
+              status: existing.status !== "open" ? existing.status : ticketFromNotif.status,
+            });
+          }
+        });
+      }
+    } catch (err) {
+      console.warn("Could not query user notifications for support tickets:", err);
+    }
+
+    // Query support_tickets table strictly scoped to user_id
+    try {
+      const { data: dbTickets } = await (supabase as any)
+        .from("support_tickets")
+        .select("*")
+        .eq("user_id", userId)
+        .order("created_at", { ascending: false });
+
+      if (Array.isArray(dbTickets)) {
+        dbTickets.forEach((row: any) => {
+          const ticketId = row.ticket_number || row.id;
+          const fromDb: SupportTicket = {
+            id: ticketId,
+            user_id: row.user_id,
+            user_name: row.user_name || "User",
+            user_email: row.user_email || "",
+            user_phone: row.user_phone || "",
+            category: row.category || "General Inquiry",
+            subject: row.subject || "Support Ticket",
+            message: row.message || "",
+            urgency: row.urgency || "medium",
+            status: row.status || "open",
+            admin_reply: row.admin_reply,
+            created_at: row.created_at,
+            updated_at: row.updated_at || row.created_at,
+          };
+
+          const existing = ticketMap.get(ticketId);
+          if (!existing) {
+            ticketMap.set(ticketId, fromDb);
+          } else {
+            ticketMap.set(ticketId, {
+              ...fromDb,
+              ...existing,
+              admin_reply: existing.admin_reply || fromDb.admin_reply,
+              status: existing.status !== "open" ? existing.status : fromDb.status,
+            });
+          }
+        });
+      }
+    } catch (err) {
+      console.warn("Could not query user support_tickets table:", err);
+    }
+  }
+
+  return Array.from(ticketMap.values()).sort(
+    (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+  );
+}
+
+/**
  * Create a new support ticket and broadcast to Supabase + LocalStorage
  */
 export async function createSupportTicket(data: {

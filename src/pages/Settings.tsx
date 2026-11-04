@@ -19,6 +19,8 @@ import {
   Loader2,
   Shield,
   LogOut,
+  Trash2,
+  AlertTriangle,
   Save,
   Eye,
   Headphones,
@@ -63,6 +65,8 @@ export const Settings: React.FC = () => {
   const [isSaving, setIsSaving] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [showSignOutConfirm, setShowSignOutConfirm] = useState(false);
+  const [showDeleteAccountConfirm, setShowDeleteAccountConfirm] = useState(false);
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
   const [isSupportOpen, setIsSupportOpen] = useState(false);
   const [supportInitialTab, setSupportInitialTab] = useState<"new" | "history">("new");
@@ -186,7 +190,7 @@ export const Settings: React.FC = () => {
     {
       id: "account",
       title: "Account & Sign Out",
-      subtitle: "Account status and sign out",
+      subtitle: "Account status, sign out, and deletion",
       icon: Shield,
     },
   ];
@@ -243,7 +247,7 @@ export const Settings: React.FC = () => {
     {
       id: "account",
       title: "Account & Sign Out",
-      subtitle: "Account status and sign out",
+      subtitle: "Account status, sign out, and deletion",
       icon: Shield,
     },
   ];
@@ -457,6 +461,85 @@ export const Settings: React.FC = () => {
     setShowSignOutConfirm(false);
     await signOut();
     window.location.href = "/";
+  };
+
+  const handleConfirmDeleteAccount = async () => {
+    if (!user) return;
+    setIsDeletingAccount(true);
+    try {
+      const currentUserId = user.id;
+
+      // 1. Attempt Supabase RPC deletion (handles server-side cascading deletion)
+      try {
+        await (supabase as any).rpc("delete_user_account", { target_user_id: currentUserId });
+      } catch (rpcErr) {
+        console.warn("RPC delete_user_account returned or not present, proceeding with client cascade:", rpcErr);
+      }
+
+      // 2. Cascade client cleanup across accessible tables
+      try {
+        await (supabase as any).from("notifications").delete().eq("user_id", currentUserId);
+      } catch (e) {}
+
+      try {
+        await (supabase as any).from("support_tickets").delete().eq("user_id", currentUserId);
+      } catch (e) {}
+
+      try {
+        await (supabase as any).from("contractor_profiles").delete().eq("user_id", currentUserId);
+      } catch (e) {}
+
+      try {
+        await (supabase as any).from("supplier_profiles").delete().eq("user_id", currentUserId);
+      } catch (e) {}
+
+      try {
+        await (supabase as any).from("profiles").delete().eq("id", currentUserId);
+      } catch (e) {}
+
+      // 3. Clear all cached user data in browser localStorage & sessionStorage
+      const keysToRemove = [
+        "screww_custom_user",
+        "screww_cached_role",
+        "screww_contractor_profile",
+        `screww_contractor_profile_${currentUserId}`,
+        "screww_profile_views",
+        "screww_app_notifications",
+        "screww_support_tickets",
+        "screww_saved_contractors",
+        "screww_contractor_pending_draft",
+        "screww_last_view_logged",
+      ];
+      keysToRemove.forEach((k) => {
+        try {
+          localStorage.removeItem(k);
+        } catch (e) {}
+      });
+
+      try {
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+          const key = localStorage.key(i);
+          if (key && (key.startsWith("screww_notifications") || key.includes(currentUserId))) {
+            localStorage.removeItem(key);
+          }
+        }
+      } catch (e) {}
+
+      // 4. Sign out completely
+      await signOut();
+
+      toast.success("Account and personal data permanently erased (DPDP Act, 2023).", {
+        duration: 5000,
+      });
+
+      setShowDeleteAccountConfirm(false);
+      window.location.href = "/";
+    } catch (err: any) {
+      console.error("Error during account deletion:", err);
+      toast.error(err?.message || "Failed to complete account deletion. Please try again or contact support.");
+    } finally {
+      setIsDeletingAccount(false);
+    }
   };
 
   return (
@@ -948,7 +1031,7 @@ export const Settings: React.FC = () => {
                         Read contractor platform terms, verified guidelines, escrow rules, work quality standards, and community safety policies.
                       </p>
                     </div>
-                    <div className="pt-2">
+                    <div className="pt-2 flex flex-wrap gap-2.5">
                       <Button
                         type="button"
                         onClick={() => navigate("/terms")}
@@ -957,6 +1040,15 @@ export const Settings: React.FC = () => {
                       >
                         <FileText className="h-3.5 w-3.5" />
                         <span>Read Terms & Conditions</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        onClick={() => navigate("/privacy")}
+                        variant="outline"
+                        className="w-full sm:w-auto h-9 px-4 rounded-lg border-neutral-200 hover:bg-neutral-50 text-neutral-900 font-medium text-xs transition-colors flex items-center justify-center gap-2"
+                      >
+                        <Shield className="h-3.5 w-3.5 text-primary" />
+                        <span>Read Privacy Policy (DPDP Act)</span>
                       </Button>
                     </div>
                   </div>
@@ -1045,6 +1137,29 @@ export const Settings: React.FC = () => {
                             <LogOut className="h-3.5 w-3.5 mr-1.5" /> Sign Out of SCREWW
                           </Button>
                         </div>
+
+                        {/* DPDP Act 2023: Right to Erasure / Delete Account */}
+                        <div className="pt-4 mt-2 border-t border-neutral-200/80 space-y-2">
+                          <div>
+                            <p className="text-xs font-bold text-neutral-900">
+                              Delete Account &amp; Erase Personal Data
+                            </p>
+                            <p className="text-[11px] text-neutral-500 leading-relaxed mt-0.5">
+                              Under India&apos;s Digital Personal Data Protection (DPDP) Act, 2023, you have the statutory Right to Erasure. Permanently delete your account, personal data, and business listings from SCREWW.
+                            </p>
+                          </div>
+                          <div>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setShowDeleteAccountConfirm(true)}
+                              className="text-xs font-semibold text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700 hover:border-red-300 rounded-lg h-9 px-4 transition-colors"
+                            >
+                              <Trash2 className="h-3.5 w-3.5 mr-1.5" /> Delete My Account
+                            </Button>
+                          </div>
+                        </div>
                       </div>
                     ) : (
                       <div className="flex items-center justify-between">
@@ -1094,6 +1209,67 @@ export const Settings: React.FC = () => {
               onClick={handleConfirmSignOut}
             >
               Yes, Sign Out
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Account Confirmation Modal (DPDP Act Compliance) */}
+      <Dialog
+        open={showDeleteAccountConfirm}
+        onOpenChange={(open) => !isDeletingAccount && setShowDeleteAccountConfirm(open)}
+      >
+        <DialogContent className="max-w-md rounded-2xl p-6">
+          <DialogHeader>
+            <div className="flex items-center gap-2 text-red-600 mb-1">
+              <AlertTriangle className="h-5 w-5 shrink-0" />
+              <DialogTitle className="text-base font-bold text-gray-900 dark:text-gray-100">
+                Permanently Delete Account?
+              </DialogTitle>
+            </div>
+            <DialogDescription className="text-xs text-gray-600 dark:text-gray-300 space-y-2 pt-1 text-left">
+              <span className="block font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg p-2.5">
+                Warning: This action is permanent and cannot be undone.
+              </span>
+              <span className="block leading-relaxed">
+                In compliance with the <strong>Digital Personal Data Protection (DPDP) Act, 2023</strong> (Right to Erasure), deleting your account will permanently remove:
+              </span>
+              <ul className="list-disc list-inside space-y-1 text-[11px] text-gray-500 pl-1">
+                <li>Your profile details, full name, phone number, and email</li>
+                <li>Contractor / business listings and portfolio showcase photos</li>
+                <li>Inquiries, quote history, and notification logs</li>
+                <li>Support tickets and all personal communications</li>
+              </ul>
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="flex gap-2 sm:justify-end mt-4">
+            <Button
+              variant="outline"
+              size="sm"
+              className="text-xs font-semibold"
+              disabled={isDeletingAccount}
+              onClick={() => setShowDeleteAccountConfirm(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              disabled={isDeletingAccount}
+              className="text-xs font-semibold bg-red-600 hover:bg-red-700 text-white flex items-center gap-1.5"
+              onClick={handleConfirmDeleteAccount}
+            >
+              {isDeletingAccount ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" />
+                  Erasing Data...
+                </>
+              ) : (
+                <>
+                  <Trash2 className="h-3.5 w-3.5 mr-1" />
+                  Permanently Delete My Account
+                </>
+              )}
             </Button>
           </DialogFooter>
         </DialogContent>

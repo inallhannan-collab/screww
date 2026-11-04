@@ -46,6 +46,9 @@ export const SEOManager = () => {
     } else if (pathname === "/terms") {
       title = "Terms of Service & Privacy Policy | SCREWW";
       description = "Read SCREWW's user agreement, privacy guidelines, and terms of service for homeowners, building contractors, and material suppliers.";
+    } else if (pathname === "/privacy") {
+      title = "Privacy Policy & DPDP Data Protection | SCREWW";
+      description = "Learn how SCREWW protects personal user data in accordance with India's Digital Personal Data Protection (DPDP) Act, 2023. User data rights, right to access, and right to erasure.";
     } else if (pathname === "/auth") {
       title = "Sign In / Register - Join India's Verified Construction Platform | SCREWW";
       description = "Create a free homeowner account or register as a verified contractor on SCREWW to access leads, post requirements, and showcase projects.";

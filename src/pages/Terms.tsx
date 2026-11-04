@@ -310,10 +310,16 @@ const termsData: TermSection[] = [
   },
   {
     id: 33,
-    title: "Privacy & Data Protection",
+    title: "Privacy & Data Protection (DPDP Act, 2023)",
     category: "Legal & Governance",
+    highlight: "SCREWW strictly adheres to the Digital Personal Data Protection (DPDP) Act, 2023 of India.",
     content: [
-      "Personal data provided to SCREWW is collected, stored, and processed in accordance with the SCREWW Privacy Policy and the Information Technology Act, 2000 (and applicable data protection rules)."
+      "1. Data Collection & Purpose: SCREWW collects only essential personal data (such as mobile number, name, email address, service location, and contractor portfolio details) for the specified lawful purpose of account authentication, contractor discovery, project quotes, and platform communication.",
+      "2. Strict User Data Isolation: In accordance with data privacy principles, a registered user has access exclusively to their own account records, private inquiries, and notifications. Personal login credentials and private tickets are strictly shielded and never accessible by other users.",
+      "3. User Rights under DPDP Act: As a Data Principal, you are entitled to statutory rights including the Right to Access a summary of your personal data, the Right to Correction & Updating of inaccurate information via Account Settings, and the Right to Erasure (Account Deletion).",
+      "4. Permanent Account Deletion & Right to Erasure: Users may permanently delete their SCREWW account and erase all associated personal data at any time directly through Settings > Account > Delete My Account. Deletion takes immediate effect and permanently wipes all profile records, credentials, and preferences from our active databases.",
+      "5. Grievance Redressal: If you have questions, concerns, or requests regarding the processing of your personal data, you may contact our dedicated Grievance Officer at info@screww.in.",
+      "6. Dedicated Privacy Policy: For a complete itemized inventory of all personal information collected (including full name, contact mobile number, email, location, and contractor portfolio details), visit our dedicated Privacy Policy at /privacy."
     ]
   },
   {
@@ -482,12 +488,12 @@ const Terms = () => {
 
   return (
     <Layout>
-      <div className="bg-[#f8f9fa] min-h-screen text-[#1a1a1a] w-full">
+      <div className="bg-[#f8f9fa] dark:bg-black min-h-screen text-[#1a1a1a] dark:text-white w-full transition-colors duration-200">
         {/* =========================================
             FULL-WIDTH HERO HEADER (Charcoal Theme)
         ========================================= */}
         <section className="bg-gradient-to-br from-[#14171c] via-[#1a1d24] to-[#121417] text-white py-14 md:py-20 border-b border-gray-800">
-          <div className="w-full max-w-[1500px] mx-auto px-6 sm:px-10 lg:px-14">
+          <div className="w-full max-w-[1500px] mx-auto px-4 sm:px-8 lg:px-14">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
               <button
                 type="button"
@@ -499,6 +505,12 @@ const Terms = () => {
               </button>
 
               <div className="flex items-center gap-3">
+                <a
+                  href="/privacy"
+                  className="hidden sm:inline-flex items-center gap-1.5 text-xs text-white font-bold hover:text-primary transition-colors bg-white/5 border border-white/10 px-3 py-1.5 rounded-lg"
+                >
+                  Privacy Policy →
+                </a>
                 <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-gray-200 bg-[#2b2b2b] border border-gray-700 px-3.5 py-1 rounded-full shadow-xs">
                   <Shield className="h-3.5 w-3.5 text-gray-400" /> Legal & Compliance
                 </span>
@@ -546,19 +558,19 @@ const Terms = () => {
         </section>
 
         {/* =========================================
-            CATEGORY PILLS (Quick Filtering - Charcoal & Grey)
+            CATEGORY PILLS (Quick Filtering with Inset Margins)
         ========================================= */}
-        <div className="sticky top-16 z-30 bg-white/95 backdrop-blur-md border-b border-gray-200 shadow-xs">
-          <div className="w-full max-w-[1500px] mx-auto px-6 sm:px-10 lg:px-14 py-3 flex items-center justify-between overflow-x-auto gap-2">
-            <div className="flex items-center gap-1.5 shrink-0">
+        <div className="sticky top-16 z-30 bg-white/95 dark:bg-black/95 backdrop-blur-md border-b border-gray-200 dark:border-gray-800 shadow-xs py-2.5 sm:py-3">
+          <div className="w-full max-w-[1500px] mx-auto px-4 sm:px-8 lg:px-14 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 overflow-x-auto py-1 px-1 sm:px-0 no-scrollbar scrollbar-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {categories.map((cat) => (
                 <button
                   key={cat}
                   onClick={() => setSelectedCategory(cat)}
-                  className={`text-xs font-bold px-3.5 py-1.5 rounded-full transition-all cursor-pointer whitespace-nowrap ${
+                  className={`text-xs font-bold px-3.5 py-1.5 rounded-xl transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                     selectedCategory === cat
-                      ? "bg-[#2b2b2b] text-white shadow-xs"
-                      : "bg-gray-100 text-gray-700 hover:bg-gray-200 hover:text-black"
+                      ? "bg-[#2b2b2b] dark:bg-white text-white dark:text-black shadow-xs"
+                      : "bg-gray-100/90 dark:bg-neutral-900 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-neutral-800 hover:text-black dark:hover:text-white border border-gray-200/60 dark:border-gray-800"
                   }`}
                 >
                   {cat}
@@ -566,7 +578,7 @@ const Terms = () => {
               ))}
             </div>
 
-            <div className="text-xs text-gray-500 font-semibold shrink-0 hidden md:block">
+            <div className="text-xs text-gray-500 dark:text-gray-400 font-semibold shrink-0 hidden md:block pr-1">
               Showing {filteredSections.length} of {termsData.length} clauses
             </div>
           </div>
@@ -575,7 +587,7 @@ const Terms = () => {
         {/* =========================================
             FULL-SCREEN 2-COLUMN OPEN CONTENT
         ========================================= */}
-        <main className="w-full max-w-[1500px] mx-auto px-6 sm:px-10 lg:px-14 py-10 md:py-14">
+        <main className="w-full max-w-[1500px] mx-auto px-4 sm:px-8 lg:px-14 py-8 sm:py-10 md:py-14">
           <div className="flex gap-10 xl:gap-14 items-start">
             {/* Left Sidebar: Sticky Table of Contents */}
             <aside className="w-72 xl:w-80 shrink-0 sticky top-36 max-h-[calc(100vh-10rem)] overflow-y-auto pr-3 hidden lg:block text-xs scrollbar-thin">
@@ -644,40 +656,40 @@ const Terms = () => {
                   <article
                     key={sec.id}
                     id={`section-${sec.id}`}
-                    className="bg-white rounded-2xl sm:rounded-3xl p-6 sm:p-8 md:p-10 border border-gray-200 shadow-xs transition-shadow hover:shadow-sm"
+                    className="bg-white dark:bg-black rounded-2xl sm:rounded-3xl p-5 sm:p-7 md:p-10 border border-gray-200/90 dark:border-gray-800 shadow-xs transition-shadow hover:shadow-sm"
                   >
                     {/* Header bar of the section */}
-                    <div className="flex items-center justify-between gap-4 mb-4 pb-3 border-b border-gray-100">
+                    <div className="flex items-center justify-between gap-4 mb-4 pb-3 border-b border-gray-100 dark:border-gray-800">
                       <div className="flex items-center gap-2.5">
-                        <span className="font-bold text-xs px-2.5 py-1 rounded-md bg-[#2b2b2b] text-white">
+                        <span className="font-bold text-xs px-2.5 py-1 rounded-md bg-[#2b2b2b] dark:bg-white text-white dark:text-black">
                           Clause {sec.id < 10 ? `0${sec.id}` : sec.id}
                         </span>
-                        <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">
+                        <span className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
                           {sec.category}
                         </span>
                       </div>
                       <button
                         onClick={() => scrollToSection(sec.id)}
-                        className="text-[11px] font-semibold text-gray-400 hover:text-black transition-colors hidden sm:block"
+                        className="text-[11px] font-semibold text-gray-400 hover:text-black dark:hover:text-white transition-colors hidden sm:block"
                       >
                         #section-{sec.id}
                       </button>
                     </div>
 
                     {/* Section Title */}
-                    <h2 className="text-xl sm:text-2xl font-bold text-[#1a1a1a] tracking-tight mb-4">
+                    <h2 className="text-xl sm:text-2xl font-bold text-[#1a1a1a] dark:text-white tracking-tight mb-4">
                       {sec.id}. {sec.title}
                     </h2>
 
-                    {/* Prominent Callout Highlight if available - Charcoal theme */}
+                    {/* Prominent Callout Highlight if available */}
                     {sec.highlight && (
-                      <div className="mb-4 p-4 rounded-xl bg-gray-100 border-l-4 border-[#2b2b2b] text-[#1a1a1a] text-xs sm:text-sm font-semibold leading-relaxed">
+                      <div className="mb-4 p-4 rounded-xl bg-gray-100 dark:bg-neutral-900 border-l-4 border-[#2b2b2b] dark:border-white text-[#1a1a1a] dark:text-white text-xs sm:text-sm font-semibold leading-relaxed">
                         {sec.highlight}
                       </div>
                     )}
 
                     {/* Paragraph Content with generous open typography */}
-                    <div className="space-y-3.5 text-gray-700 text-sm sm:text-[15px] leading-relaxed font-normal">
+                    <div className="space-y-3.5 text-gray-700 dark:text-gray-300 text-sm sm:text-[15px] leading-relaxed font-normal">
                       {sec.content.map((p, idx) => (
                         <p key={idx}>{p}</p>
                       ))}

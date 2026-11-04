@@ -413,6 +413,12 @@ const Navbar = () => {
         >
           <FileText className="h-3.5 w-3.5 mr-2 text-gray-500" /> Terms & Conditions
         </DropdownMenuItem>
+        <DropdownMenuItem 
+          onClick={() => navigate("/privacy")} 
+          className="cursor-pointer text-xs font-semibold py-2"
+        >
+          <Shield className="h-3.5 w-3.5 mr-2 text-gray-500" /> Privacy Policy
+        </DropdownMenuItem>
         <DropdownMenuSeparator className="my-1" />
         <DropdownMenuItem
           onClick={() => setShowSignOutConfirm(true)}

@@ -58,6 +58,16 @@ export async function sendOtp(phoneNumber: string): Promise<OtpSendResult> {
   const otp = generateOtp();
   storeOtp(digits, otp);
 
+  // Also persist in database for server-side verification and reset security
+  try {
+    await (supabase.rpc as any)("record_otp_verification", {
+      _identifier: digits,
+      _otp: otp,
+    });
+  } catch (dbOtpErr) {
+    // Non-blocking in dev if database migration pending
+  }
+
   let smsDelivered = false;
   let statusMessage = `OTP sent to +91 ${digits}`;
 

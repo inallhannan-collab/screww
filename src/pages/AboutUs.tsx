@@ -47,11 +47,11 @@ const grainTextureStyle = {
 const AboutUs = () => {
   return (
     <Layout>
-      <div className="bg-[#f7f8f9] text-[#1a1a1a] selection:bg-[#2b2b2b] selection:text-white scroll-smooth overflow-x-hidden">
+      <div className="bg-[#f7f8f9] dark:bg-black text-[#1a1a1a] dark:text-white selection:bg-[#2b2b2b] selection:text-white scroll-smooth overflow-x-hidden">
         {/* =========================================
-            SECTION 1: HERO (Charcoal / Grainy Industrial Theme)
+            SECTION 1: HERO (Charcoal / Pure Black in Dark Mode)
         ========================================= */}
-        <section className="relative min-h-[500px] md:min-h-[560px] flex items-center overflow-hidden bg-[#14171c] text-white border-b border-gray-800">
+        <section className="relative min-h-[500px] md:min-h-[560px] flex items-center overflow-hidden bg-[#14171c] dark:bg-black text-white border-b border-gray-800">
           {/* Charcoal desaturated background with sunlight removed & enhanced grit */}
           <div
             className="absolute inset-0 bg-cover bg-center pointer-events-none transform scale-[1.02]"
@@ -68,7 +68,7 @@ const AboutUs = () => {
           />
 
           {/* Charcoal gradient vignette focused on far left corner */}
-          <div className="absolute inset-0 bg-gradient-to-r from-[#14171c]/95 via-[#14171c]/60 to-transparent pointer-events-none" />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#14171c]/95 dark:from-black/95 via-[#14171c]/60 dark:via-black/60 to-transparent pointer-events-none" />
 
           <div className="relative z-10 py-16 md:py-24 max-w-[1480px] w-full mx-auto px-6 sm:px-10 md:px-14 lg:px-16">
             <motion.div
@@ -80,7 +80,7 @@ const AboutUs = () => {
               {/* Eyebrow - Charcoal / Gray theme */}
               <motion.div variants={smoothSlideUp} className="flex items-center gap-2.5">
                 <span className="w-5 h-[2px] bg-gray-400 inline-block shrink-0" />
-                <span className="text-gray-300 font-bold text-[11px] sm:text-xs uppercase tracking-widest">
+                <span className="text-gray-300 dark:text-gray-200 font-bold text-[11px] sm:text-xs uppercase tracking-widest">
                   ABOUT SCREWW
                 </span>
               </motion.div>
@@ -100,7 +100,7 @@ const AboutUs = () => {
               {/* Subtext */}
               <motion.p
                 variants={smoothSlideUp}
-                className="text-gray-300 text-sm sm:text-[14.5px] leading-relaxed pt-1 max-w-sm font-normal"
+                className="text-gray-300 dark:text-gray-200 text-sm sm:text-[14.5px] leading-relaxed pt-1 max-w-sm font-normal"
               >
                 Screww is a construction technology platform that connects homeowners with skilled professionals, making it simpler, clearer and more transparent to bring your dream projects to life.
               </motion.p>
@@ -109,9 +109,9 @@ const AboutUs = () => {
         </section>
 
         {/* =========================================
-            SECTION 2: OUR MISSION (Charcoal & Neutral Gray Card)
+            SECTION 2: OUR MISSION (Charcoal & Black in Dark Mode)
         ========================================= */}
-        <section className="py-16 md:py-24 bg-white border-b border-gray-200 overflow-hidden">
+        <section className="py-16 md:py-24 bg-white dark:bg-black border-b border-gray-200 dark:border-gray-800 overflow-hidden">
           <div className="container max-w-6xl mx-auto px-6 sm:px-8">
             <motion.div
               initial="hidden"
@@ -123,13 +123,13 @@ const AboutUs = () => {
               {/* Left Column Text: Slides smoothly from Left */}
               <motion.div variants={smoothSlideLeft} className="md:col-span-6 space-y-5">
                 <div className="flex items-center gap-2.5">
-                  <span className="w-5 h-[2.5px] bg-[#2b2b2b] inline-block shrink-0" />
-                  <span className="text-gray-700 font-bold text-[11px] sm:text-xs uppercase tracking-widest">
+                  <span className="w-5 h-[2.5px] bg-[#2b2b2b] dark:bg-gray-400 inline-block shrink-0" />
+                  <span className="text-gray-700 dark:text-gray-300 font-bold text-[11px] sm:text-xs uppercase tracking-widest">
                     OUR MISSION
                   </span>
                 </div>
 
-                <h2 className="text-2xl sm:text-3xl md:text-[32px] font-bold text-[#1a1a1a] tracking-tight leading-[1.25]">
+                <h2 className="text-2xl sm:text-3xl md:text-[32px] font-bold text-[#1a1a1a] dark:text-white tracking-tight leading-[1.25]">
                   Born from a simple{" "}
                   <br className="hidden sm:inline" />
                   question: why is it so hard{" "}
@@ -139,7 +139,7 @@ const AboutUs = () => {
                   for your home?
                 </h2>
 
-                <div className="space-y-4 text-gray-600 text-[13.5px] sm:text-sm leading-relaxed pt-1">
+                <div className="space-y-4 text-gray-600 dark:text-gray-300 text-[13.5px] sm:text-sm leading-relaxed pt-1">
                   <p>
                     We saw homeowners struggling with endless referrals, fragmented local networks and no real way to compare quality, pricing or past work. So we decided to build something better: a platform that puts transparency, choice and control back in the hands of the people who matter.
                   </p>
@@ -151,9 +151,9 @@ const AboutUs = () => {
 
               {/* Right Column: Charcoal theme image & quote block */}
               <motion.div variants={smoothSlideRight} className="md:col-span-6">
-                <div className="grid grid-cols-1 sm:grid-cols-12 bg-white overflow-hidden rounded-2xl shadow-sm border border-gray-300/80">
+                <div className="grid grid-cols-1 sm:grid-cols-12 bg-white dark:bg-black overflow-hidden rounded-2xl shadow-sm border border-gray-300/80 dark:border-gray-800">
                   {/* Photo: Two engineers with blueprints (Grainy / desaturated) */}
-                  <div className="sm:col-span-7 relative min-h-[260px] sm:min-h-[320px] overflow-hidden bg-[#181a1d]">
+                  <div className="sm:col-span-7 relative min-h-[260px] sm:min-h-[320px] overflow-hidden bg-[#181a1d] dark:bg-black">
                     <img
                       src="/about/02_mission_builders_blueprint.jpg"
                       alt="Screww Builders and Technologists reviewing blueprints"
@@ -169,12 +169,12 @@ const AboutUs = () => {
                   </div>
 
                   {/* Quote block: Charcoal theme card */}
-                  <div className="sm:col-span-5 bg-[#1f2227] text-white p-7 sm:p-8 flex flex-col justify-between border-t sm:border-t-0 sm:border-l border-gray-800">
+                  <div className="sm:col-span-5 bg-[#1f2227] dark:bg-black text-white p-7 sm:p-8 flex flex-col justify-between border-t sm:border-t-0 sm:border-l border-gray-800">
                     <div>
-                      <span className="text-gray-600 text-4xl leading-none block select-none -mb-2">
+                      <span className="text-gray-600 dark:text-gray-500 text-4xl leading-none block select-none -mb-2">
                         “
                       </span>
-                      <p className="text-gray-200 font-semibold text-xs sm:text-[13px] leading-relaxed pt-2">
+                      <p className="text-gray-200 dark:text-white font-semibold text-xs sm:text-[13px] leading-relaxed pt-2">
                         We're not just{" "}
                         <br />
                         building a product.{" "}
@@ -197,9 +197,9 @@ const AboutUs = () => {
         </section>
 
         {/* =========================================
-            SECTION 3: WHY WE EXIST & THE BIGGER PICTURE (Charcoal & Grainy Skyline)
+            SECTION 3: WHY WE EXIST & THE BIGGER PICTURE (Pure Black in Dark Mode)
         ========================================= */}
-        <section className="relative py-20 md:py-28 bg-[#121417] text-white border-y border-gray-800 overflow-hidden">
+        <section className="relative py-20 md:py-28 bg-[#121417] dark:bg-black text-white border-y border-gray-800 overflow-hidden">
           {/* Charcoal Background with sunlight completely removed */}
           <div
             className="absolute inset-0 bg-cover bg-center pointer-events-none transform scale-[1.02]"
@@ -216,7 +216,7 @@ const AboutUs = () => {
           />
 
           {/* Deep charcoal side vignettes */}
-          <div className="absolute inset-0 bg-gradient-to-r from-[#121417]/95 via-transparent to-[#121417]/90 pointer-events-none" />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#121417]/95 dark:from-black/95 via-transparent to-[#121417]/90 dark:to-black/90 pointer-events-none" />
 
           <div className="relative z-10 max-w-[1480px] w-full mx-auto px-6 sm:px-10 md:px-14 lg:px-16">
             <motion.div
@@ -233,7 +233,7 @@ const AboutUs = () => {
               >
                 <div className="flex items-center gap-2.5">
                   <span className="w-5 h-[2px] bg-gray-400 inline-block shrink-0" />
-                  <span className="text-gray-300 font-bold text-[11px] sm:text-xs uppercase tracking-widest">
+                  <span className="text-gray-300 dark:text-gray-200 font-bold text-[11px] sm:text-xs uppercase tracking-widest">
                     WHY WE EXIST
                   </span>
                 </div>
@@ -246,11 +246,11 @@ const AboutUs = () => {
                   shouldn't be.
                 </h3>
 
-                <p className="text-gray-300 text-[13.5px] sm:text-sm leading-relaxed pt-1 font-normal">
+                <p className="text-gray-300 dark:text-gray-200 text-[13.5px] sm:text-sm leading-relaxed pt-1 font-normal">
                   Homeowners face too many uncertainties: unreliable information, no price transparency, and little visibility into a professional's real work. On the other side, skilled professionals struggle to find consistent work and the right clients.
                 </p>
 
-                <p className="text-gray-100 font-semibold text-sm pt-1">
+                <p className="text-gray-100 dark:text-white font-semibold text-sm pt-1">
                   Screww exists to bridge this gap.
                 </p>
               </motion.div>
@@ -262,7 +262,7 @@ const AboutUs = () => {
               >
                 <div className="flex items-center gap-2.5">
                   <span className="w-5 h-[2px] bg-gray-400 inline-block shrink-0" />
-                  <span className="text-gray-300 font-bold text-[11px] sm:text-xs uppercase tracking-widest">
+                  <span className="text-gray-300 dark:text-gray-200 font-bold text-[11px] sm:text-xs uppercase tracking-widest">
                     THE BIGGER PICTURE
                   </span>
                 </div>
@@ -273,11 +273,11 @@ const AboutUs = () => {
                   how India builds.
                 </h3>
 
-                <p className="text-gray-300 text-[13.5px] sm:text-sm leading-relaxed pt-1 font-normal">
+                <p className="text-gray-300 dark:text-gray-200 text-[13.5px] sm:text-sm leading-relaxed pt-1 font-normal">
                   We're not just creating a marketplace. We're building a long-term ecosystem that will go far beyond contractor discovery, including construction materials, labour hiring, project management and more.
                 </p>
 
-                <p className="text-gray-100 font-semibold text-sm pt-1">
+                <p className="text-gray-100 dark:text-white font-semibold text-sm pt-1">
                   One platform. Every step of the journey.
                 </p>
               </motion.div>
@@ -286,9 +286,9 @@ const AboutUs = () => {
         </section>
 
         {/* =========================================
-            SECTION 4: OUR VISION (Neutral Light Gray Theme)
+            SECTION 4: OUR VISION (Pure Black & White in Dark Mode)
         ========================================= */}
-        <section className="py-16 md:py-24 bg-[#f4f5f7] border-b border-gray-200 overflow-hidden">
+        <section className="py-16 md:py-24 bg-[#f4f5f7] dark:bg-black border-b border-gray-200 dark:border-gray-800 overflow-hidden">
           <div className="container max-w-6xl mx-auto px-6 sm:px-8">
             <motion.div
               initial="hidden"
@@ -299,7 +299,7 @@ const AboutUs = () => {
             >
               {/* Left Column: Worker on site photo (Grainy & desaturated) */}
               <motion.div variants={smoothSlideLeft} className="md:col-span-6">
-                <div className="overflow-hidden rounded-2xl border border-gray-300/80 shadow-sm relative bg-[#181a1d]">
+                <div className="overflow-hidden rounded-2xl border border-gray-300/80 dark:border-gray-800 shadow-sm relative bg-[#181a1d] dark:bg-black">
                   <img
                     src="/about/04_worker_on_site.jpg"
                     alt="Construction worker on site rebar structure"
@@ -315,29 +315,29 @@ const AboutUs = () => {
                 </div>
               </motion.div>
 
-              {/* Right Column: Our Vision text (Charcoal theme) */}
+              {/* Right Column: Our Vision text (Charcoal theme / Pure White in Dark Mode) */}
               <motion.div variants={smoothSlideRight} className="md:col-span-6 space-y-5">
                 <div className="flex items-center gap-2.5">
-                  <span className="w-5 h-[2.5px] bg-[#2b2b2b] inline-block shrink-0" />
-                  <span className="text-gray-700 font-bold text-[11px] sm:text-xs uppercase tracking-widest">
+                  <span className="w-5 h-[2.5px] bg-[#2b2b2b] dark:bg-gray-400 inline-block shrink-0" />
+                  <span className="text-gray-700 dark:text-gray-300 font-bold text-[11px] sm:text-xs uppercase tracking-widest">
                     OUR VISION
                   </span>
                 </div>
 
-                <h2 className="text-2xl sm:text-3xl md:text-[32px] font-bold text-[#1a1a1a] tracking-tight leading-[1.25]">
+                <h2 className="text-2xl sm:text-3xl md:text-[32px] font-bold text-[#1a1a1a] dark:text-white tracking-tight leading-[1.25]">
                   A complete construction{" "}
                   <br />
                   ecosystem, for everyone.
                 </h2>
 
-                <div className="space-y-4 text-gray-600 text-[13.5px] sm:text-sm leading-relaxed pt-1">
+                <div className="space-y-4 text-gray-600 dark:text-gray-300 text-[13.5px] sm:text-sm leading-relaxed pt-1">
                   <p>
                     We envision a future where building a home is as easy as planning a trip with the right information, the right people and the right tools, all in one place.
                   </p>
                   <p>
                     From finding skilled professionals to sourcing materials, hiring labour and managing your project, Screww aims to be the go-to platform for every stage of construction.
                   </p>
-                  <p className="text-[#1a1a1a] font-semibold text-sm pt-2">
+                  <p className="text-[#1a1a1a] dark:text-white font-semibold text-sm pt-2">
                     Bigger than a marketplace. It's a movement.
                   </p>
                 </div>
@@ -347,9 +347,9 @@ const AboutUs = () => {
         </section>
 
         {/* =========================================
-            SECTION 5: OUR VALUES (Charcoal Theme #16181d)
+            SECTION 5: OUR VALUES (Pure Black in Dark Mode)
         ========================================= */}
-        <section className="py-16 md:py-20 bg-[#16181d] text-white border-b border-gray-800 overflow-hidden">
+        <section className="py-16 md:py-20 bg-[#16181d] dark:bg-black text-white border-b border-gray-800 overflow-hidden">
           <div className="container max-w-6xl mx-auto px-6 sm:px-8">
             <motion.div
               initial="hidden"
@@ -362,7 +362,7 @@ const AboutUs = () => {
               <motion.div variants={smoothSlideLeft} className="lg:col-span-4 space-y-3">
                 <div className="flex items-center gap-2.5">
                   <span className="w-5 h-[2px] bg-gray-400 inline-block shrink-0" />
-                  <span className="text-gray-300 font-bold text-[11px] sm:text-xs uppercase tracking-widest">
+                  <span className="text-gray-300 dark:text-gray-200 font-bold text-[11px] sm:text-xs uppercase tracking-widest">
                     OUR VALUES
                   </span>
                 </div>
@@ -371,22 +371,22 @@ const AboutUs = () => {
                   What drives us.
                 </h3>
 
-                <p className="text-gray-400 text-xs sm:text-[13px] leading-relaxed pt-1 max-w-sm">
+                <p className="text-gray-400 dark:text-gray-300 text-xs sm:text-[13px] leading-relaxed pt-1 max-w-sm">
                   We're a team of builders, problem-solvers and dreamers working towards a future where construction is simpler, more transparent and more accessible for everyone.
                 </p>
               </motion.div>
 
-              {/* Right 4 value columns: Charcoal borders & clean gray text */}
+              {/* Right 4 value columns: Charcoal borders & clean gray/white text */}
               <motion.div
                 variants={staggerContainer}
                 className="lg:col-span-8 grid grid-cols-2 sm:grid-cols-4 gap-6 sm:gap-4 pt-4 lg:pt-0"
               >
                 {/* 1 */}
-                <motion.div variants={smoothSlideUp} className="border-l border-gray-700/80 pl-4 sm:pl-5 space-y-1.5">
-                  <h4 className="font-bold text-gray-100 text-xs sm:text-[13px] tracking-tight">
+                <motion.div variants={smoothSlideUp} className="border-l border-gray-700/80 dark:border-gray-800 pl-4 sm:pl-5 space-y-1.5">
+                  <h4 className="font-bold text-gray-100 dark:text-white text-xs sm:text-[13px] tracking-tight">
                     Customer First
                   </h4>
-                  <p className="text-gray-400 text-[11px] sm:text-xs leading-relaxed">
+                  <p className="text-gray-400 dark:text-gray-300 text-[11px] sm:text-xs leading-relaxed">
                     Real problems.{" "}
                     <br />
                     Real people. Real impact.
@@ -394,11 +394,11 @@ const AboutUs = () => {
                 </motion.div>
 
                 {/* 2 */}
-                <motion.div variants={smoothSlideUp} className="border-l border-gray-700/80 pl-4 sm:pl-5 space-y-1.5">
-                  <h4 className="font-bold text-gray-100 text-xs sm:text-[13px] tracking-tight">
+                <motion.div variants={smoothSlideUp} className="border-l border-gray-700/80 dark:border-gray-800 pl-4 sm:pl-5 space-y-1.5">
+                  <h4 className="font-bold text-gray-100 dark:text-white text-xs sm:text-[13px] tracking-tight">
                     Transparency
                   </h4>
-                  <p className="text-gray-400 text-[11px] sm:text-xs leading-relaxed">
+                  <p className="text-gray-400 dark:text-gray-300 text-[11px] sm:text-xs leading-relaxed">
                     More information.{" "}
                     <br />
                     Better decisions.
@@ -406,11 +406,11 @@ const AboutUs = () => {
                 </motion.div>
 
                 {/* 3 */}
-                <motion.div variants={smoothSlideUp} className="border-l border-gray-700/80 pl-4 sm:pl-5 space-y-1.5">
-                  <h4 className="font-bold text-gray-100 text-xs sm:text-[13px] tracking-tight">
+                <motion.div variants={smoothSlideUp} className="border-l border-gray-700/80 dark:border-gray-800 pl-4 sm:pl-5 space-y-1.5">
+                  <h4 className="font-bold text-gray-100 dark:text-white text-xs sm:text-[13px] tracking-tight">
                     Innovation
                   </h4>
-                  <p className="text-gray-400 text-[11px] sm:text-xs leading-relaxed">
+                  <p className="text-gray-400 dark:text-gray-300 text-[11px] sm:text-xs leading-relaxed">
                     Technology that{" "}
                     <br />
                     works for people.
@@ -418,11 +418,11 @@ const AboutUs = () => {
                 </motion.div>
 
                 {/* 4 */}
-                <motion.div variants={smoothSlideUp} className="border-l border-gray-700/80 pl-4 sm:pl-5 space-y-1.5">
-                  <h4 className="font-bold text-gray-100 text-xs sm:text-[13px] tracking-tight">
+                <motion.div variants={smoothSlideUp} className="border-l border-gray-700/80 dark:border-gray-800 pl-4 sm:pl-5 space-y-1.5">
+                  <h4 className="font-bold text-gray-100 dark:text-white text-xs sm:text-[13px] tracking-tight">
                     Long Term Thinking
                   </h4>
-                  <p className="text-gray-400 text-[11px] sm:text-xs leading-relaxed">
+                  <p className="text-gray-400 dark:text-gray-300 text-[11px] sm:text-xs leading-relaxed">
                     Building an ecosystem{" "}
                     <br />
                     that grows with India.
@@ -434,9 +434,9 @@ const AboutUs = () => {
         </section>
 
         {/* =========================================
-            SECTION 6: THE JOURNEY AHEAD (Deep Charcoal & Grainy Landscape)
+            SECTION 6: THE JOURNEY AHEAD (Pure Black in Dark Mode)
         ========================================= */}
-        <section className="relative min-h-[480px] md:min-h-[540px] flex items-center overflow-hidden bg-[#121417] text-white">
+        <section className="relative min-h-[480px] md:min-h-[540px] flex items-center overflow-hidden bg-[#121417] dark:bg-black text-white">
           {/* Charcoal Background with sunlight completely removed */}
           <div
             className="absolute inset-0 bg-cover bg-center pointer-events-none transform scale-[1.02]"
@@ -453,7 +453,7 @@ const AboutUs = () => {
           />
 
           {/* Charcoal side vignettes: center remains open to see the architecture */}
-          <div className="absolute inset-0 bg-gradient-to-r from-[#121417]/95 via-transparent to-[#121417]/90 pointer-events-none" />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#121417]/95 dark:from-black/95 via-transparent to-[#121417]/90 dark:to-black/90 pointer-events-none" />
 
           <div className="relative z-10 py-16 md:py-20 max-w-[1480px] w-full mx-auto px-6 sm:px-10 md:px-14 lg:px-16">
             <motion.div
@@ -470,7 +470,7 @@ const AboutUs = () => {
               >
                 <div className="flex items-center gap-2.5">
                   <span className="w-5 h-[2px] bg-gray-400 inline-block shrink-0" />
-                  <span className="text-gray-300 font-bold text-[11px] sm:text-xs uppercase tracking-widest">
+                  <span className="text-gray-300 dark:text-gray-200 font-bold text-[11px] sm:text-xs uppercase tracking-widest">
                     THE JOURNEY AHEAD
                   </span>
                 </div>
@@ -481,11 +481,11 @@ const AboutUs = () => {
                   a better tomorrow.
                 </h3>
 
-                <div className="space-y-3.5 text-gray-300 text-[13px] sm:text-sm leading-relaxed pt-1 font-normal">
+                <div className="space-y-3.5 text-gray-300 dark:text-gray-200 text-[13px] sm:text-sm leading-relaxed pt-1 font-normal">
                   <p>
                     Thank you for being part of this journey, whether you're a homeowner, a skilled professional, or someone who believes in a simpler, more connected construction future.
                   </p>
-                  <p className="text-gray-200">
+                  <p className="text-gray-200 dark:text-gray-100">
                     Because at Screww, we believe:{" "}
                     <br />
                     <span className="font-semibold text-white">
@@ -501,7 +501,7 @@ const AboutUs = () => {
                 className="w-full md:max-w-xs lg:max-w-sm xl:max-w-[400px] md:ml-auto shrink-0"
               >
                 <div className="space-y-5">
-                  <blockquote className="italic text-gray-200 text-base sm:text-[17px] leading-snug">
+                  <blockquote className="italic text-gray-200 dark:text-gray-100 text-base sm:text-[17px] leading-snug">
                     “To the homeowners chasing their dreams,{" "}
                     <br className="hidden sm:inline" />
                     and the skilled hands with the talent to build them,{" "}

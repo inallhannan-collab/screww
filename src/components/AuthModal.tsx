@@ -585,7 +585,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </Button>
 
               <div className="pt-2 text-center text-xs text-gray-500">
-                Not registered yet?{" "}
+                New user?{" "}
                 <button
                   type="button"
                   onClick={() => {
@@ -699,7 +699,30 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
 
-              <div className="pt-2 text-center text-xs text-gray-500">
+              {/* DPDP Compliance Notice & Privacy Policy Link */}
+              <div className="pt-2 text-center text-[11px] text-gray-500 leading-snug">
+                By signing up, you agree to our{" "}
+                <a
+                  href="/terms"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold text-gray-900 underline hover:text-black"
+                >
+                  Terms
+                </a>{" "}
+                and{" "}
+                <a
+                  href="/privacy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold text-gray-900 underline hover:text-black"
+                >
+                  Privacy Policy
+                </a>{" "}
+                under DPDP guidelines.
+              </div>
+
+              <div className="pt-1 text-center text-xs text-gray-500">
                 Already registered?{" "}
                 <button
                   type="button"
@@ -875,6 +898,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 {isLoading ? "Creating Account..." : "Complete & Continue"}
                 <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
+
+              {/* DPDP Compliance Notice */}
+              <div className="pt-2 text-center text-[11px] text-gray-500 leading-snug">
+                Your personal data is encrypted & protected under the DPDP Act, 2023. Read our{" "}
+                <a
+                  href="/privacy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold text-gray-900 underline hover:text-black"
+                >
+                  Privacy Policy
+                </a>.
+              </div>
             </form>
           )}
         </div>

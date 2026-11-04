@@ -24,6 +24,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { toSentenceCase, toTitleCase, autoCapitalizeFirstLetter } from "@/lib/textFormatters";
 import {
   createSupportTicket,
+  fetchUserSupportTickets,
   fetchAllSupportTickets,
   SupportTicket,
   SUPPORT_TICKETS_UPDATED_EVENT,
@@ -65,15 +66,16 @@ export const SupportModal: React.FC<SupportModalProps> = ({
     if (isOpen) {
       const loadUserTickets = async () => {
         try {
-          const all = await fetchAllSupportTickets();
-          if (!isMounted) return;
-          // Filter tickets for current user
-          const userTickets = all.filter((t) =>
-            user?.id ? t.user_id === user.id :
-            user?.email && !user.email.endsWith("@screww.in")
-              ? t.user_email === user.email
-              : false
+          if (!user?.id && !user?.email) {
+            setMyTickets([]);
+            return;
+          }
+          // DPDP Act: strictly query and load only current user's tickets
+          const userTickets = await fetchUserSupportTickets(
+            user?.id,
+            user?.email && !user.email.endsWith("@screww.in") ? user.email : undefined
           );
+          if (!isMounted) return;
           setMyTickets(userTickets);
         } catch (e) {
           console.warn("Could not load user tickets:", e);

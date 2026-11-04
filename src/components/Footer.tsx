@@ -117,6 +117,9 @@ const Footer = () => {
           <Link to="/terms" className="hover:text-gray-900 underline underline-offset-2 transition-colors">
             Terms & Conditions
           </Link>
+          <Link to="/privacy" className="hover:text-gray-900 underline underline-offset-2 transition-colors">
+            Privacy Policy
+          </Link>
         </div>
       </div>
     </div>

@@ -143,10 +143,17 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         localStorage.setItem("screww_cached_role", "admin");
 
         try {
-          await supabase.from("user_roles").upsert(
-            { user_id: userId, role: "admin" } as any,
-            { onConflict: "user_id,role" }
-          );
+          const { data: existingRoles } = await supabase
+            .from("user_roles")
+            .select("role")
+            .eq("user_id", userId)
+            .eq("role", "admin");
+
+          if (!existingRoles || existingRoles.length === 0) {
+            await supabase.from("user_roles").insert(
+              { user_id: userId, role: "admin" } as any
+            );
+          }
         } catch (e) {}
 
         return "admin";
@@ -398,10 +405,17 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
           setAuthenticatedUser(adminUser, "admin");
           try {
-            await supabase.from("user_roles").upsert(
-              { user_id: resolvedUserId, role: "admin" } as any,
-              { onConflict: "user_id,role" }
-            );
+            const { data: existingRoles } = await supabase
+              .from("user_roles")
+              .select("role")
+              .eq("user_id", resolvedUserId)
+              .eq("role", "admin");
+
+            if (!existingRoles || existingRoles.length === 0) {
+              await supabase.from("user_roles").insert(
+                { user_id: resolvedUserId, role: "admin" } as any
+              );
+            }
           } catch {}
 
           return { error: null, role: "admin" as UserRole };

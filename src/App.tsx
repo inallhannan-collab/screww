@@ -28,6 +28,7 @@ const JobBoard = lazy(() => import("./pages/JobBoard.tsx"));
 const HowItWorks = lazy(() => import("./pages/HowItWorks.tsx"));
 const AboutUs = lazy(() => import("./pages/AboutUs.tsx"));
 const Terms = lazy(() => import("./pages/Terms.tsx"));
+const PrivacyPolicy = lazy(() => import("./pages/PrivacyPolicy.tsx"));
 const FeedAnalytics = lazy(() => import("./pages/FeedAnalytics.tsx"));
 const ContractorFollowers = lazy(() => import("./pages/ContractorFollowers.tsx"));
 const Settings = lazy(() => import("./pages/Settings.tsx"));
@@ -93,6 +94,7 @@ const OnboardingRouteGuard = () => {
       "/onboarding",
       "/auth",
       "/terms",
+      "/privacy",
       "/about",
       "/how-it-works",
       "/contractor-dashboard",
@@ -238,6 +240,7 @@ const App = () => {
                   <Route path="/homeowner-dashboard" element={<HomeownerDashboard />} />
                   <Route path="/about" element={<AboutUs />} />
                   <Route path="/terms" element={<Terms />} />
+                  <Route path="/privacy" element={<PrivacyPolicy />} />
                   <Route path="/feed" element={<Feed />} />
                   <Route path="/feed/:postId" element={<Feed />} />
                   <Route path="/post/:postId" element={<Feed />} />
