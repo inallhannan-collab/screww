@@ -30,6 +30,7 @@ const AboutUs = lazy(() => import("./pages/AboutUs.tsx"));
 const Terms = lazy(() => import("./pages/Terms.tsx"));
 const PrivacyPolicy = lazy(() => import("./pages/PrivacyPolicy.tsx"));
 const DeleteAccount = lazy(() => import("./pages/DeleteAccount.tsx"));
+const ChildSafetyPolicy = lazy(() => import("./pages/ChildSafetyPolicy.tsx"));
 const FeedAnalytics = lazy(() => import("./pages/FeedAnalytics.tsx"));
 const ContractorFollowers = lazy(() => import("./pages/ContractorFollowers.tsx"));
 const Settings = lazy(() => import("./pages/Settings.tsx"));
@@ -152,6 +153,9 @@ const OnboardingRouteGuard = () => {
       "/privacy",
       "/delete-account",
       "/account-deletion",
+      "/csae-standards",
+      "/child-safety",
+      "/csae",
       "/about",
       "/how-it-works",
       "/contractor-dashboard",
@@ -301,6 +305,9 @@ const App = () => {
                     <Route path="/privacy" element={<PrivacyPolicy />} />
                     <Route path="/delete-account" element={<DeleteAccount />} />
                     <Route path="/account-deletion" element={<DeleteAccount />} />
+                    <Route path="/csae-standards" element={<ChildSafetyPolicy />} />
+                    <Route path="/child-safety" element={<ChildSafetyPolicy />} />
+                    <Route path="/csae" element={<ChildSafetyPolicy />} />
                     <Route path="/feed" element={<Feed />} />
                     <Route path="/feed/:postId" element={<Feed />} />
                     <Route path="/post/:postId" element={<Feed />} />

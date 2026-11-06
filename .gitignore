@@ -34,3 +34,5 @@ android/local.properties
 release-builds/
 *.aab
 *.apk
+*.jks
+*.keystore

@@ -123,6 +123,9 @@ const Footer = () => {
           <Link to="/delete-account" className="hover:text-gray-900 underline underline-offset-2 transition-colors">
             Delete Account
           </Link>
+          <Link to="/csae-standards" className="hover:text-gray-900 underline underline-offset-2 transition-colors">
+            Child Safety
+          </Link>
         </div>
       </div>
     </div>
