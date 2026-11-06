@@ -220,10 +220,9 @@ const policySections: PolicySection[] = [
     content: [
       "Under Section 12(3) of the DPDP Act, 2023, you have the right to request the complete erasure of your personal data.",
       "How to Delete Your Account on SCREWW:",
-      "1. Navigate to Settings (via the profile menu or by visiting screww.in/settings).",
-      "2. Select the 'Account & Sign Out' section.",
-      "3. Directly below the 'Sign Out of SCREWW' button, locate 'Delete Account & Erase Personal Data'.",
-      "4. Click 'Delete My Account' and confirm the permanent deletion prompt.",
+      "1. Dedicated Deletion Webpage: You can request immediate account & data deletion at any time by visiting https://screww.in/delete-account.",
+      "2. In-App Navigation: Go to Settings (/settings), select 'Account & Sign Out', and click 'Delete Account & Erase Personal Data'.",
+      "3. Direct Email Request: You can also email our Grievance Officer directly at info@screww.in with the subject 'Account Deletion Request'.",
       "What Happens Upon Deletion:",
       "• Your profile, full name, phone number, and email are permanently purged from auth and database stores.",
       "• All contractor/supplier public listings, portfolio showcase photos, and experience timelines are erased.",
