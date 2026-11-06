@@ -1,4 +1,4 @@
-import { useEffect, lazy, Suspense } from "react";
+import { Component, ErrorInfo, ReactNode, useEffect, lazy, Suspense } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Route, Routes, Navigate, useNavigate, useLocation } from "react-router-dom";
 import { Toaster as Sonner } from "@/components/ui/sonner";
@@ -47,6 +47,60 @@ const PageLoadingFallback = () => (
 );
 
 const queryClient = new QueryClient();
+
+interface ErrorBoundaryProps {
+  children: ReactNode;
+}
+
+interface ErrorBoundaryState {
+  hasError: boolean;
+  error?: Error;
+}
+
+class RootErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  constructor(props: ErrorBoundaryProps) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { hasError: true, error };
+  }
+
+  componentDidCatch(error: Error, errorInfo: ErrorInfo) {
+    console.error("RootErrorBoundary caught:", error, errorInfo);
+  }
+
+  handleReload = () => {
+    try {
+      localStorage.removeItem("screww_custom_user");
+      sessionStorage.clear();
+    } catch {}
+    window.location.href = "/";
+  };
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen flex flex-col items-center justify-center bg-white px-4 text-center">
+          <div className="max-w-md w-full p-8 bg-slate-50 rounded-2xl border border-slate-200 shadow-sm">
+            <h1 className="text-xl font-bold text-slate-900 mb-2">Connecting to SCREWW...</h1>
+            <p className="text-sm text-slate-600 mb-6">
+              A newer version of SCREWW is ready. Click below to load the latest update.
+            </p>
+            <button
+              onClick={this.handleReload}
+              className="w-full py-3 px-4 bg-primary text-primary-foreground font-semibold rounded-xl hover:bg-primary/90 transition-colors shadow-sm"
+            >
+              Refresh to Latest Version
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 const AuthRecoveryRedirector = () => {
   const navigate = useNavigate();
@@ -195,70 +249,72 @@ const App = () => {
   }, []);
 
   return (
-    <QueryClientProvider client={queryClient}>
-      <TooltipProvider>
-        <Toaster />
-        <Sonner />
-        <BrowserRouter>
-          <SEOManager />
-          <MobileAppBridge />
-          <ScrollToTop />
-          <AuthProvider>
-            <SwipeNavigationProvider>
-              <PullToRefresh />
-              <AuthRecoveryRedirector />
-              <OnboardingRouteGuard />
-              <Suspense fallback={<PageLoadingFallback />}>
-                <Routes>
-                  <Route path="/" element={<Index />} />
-                  <Route path="/contractors" element={<Contractors />} />
-                  <Route path="/contractor" element={<Navigate to="/contractors" replace />} />
-                  <Route path="/saved-contractors" element={<SavedContractors />} />
-                  <Route path="/liked-posts" element={<LikedPosts />} />
-                  <Route path="/commented-posts" element={<CommentedPosts />} />
-                  <Route path="/saved-posts" element={<SavedPosts />} />
-                  <Route path="/contractor/:id" element={<ContractorProfile />} />
-                  <Route path="/contractors/:id" element={<ContractorProfile />} />
-                  <Route path="/contractor-profile/:id" element={<ContractorProfile />} />
-                  <Route path="/interior" element={<Navigate to="/contractors?trade=Interior+Designer" replace />} />
-                  <Route path="/planner" element={<Navigate to="/contractors?trade=Planner" replace />} />
-                  <Route path="/suppliers" element={<Navigate to="/contractors" replace />} />
-                  <Route path="/supplier/:id" element={<Navigate to="/contractors" replace />} />
-                  <Route path="/supplier-onboarding" element={<Navigate to="/onboarding" replace />} />
-                  <Route path="/supplier-dashboard" element={<Navigate to="/dashboard" replace />} />
-                  <Route path="/projects" element={<JobBoard />} />
-                  <Route path="/job-board" element={<JobBoard />} />
-                  <Route path="/post-project" element={<Navigate to="/projects?tab=post" replace />} />
-                  <Route path="/post-a-project" element={<Navigate to="/projects?tab=post" replace />} />
-                  <Route path="/how-it-works" element={<HowItWorks />} />
-                  <Route path="/how-screww-works" element={<Navigate to="/how-it-works" replace />} />
-                  <Route path="/auth" element={<Auth />} />
-                  <Route path="/onboarding" element={<ContractorOnboarding />} />
-                  <Route path="/admin" element={<AdminDashboard />} />
-                  <Route path="/dashboard" element={<ContractorDashboard />} />
-                  <Route path="/contractor-dashboard" element={<ContractorDashboard />} />
-                  <Route path="/homeowner-dashboard" element={<HomeownerDashboard />} />
-                  <Route path="/about" element={<AboutUs />} />
-                  <Route path="/terms" element={<Terms />} />
-                  <Route path="/privacy" element={<PrivacyPolicy />} />
-                  <Route path="/feed" element={<Feed />} />
-                  <Route path="/feed/:postId" element={<Feed />} />
-                  <Route path="/post/:postId" element={<Feed />} />
-                  <Route path="/feed/analytics" element={<FeedAnalytics />} />
-                  <Route path="/feed/analytics/followers" element={<ContractorFollowers />} />
-                  <Route path="/feed/followers" element={<ContractorFollowers />} />
-                  <Route path="/feed-analytics" element={<FeedAnalytics />} />
-                  <Route path="/settings" element={<Settings />} />
-                  <Route path="/profile" element={<Profile />} />
-                  <Route path="/notifications" element={<Notifications />} />
-                  <Route path="*" element={<NotFound />} />
-                </Routes>
-              </Suspense>
-            </SwipeNavigationProvider>
-          </AuthProvider>
-        </BrowserRouter>
-      </TooltipProvider>
-    </QueryClientProvider>
+    <RootErrorBoundary>
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <Toaster />
+          <Sonner />
+          <BrowserRouter>
+            <SEOManager />
+            <MobileAppBridge />
+            <ScrollToTop />
+            <AuthProvider>
+              <SwipeNavigationProvider>
+                <PullToRefresh />
+                <AuthRecoveryRedirector />
+                <OnboardingRouteGuard />
+                <Suspense fallback={<PageLoadingFallback />}>
+                  <Routes>
+                    <Route path="/" element={<Index />} />
+                    <Route path="/contractors" element={<Contractors />} />
+                    <Route path="/contractor" element={<Navigate to="/contractors" replace />} />
+                    <Route path="/saved-contractors" element={<SavedContractors />} />
+                    <Route path="/liked-posts" element={<LikedPosts />} />
+                    <Route path="/commented-posts" element={<CommentedPosts />} />
+                    <Route path="/saved-posts" element={<SavedPosts />} />
+                    <Route path="/contractor/:id" element={<ContractorProfile />} />
+                    <Route path="/contractors/:id" element={<ContractorProfile />} />
+                    <Route path="/contractor-profile/:id" element={<ContractorProfile />} />
+                    <Route path="/interior" element={<Navigate to="/contractors?trade=Interior+Designer" replace />} />
+                    <Route path="/planner" element={<Navigate to="/contractors?trade=Planner" replace />} />
+                    <Route path="/suppliers" element={<Navigate to="/contractors" replace />} />
+                    <Route path="/supplier/:id" element={<Navigate to="/contractors" replace />} />
+                    <Route path="/supplier-onboarding" element={<Navigate to="/onboarding" replace />} />
+                    <Route path="/supplier-dashboard" element={<Navigate to="/dashboard" replace />} />
+                    <Route path="/projects" element={<JobBoard />} />
+                    <Route path="/job-board" element={<JobBoard />} />
+                    <Route path="/post-project" element={<Navigate to="/projects?tab=post" replace />} />
+                    <Route path="/post-a-project" element={<Navigate to="/projects?tab=post" replace />} />
+                    <Route path="/how-it-works" element={<HowItWorks />} />
+                    <Route path="/how-screww-works" element={<Navigate to="/how-it-works" replace />} />
+                    <Route path="/auth" element={<Auth />} />
+                    <Route path="/onboarding" element={<ContractorOnboarding />} />
+                    <Route path="/admin" element={<AdminDashboard />} />
+                    <Route path="/dashboard" element={<ContractorDashboard />} />
+                    <Route path="/contractor-dashboard" element={<ContractorDashboard />} />
+                    <Route path="/homeowner-dashboard" element={<HomeownerDashboard />} />
+                    <Route path="/about" element={<AboutUs />} />
+                    <Route path="/terms" element={<Terms />} />
+                    <Route path="/privacy" element={<PrivacyPolicy />} />
+                    <Route path="/feed" element={<Feed />} />
+                    <Route path="/feed/:postId" element={<Feed />} />
+                    <Route path="/post/:postId" element={<Feed />} />
+                    <Route path="/feed/analytics" element={<FeedAnalytics />} />
+                    <Route path="/feed/analytics/followers" element={<ContractorFollowers />} />
+                    <Route path="/feed/followers" element={<ContractorFollowers />} />
+                    <Route path="/feed-analytics" element={<FeedAnalytics />} />
+                    <Route path="/settings" element={<Settings />} />
+                    <Route path="/profile" element={<Profile />} />
+                    <Route path="/notifications" element={<Notifications />} />
+                    <Route path="*" element={<NotFound />} />
+                  </Routes>
+                </Suspense>
+              </SwipeNavigationProvider>
+            </AuthProvider>
+          </BrowserRouter>
+        </TooltipProvider>
+      </QueryClientProvider>
+    </RootErrorBoundary>
   );
 };
 
