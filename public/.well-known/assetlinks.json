@@ -1,0 +1,14 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "in.screww.app",
+      "sha256_cert_fingerprints": [
+        "82:CF:C8:33:DD:6B:F6:94:F6:56:09:A9:0D:95:4C:08:92:FE:D6:FC:9A:7A:BC:22:87:E2:0E:BC:7F:35:8F:D8",
+        "CD:71:ED:63:A5:D7:32:E5:4F:C7:58:5D:E6:99:9B:BE:F2:43:3D:F4:C3:5B:CC:C0:11:F3:9A:F6:EB:84:D1:21",
+        "CF:A1:27:40:4D:F1:0B:6C:87:33:78:EE:94:6B:5D:73:6B:12:56:9C:BA:3B:3C:0B:CD:03:B4:16:E8:8F:F3:64"
+      ]
+    }
+  }
+]
