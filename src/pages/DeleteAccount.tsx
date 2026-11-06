@@ -14,7 +14,9 @@ import {
   HelpCircle,
   ExternalLink,
   ShieldCheck,
-  Loader2
+  Loader2,
+  Smartphone,
+  Globe
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -181,7 +183,7 @@ export const DeleteAccount = () => {
             </div>
           </div>
 
-          {/* Main Card Header */}
+          {/* Main Card Header with Explicit App & Developer Details */}
           <div className="bg-white rounded-2xl border border-neutral-200 p-6 sm:p-8 shadow-sm">
             <div className="flex items-start gap-4">
               <div className="p-3 bg-red-50 text-red-600 rounded-xl border border-red-100 shrink-0">
@@ -191,50 +193,116 @@ export const DeleteAccount = () => {
                 <h1 className="text-2xl sm:text-3xl font-extrabold text-neutral-900 tracking-tight">
                   Request Account & Data Deletion
                 </h1>
-                <p className="text-sm sm:text-base text-neutral-600">
-                  Under Google Play Data Safety policies and Section 12 of India's Digital Personal Data Protection (DPDP) Act, 2023, you have the right to request the permanent deletion of your SCREWW account and all associated personal data.
+                <p className="text-sm font-semibold text-primary">
+                  Application: <strong>SCREWW</strong> (<code className="font-mono text-xs">in.screww.app</code>) • Developer: <strong>SCREWW Technologies</strong>
+                </p>
+                <p className="text-sm text-neutral-600 pt-1">
+                  This official account deletion page allows users of the <strong>SCREWW</strong> mobile app and web platform to request the permanent deletion of their account and all associated personal data in accordance with <strong>Google Play Data Safety policies</strong> and India’s <strong>Digital Personal Data Protection (DPDP) Act, 2023</strong>.
                 </p>
               </div>
             </div>
           </div>
 
-          {/* What Data is Deleted vs Retained */}
+          {/* Prominent Steps Section (Required by Google Play) */}
+          <div className="bg-white rounded-2xl border border-neutral-200 p-6 sm:p-8 shadow-sm space-y-6">
+            <div className="border-b border-neutral-100 pb-3">
+              <h2 className="text-lg font-bold text-neutral-900 flex items-center gap-2">
+                <Smartphone className="h-5 w-5 text-neutral-700" />
+                Steps to Request Account & Data Deletion
+              </h2>
+              <p className="text-xs sm:text-sm text-neutral-600 mt-1">
+                You can delete your account directly inside the app, via this web form, or by contacting our Data Grievance Officer.
+              </p>
+            </div>
+
+            <div className="space-y-4">
+              {/* Step Option 1 */}
+              <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200 space-y-2">
+                <span className="inline-block px-2 py-0.5 text-xs font-bold bg-neutral-900 text-white rounded">
+                  Method 1: Inside the SCREWW Mobile App (Instant)
+                </span>
+                <ol className="text-xs sm:text-sm text-neutral-700 space-y-1.5 list-decimal list-inside pl-1">
+                  <li>Open the <strong>SCREWW</strong> app on your Android device.</li>
+                  <li>Log in to your account if not already signed in.</li>
+                  <li>Tap the <strong>Profile / Menu icon</strong> in the top-right corner.</li>
+                  <li>Select <strong>Settings</strong> (<code className="font-mono text-xs">/settings</code>).</li>
+                  <li>Scroll to the <strong>Account & Sign Out</strong> section.</li>
+                  <li>Tap <strong>Delete My Account & Erase Personal Data</strong>.</li>
+                  <li>Confirm the prompt. Your account and all data are erased <strong>immediately</strong>.</li>
+                </ol>
+              </div>
+
+              {/* Step Option 2 */}
+              <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200 space-y-2">
+                <span className="inline-block px-2 py-0.5 text-xs font-bold bg-neutral-900 text-white rounded">
+                  Method 2: Online Web Request (No App Install Needed)
+                </span>
+                <ol className="text-xs sm:text-sm text-neutral-700 space-y-1.5 list-decimal list-inside pl-1">
+                  <li>Scroll down to the <strong>Deletion Request Form</strong> on this webpage.</li>
+                  <li>Enter your registered <strong>10-digit mobile number</strong> or <strong>email address</strong>.</li>
+                  <li>Select your account type (Homeowner, Contractor, or Supplier).</li>
+                  <li>Click <strong>Submit Deletion Request</strong>.</li>
+                  <li>Our Grievance Officer will verify your identity and permanently purge your account within <strong>48 to 72 hours</strong>.</li>
+                </ol>
+              </div>
+
+              {/* Step Option 3 */}
+              <div className="p-4 rounded-xl bg-neutral-50 border border-neutral-200 space-y-2">
+                <span className="inline-block px-2 py-0.5 text-xs font-bold bg-neutral-900 text-white rounded">
+                  Method 3: Direct Email to Grievance Officer
+                </span>
+                <p className="text-xs sm:text-sm text-neutral-700">
+                  Send an email from your registered email address to{" "}
+                  <a href="mailto:info@screww.in?subject=Account%20Deletion%20Request" className="font-bold underline text-primary">
+                    info@screww.in
+                  </a>{" "}
+                  or{" "}
+                  <a href="mailto:support@screww.in?subject=Account%20Deletion%20Request" className="font-bold underline text-primary">
+                    support@screww.in
+                  </a>{" "}
+                  with the subject <em>"Account Deletion Request"</em>. State your registered phone number. We process all email deletion requests within <strong>48 to 72 hours</strong>.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* What Data is Deleted vs Retained & Retention Periods (Required by Google Play) */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="bg-white rounded-xl border border-neutral-200 p-5 space-y-3">
+            <div className="bg-white rounded-xl border border-neutral-200 p-5 space-y-3 shadow-sm">
               <div className="flex items-center gap-2 text-red-600 font-bold text-sm">
                 <ShieldAlert className="h-4 w-4" />
-                <h3>Data That Is Permanently Deleted</h3>
+                <h3>Types of Data That Are Permanently Deleted</h3>
               </div>
               <ul className="text-xs sm:text-sm text-neutral-600 space-y-2 list-disc list-inside">
-                <li><strong className="text-neutral-800">User Profile:</strong> Name, phone number, email address, and authentication credentials.</li>
-                <li><strong className="text-neutral-800">Contractor / Business Data:</strong> Business name, trade specialty, bio, portfolio photos, work experience, and verified badges.</li>
-                <li><strong className="text-neutral-800">Projects & Quotes:</strong> Project briefs, bids, quotes, and customer inquiries.</li>
-                <li><strong className="text-neutral-800">Community Activity:</strong> Feed posts, comments, likes, and followers.</li>
-                <li><strong className="text-neutral-800">Support & Logs:</strong> Notification records and support ticket correspondence.</li>
+                <li><strong className="text-neutral-800">User Identification:</strong> Full name, 10-digit mobile number, email address, profile photo, and password/auth tokens.</li>
+                <li><strong className="text-neutral-800">Contractor / Business Profile:</strong> Business name, trade category, bio, portfolio showcase images, verified badges, and experience timeline.</li>
+                <li><strong className="text-neutral-800">Projects & Quotes:</strong> Project briefs, homeowner inquiries, contractor bids, quotes, and pricing submissions.</li>
+                <li><strong className="text-neutral-800">Community & Activity:</strong> Feed posts, site progress photos, comments, likes, and followers.</li>
+                <li><strong className="text-neutral-800">Support & Communications:</strong> Notification history, support inquiries, and customer service ticket messages.</li>
               </ul>
             </div>
 
-            <div className="bg-white rounded-xl border border-neutral-200 p-5 space-y-3">
+            <div className="bg-white rounded-xl border border-neutral-200 p-5 space-y-3 shadow-sm">
               <div className="flex items-center gap-2 text-emerald-700 font-bold text-sm">
                 <CheckCircle2 className="h-4 w-4" />
-                <h3>Retention & Processing Policy</h3>
+                <h3>Data Retained & Retention Periods</h3>
               </div>
               <ul className="text-xs sm:text-sm text-neutral-600 space-y-2 list-disc list-inside">
-                <li><strong className="text-neutral-800">Immediate Erasure:</strong> When requested by an authenticated user, data is purged from our production database immediately.</li>
-                <li><strong className="text-neutral-800">No Residual Backups:</strong> Personal data is purged across all associated tables and storage buckets.</li>
-                <li><strong className="text-neutral-800">Legal Compliance:</strong> Only non-identifiable financial transaction logs (if applicable) are retained as mandated by Indian tax laws.</li>
-                <li><strong className="text-neutral-800">Irreversible:</strong> Deletion is permanent. Once deleted, your account cannot be recovered.</li>
+                <li><strong className="text-neutral-800">In-App Deletion:</strong> <strong>Immediate (0 days)</strong>. Data is purged from all live databases immediately upon user confirmation.</li>
+                <li><strong className="text-neutral-800">Web / Email Requests:</strong> Processed within <strong>48 to 72 hours</strong> of verification.</li>
+                <li><strong className="text-neutral-800">Residual Copies:</strong> Completely erased across production tables and object storage. No backup copies are maintained after execution.</li>
+                <li><strong className="text-neutral-800">Legally Mandated Data (if any):</strong> Only non-identifiable financial transaction invoice logs (if paid transactions were conducted) are retained strictly as required by Indian tax laws.</li>
               </ul>
             </div>
           </div>
 
-          {/* Action Section */}
+          {/* Interactive Action Section */}
           <div className="bg-white rounded-2xl border border-neutral-200 p-6 sm:p-8 shadow-sm space-y-6">
             <h2 className="text-lg font-bold text-neutral-900 border-b border-neutral-100 pb-3">
-              Choose How to Submit Your Request
+              Take Action: Submit Deletion Request Now
             </h2>
 
-            {/* Method 1: Signed-In Quick Deletion */}
+            {/* Signed-In Quick Deletion */}
             {user ? (
               <div className="p-5 rounded-xl bg-amber-50/60 border border-amber-200 space-y-4">
                 <div className="flex items-start gap-3">
@@ -252,7 +320,7 @@ export const DeleteAccount = () => {
                 </div>
 
                 <p className="text-xs sm:text-sm text-amber-900">
-                  Because you are already authenticated, you can permanently erase your account right now with one click.
+                  Because you are already authenticated, you can permanently erase your account and all associated data right now with one click.
                 </p>
 
                 <Button
@@ -277,10 +345,10 @@ export const DeleteAccount = () => {
                 <div className="flex items-center justify-between flex-wrap gap-3">
                   <div>
                     <h3 className="text-sm font-bold text-neutral-900">
-                      Option A: Sign in for Instant Deletion
+                      Have active login credentials?
                     </h3>
                     <p className="text-xs text-neutral-600 mt-0.5">
-                      Signing in allows our system to verify your identity instantly and purge your data immediately.
+                      Signing in allows our system to verify your identity and purge your data immediately without waiting.
                     </p>
                   </div>
                   <Button
@@ -288,19 +356,19 @@ export const DeleteAccount = () => {
                     variant="outline"
                     className="font-bold border-neutral-300 hover:bg-neutral-100"
                   >
-                    <Lock className="h-4 w-4 mr-1.5" /> Sign In to Delete
+                    <Lock className="h-4 w-4 mr-1.5" /> Sign In to Delete Instantly
                   </Button>
                 </div>
               </div>
             )}
 
-            {/* Method 2: Web Form Request (Signed-Out or No App Access) */}
+            {/* Web Form Request (Signed-Out or No App Access) */}
             <div className="pt-2">
               <h3 className="text-sm font-bold text-neutral-900 mb-1">
-                {user ? "Alternative: Request Deletion for Another Account" : "Option B: Submit Deletion Request via Web Form"}
+                Online Deletion Request Form
               </h3>
               <p className="text-xs text-neutral-600 mb-4">
-                If you no longer have access to the mobile app or cannot log in, enter your registered credentials below. Our Data Grievance Officer will verify and process the erasure within 48–72 hours.
+                If you no longer have access to the SCREWW mobile app or cannot log in, enter your registered credentials below:
               </p>
 
               {requestSubmitted ? (
@@ -310,7 +378,7 @@ export const DeleteAccount = () => {
                     Deletion Request Submitted Successfully
                   </h4>
                   <p className="text-xs sm:text-sm text-emerald-800 max-w-md mx-auto">
-                    Your request has been logged. Under Section 12 of the DPDP Act, our team will verify your phone number/email and permanently erase all personal data within 48 to 72 hours.
+                    Your request has been logged. Under Section 12 of the DPDP Act and Google Play Data Safety policies, our team will verify your details and permanently erase all personal data within 48 to 72 hours.
                   </p>
                 </div>
               ) : (
@@ -377,13 +445,13 @@ export const DeleteAccount = () => {
               )}
             </div>
 
-            {/* Method 3: Direct Email to Grievance Officer */}
+            {/* Direct Email to Grievance Officer */}
             <div className="p-4 rounded-xl bg-blue-50/60 border border-blue-100 flex items-start gap-3">
               <Mail className="h-5 w-5 text-blue-600 shrink-0 mt-0.5" />
               <div className="text-xs text-blue-950 space-y-1">
-                <p className="font-bold">Option C: Direct Email to Data Grievance Officer</p>
+                <p className="font-bold">Direct Email to Data Protection & Grievance Officer</p>
                 <p className="text-blue-900/80">
-                  You may also email our Grievance Officer directly at{" "}
+                  Email our Grievance Officer directly at{" "}
                   <a
                     href="mailto:info@screww.in?subject=Request%20for%20Account%20and%20Data%20Deletion"
                     className="underline font-semibold text-blue-900 hover:text-blue-950"

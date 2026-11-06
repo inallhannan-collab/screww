@@ -150,6 +150,8 @@ const OnboardingRouteGuard = () => {
       "/auth",
       "/terms",
       "/privacy",
+      "/delete-account",
+      "/account-deletion",
       "/about",
       "/how-it-works",
       "/contractor-dashboard",
