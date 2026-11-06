@@ -6,6 +6,7 @@ import {
   Menu,
   X,
   LogOut,
+  Shield,
   ShieldCheck,
   User,
   ChevronDown,
