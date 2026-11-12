@@ -423,12 +423,24 @@ const Auth = () => {
           .eq("id", existing.userId)
           .maybeSingle();
 
-        const { data: roleRows } = await supabase
-          .from("user_roles")
-          .select("role")
-          .eq("user_id", existing.userId);
+        const [{ data: roleRows }, { data: cpData }] = await Promise.all([
+          supabase
+            .from("user_roles")
+            .select("role")
+            .eq("user_id", existing.userId),
+          supabase
+            .from("contractor_profiles")
+            .select("id, onboarding_completed")
+            .eq("user_id", existing.userId)
+            .maybeSingle(),
+        ]);
 
-        const resolvedRole: UserRole = (roleRows?.[0]?.role as UserRole) || "homeowner";
+        let resolvedRole: UserRole = "homeowner";
+        if (cpData || roleRows?.[0]?.role === "contractor") {
+          resolvedRole = "contractor";
+        } else if (roleRows?.[0]?.role === "admin") {
+          resolvedRole = "admin";
+        }
         const authUser = {
           id: existing.userId,
           email: prof?.email || `${cleanPhone}@screww.in`,

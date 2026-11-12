@@ -157,6 +157,12 @@ export const MobileAppBridge: React.FC = () => {
       const currentPath = location.pathname;
       const isHome = currentPath === "/";
 
+      if (currentPath === "/auth") {
+        localStorage.setItem("screww_has_skipped_onboarding", "true");
+        navigate("/", { replace: true });
+        return;
+      }
+
       if (!isHome) {
         if (canGoBack) {
           navigate(-1);
