@@ -1,4 +1,4 @@
-import { Component, ErrorInfo, ReactNode, useEffect, lazy, Suspense } from "react";
+import { Component, ErrorInfo, ReactNode, useEffect, useRef, lazy, Suspense } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Route, Routes, Navigate, useNavigate, useLocation } from "react-router-dom";
 import { Toaster as Sonner } from "@/components/ui/sonner";
@@ -103,6 +103,57 @@ class RootErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState
     return this.props.children;
   }
 }
+
+const RoutePreserver = () => {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const hasRestoredRef = useRef(false);
+
+  // Restore active route on initial app mount (e.g. cold start, warm resume, or background process recreation)
+  useEffect(() => {
+    if (hasRestoredRef.current) return;
+    hasRestoredRef.current = true;
+
+    const isRoot = location.pathname === "/" && !location.search && !location.hash;
+    if (isRoot) {
+      try {
+        const savedRoute =
+          sessionStorage.getItem("screww_last_active_route") ||
+          localStorage.getItem("screww_last_active_route");
+
+        if (
+          savedRoute &&
+          savedRoute !== "/" &&
+          savedRoute.startsWith("/") &&
+          !savedRoute.includes("type=recovery") &&
+          !savedRoute.includes("mode=reset-password") &&
+          !savedRoute.includes("/delete-account")
+        ) {
+          navigate(savedRoute, { replace: true });
+        }
+      } catch {}
+    }
+  }, [location.pathname, location.search, location.hash, navigate]);
+
+  // Persist current route on every navigation
+  useEffect(() => {
+    const fullPath = location.pathname + location.search + location.hash;
+    if (
+      fullPath.includes("type=recovery") ||
+      fullPath.includes("mode=reset-password") ||
+      fullPath.includes("/delete-account")
+    ) {
+      return;
+    }
+
+    try {
+      sessionStorage.setItem("screww_last_active_route", fullPath);
+      localStorage.setItem("screww_last_active_route", fullPath);
+    } catch {}
+  }, [location.pathname, location.search, location.hash]);
+
+  return null;
+};
 
 const AuthRecoveryRedirector = () => {
   const navigate = useNavigate();
@@ -264,6 +315,7 @@ const App = () => {
           <BrowserRouter>
             <SEOManager />
             <MobileAppBridge />
+            <RoutePreserver />
             <ScrollToTop />
             <AuthProvider>
               <SwipeNavigationProvider>

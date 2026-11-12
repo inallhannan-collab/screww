@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -58,6 +58,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   // OTP Verification States
   const [enteredOtp, setEnteredOtp] = useState(["", "", "", "", "", ""]);
   const [otpTimer, setOtpTimer] = useState(60);
+  const otpExpiryRef = useRef<number>(0);
+
+  const startOtpTimer = (seconds = 60) => {
+    otpExpiryRef.current = Date.now() + seconds * 1000;
+    setOtpTimer(seconds);
+  };
 
   // Reset state when modal opens or closes
   useEffect(() => {
@@ -74,14 +80,39 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   }, [isOpen, initialMode, roleHint]);
 
-  // Timer countdown
+  // Wall-Clock Timer Countdown (accurate across app background / resume)
   useEffect(() => {
-    let interval: NodeJS.Timeout;
-    if (view === "signup-otp" && otpTimer > 0) {
-      interval = setInterval(() => setOtpTimer((t) => t - 1), 1000);
-    }
-    return () => clearInterval(interval);
-  }, [view, otpTimer]);
+    if (!isOpen || view !== "signup-otp") return;
+
+    const updateTimer = () => {
+      const remaining = Math.max(0, Math.ceil((otpExpiryRef.current - Date.now()) / 1000));
+      setOtpTimer(remaining);
+      return remaining;
+    };
+
+    updateTimer();
+    const interval = setInterval(() => {
+      const remaining = updateTimer();
+      if (remaining <= 0) {
+        clearInterval(interval);
+      }
+    }, 1000);
+
+    const handleResumeOrFocus = () => {
+      updateTimer();
+    };
+
+    window.addEventListener("focus", handleResumeOrFocus);
+    window.addEventListener("visibilitychange", handleResumeOrFocus);
+    window.addEventListener("screww:app-resume", handleResumeOrFocus);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("focus", handleResumeOrFocus);
+      window.removeEventListener("visibilitychange", handleResumeOrFocus);
+      window.removeEventListener("screww:app-resume", handleResumeOrFocus);
+    };
+  }, [isOpen, view]);
 
   // WebOTP API: Auto-fill SMS verification code on Android / Chrome devices
   useEffect(() => {
@@ -251,7 +282,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           return;
         }
 
-        setOtpTimer(60);
+        startOtpTimer(60);
         setEnteredOtp(["", "", "", "", "", ""]);
         setView("signup-otp");
         toast.success(`Verification code sent to +91 ${cleanPhone}`);
@@ -293,7 +324,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         return;
       }
 
-      setOtpTimer(60);
+      startOtpTimer(60);
       setEnteredOtp(["", "", "", "", "", ""]);
       setView("signup-otp");
       toast.success(`Verification code sent to ${cleanEmail}`);

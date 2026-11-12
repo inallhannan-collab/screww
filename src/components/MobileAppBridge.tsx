@@ -11,13 +11,34 @@ import { WifiOff } from "lucide-react";
 export const MobileAppBridge: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const [showSplash, setShowSplash] = useState(true);
+  const [showSplash, setShowSplash] = useState(() => {
+    // Only show the 2.5s branded splash screen once on cold start per session
+    if (typeof window !== "undefined") {
+      try {
+        const alreadyShown = sessionStorage.getItem("screww_splash_shown");
+        return !alreadyShown;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  });
   const [isOffline, setIsOffline] = useState(false);
   const lastBackPressTime = useRef<number>(0);
 
-  // 1. Initial 2.5s Brand Splash Screen
+  // 1. Initial 2.5s Brand Splash Screen (cold start only)
   useEffect(() => {
-    // Hide native splash screen after 2.5s and fade in app
+    if (!showSplash) {
+      if (Capacitor.isNativePlatform()) {
+        SplashScreen.hide({ fadeOutDuration: 200 }).catch(() => {});
+      }
+      return;
+    }
+
+    try {
+      sessionStorage.setItem("screww_splash_shown", "true");
+    } catch {}
+
     const timer = setTimeout(async () => {
       setShowSplash(false);
       if (Capacitor.isNativePlatform()) {
@@ -30,6 +51,28 @@ export const MobileAppBridge: React.FC = () => {
     }, 2500);
 
     return () => clearTimeout(timer);
+  }, [showSplash]);
+
+  // 1b. App State Resume Listener (when user switches back from Home or another app)
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+
+    let appStateSub: any = null;
+    CapacitorApp.addListener("appStateChange", ({ isActive }) => {
+      if (isActive) {
+        // App resumed from background — ensure native splash is hidden and broadcast resume
+        SplashScreen.hide({ fadeOutDuration: 100 }).catch(() => {});
+        window.dispatchEvent(new CustomEvent("screww:app-resume", { detail: { timestamp: Date.now() } }));
+      }
+    }).then((sub) => {
+      appStateSub = sub;
+    }).catch(() => {});
+
+    return () => {
+      if (appStateSub?.remove) {
+        appStateSub.remove();
+      }
+    };
   }, []);
 
   // 2. Instant Real-Time System Dark / Light Mode Sync

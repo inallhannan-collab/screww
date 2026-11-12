@@ -592,6 +592,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       localStorage.removeItem("screww_contractor_profile");
       localStorage.removeItem("screww_onboarding_completed");
       localStorage.removeItem("screww_last_signup_phone");
+      localStorage.removeItem("screww_last_active_route");
+      sessionStorage.removeItem("screww_last_active_route");
       await (supabase.auth as any).signOut();
     } catch (e) {
       console.error("Failed to sign out from Supabase:", e);
@@ -601,6 +603,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       localStorage.removeItem("screww_contractor_profile");
       localStorage.removeItem("screww_onboarding_completed");
       localStorage.removeItem("screww_last_signup_phone");
+      localStorage.removeItem("screww_last_active_route");
+      sessionStorage.removeItem("screww_last_active_route");
       setUser(null);
       setSession(null);
       setRole(null);

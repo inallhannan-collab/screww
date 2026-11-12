@@ -101,6 +101,12 @@ const Auth = () => {
   const [otpTimer, setOtpTimer] = useState(60);
   const [otpError, setOtpError] = useState("");
   const [verifiedCode, setVerifiedCode] = useState("");
+  const otpExpiryRef = useRef<number>(0);
+
+  const startOtpTimer = (seconds = 60) => {
+    otpExpiryRef.current = Date.now() + seconds * 1000;
+    setOtpTimer(seconds);
+  };
 
   // Login State (Password Login)
   const [loginIdentifier, setLoginIdentifier] = useState("");
@@ -113,6 +119,12 @@ const Auth = () => {
   const [forgotPasswordTargetPhone, setForgotPasswordTargetPhone] = useState("");
   const [forgotPasswordTargetEmail, setForgotPasswordTargetEmail] = useState("");
   const [forgotPasswordTimer, setForgotPasswordTimer] = useState(60);
+  const forgotPasswordExpiryRef = useRef<number>(0);
+
+  const startForgotPasswordTimer = (seconds = 60) => {
+    forgotPasswordExpiryRef.current = Date.now() + seconds * 1000;
+    setForgotPasswordTimer(seconds);
+  };
   
   // Contractor specific fields
   const [occupation, setOccupation] = useState("");
@@ -128,15 +140,39 @@ const Auth = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   
+  // Wall-Clock Timer Countdown for Signup OTP (accurate across app background / resume)
   useEffect(() => {
-    let timer: NodeJS.Timeout;
-    if (step === "otp-verify" && otpTimer > 0) {
-      timer = setInterval(() => {
-        setOtpTimer((prev) => prev - 1);
-      }, 1000);
-    }
-    return () => clearInterval(timer);
-  }, [step, otpTimer]);
+    if (step !== "otp-verify") return;
+
+    const updateTimer = () => {
+      const remaining = Math.max(0, Math.ceil((otpExpiryRef.current - Date.now()) / 1000));
+      setOtpTimer(remaining);
+      return remaining;
+    };
+
+    updateTimer();
+    const interval = setInterval(() => {
+      const remaining = updateTimer();
+      if (remaining <= 0) {
+        clearInterval(interval);
+      }
+    }, 1000);
+
+    const handleResumeOrFocus = () => {
+      updateTimer();
+    };
+
+    window.addEventListener("focus", handleResumeOrFocus);
+    window.addEventListener("visibilitychange", handleResumeOrFocus);
+    window.addEventListener("screww:app-resume", handleResumeOrFocus);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("focus", handleResumeOrFocus);
+      window.removeEventListener("visibilitychange", handleResumeOrFocus);
+      window.removeEventListener("screww:app-resume", handleResumeOrFocus);
+    };
+  }, [step]);
 
   // WebOTP API: Auto-fill SMS verification code on Android / Chrome devices
   useEffect(() => {
@@ -201,15 +237,39 @@ const Auth = () => {
   }, [step, forgotPasswordMethod]);
 
 
+  // Wall-Clock Timer Countdown for Forgot Password OTP (accurate across app background / resume)
   useEffect(() => {
-    let timer: NodeJS.Timeout;
-    if (step === "forgot-password-otp" && forgotPasswordTimer > 0) {
-      timer = setInterval(() => {
-        setForgotPasswordTimer((prev) => prev - 1);
-      }, 1000);
-    }
-    return () => clearInterval(timer);
-  }, [step, forgotPasswordTimer]);
+    if (step !== "forgot-password-otp") return;
+
+    const updateTimer = () => {
+      const remaining = Math.max(0, Math.ceil((forgotPasswordExpiryRef.current - Date.now()) / 1000));
+      setForgotPasswordTimer(remaining);
+      return remaining;
+    };
+
+    updateTimer();
+    const interval = setInterval(() => {
+      const remaining = updateTimer();
+      if (remaining <= 0) {
+        clearInterval(interval);
+      }
+    }, 1000);
+
+    const handleResumeOrFocus = () => {
+      updateTimer();
+    };
+
+    window.addEventListener("focus", handleResumeOrFocus);
+    window.addEventListener("visibilitychange", handleResumeOrFocus);
+    window.addEventListener("screww:app-resume", handleResumeOrFocus);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("focus", handleResumeOrFocus);
+      window.removeEventListener("visibilitychange", handleResumeOrFocus);
+      window.removeEventListener("screww:app-resume", handleResumeOrFocus);
+    };
+  }, [step]);
 
   // Listen to Supabase PASSWORD_RECOVERY event
   useEffect(() => {
@@ -425,7 +485,7 @@ const Auth = () => {
         setForgotPasswordTargetPhone(cleanDigits);
         setForgotPasswordTargetEmail(targetEmail);
         setVisibleOtp(res.otp);
-        setForgotPasswordTimer(60);
+        startForgotPasswordTimer(60);
         setStep("forgot-password-otp");
         toast.success("OTP sent! Check your messages.", { duration: 8000 });
       } else {
@@ -623,7 +683,7 @@ const Auth = () => {
 
     if (signupMethod === "phone") {
       setEnteredOtp(["", "", "", "", "", ""]);
-      setOtpTimer(60);
+      startOtpTimer(60);
       setOtpError("");
 
       const res = await sendOtp(cleanPhone);
@@ -642,7 +702,7 @@ const Auth = () => {
 
     // Email Signup Flow
     setEnteredOtp(["", "", "", "", "", ""]);
-    setOtpTimer(60);
+    startOtpTimer(60);
     setOtpError("");
 
     // Call edge function to generate OTP and send via Resend
@@ -895,7 +955,7 @@ const Auth = () => {
 
   const handleResendOtp = async () => {
     setEnteredOtp(["", "", "", "", "", ""]);
-    setOtpTimer(60);
+    startOtpTimer(60);
     setOtpError("");
     setIsLoading(true);
 
