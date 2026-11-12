@@ -6,7 +6,7 @@ import { SplashScreen } from "@capacitor/splash-screen";
 import { StatusBar, Style } from "@capacitor/status-bar";
 import { Network } from "@capacitor/network";
 import { toast } from "sonner";
-import { WifiOff } from "lucide-react";
+import { WifiOff, RefreshCw, CheckCircle2, Bookmark } from "lucide-react";
 
 export const MobileAppBridge: React.FC = () => {
   const navigate = useNavigate();
@@ -24,6 +24,9 @@ export const MobileAppBridge: React.FC = () => {
     return false;
   });
   const [isOffline, setIsOffline] = useState(false);
+  const [isCheckingConnection, setIsCheckingConnection] = useState(false);
+  const [justReconnected, setJustReconnected] = useState(false);
+  const [dismissedOfflineScreen, setDismissedOfflineScreen] = useState(false);
   const lastBackPressTime = useRef<number>(0);
 
   // 1. Initial 2.5s Brand Splash Screen (cold start only)
@@ -176,9 +179,33 @@ export const MobileAppBridge: React.FC = () => {
     };
   }, [location.pathname, navigate]);
 
-  // 4. Network Offline / Online Monitoring
+  // 4. Network Offline / Online Monitoring with Instant Auto-Reconnection
   useEffect(() => {
     let networkListener: any = null;
+
+    const handleOnlineDetected = () => {
+      setJustReconnected(true);
+      setTimeout(() => {
+        setIsOffline(false);
+        setJustReconnected(false);
+        setDismissedOfflineScreen(false);
+        try {
+          window.dispatchEvent(new Event("online"));
+          window.dispatchEvent(
+            new CustomEvent("screww:app-resume", { detail: { reconnected: true, timestamp: Date.now() } })
+          );
+        } catch {}
+        toast.success("Back Online", {
+          description: "Connected to SCREWW network.",
+          duration: 3000,
+        });
+      }, 900);
+    };
+
+    const handleOfflineDetected = () => {
+      setIsOffline(true);
+      setJustReconnected(false);
+    };
 
     const checkInitialStatus = async () => {
       try {
@@ -194,51 +221,197 @@ export const MobileAppBridge: React.FC = () => {
 
     try {
       networkListener = Network.addListener("networkStatusChange", (status) => {
-        setIsOffline(!status.connected);
-        if (!status.connected) {
-          toast.error("No Internet Connection", {
-            description: "Some features may be limited while offline.",
-            duration: 4000,
-          });
+        if (status.connected) {
+          handleOnlineDetected();
         } else {
-          toast.success("Back Online", {
-            description: "Connected to SCREWW network.",
-            duration: 2500,
-          });
+          handleOfflineDetected();
         }
       });
     } catch {
       // Browser fallback
-      const handleOnline = () => {
-        setIsOffline(false);
-        toast.success("Back Online");
-      };
-      const handleOffline = () => {
-        setIsOffline(true);
-        toast.error("No Internet Connection");
-      };
-      window.addEventListener("online", handleOnline);
-      window.addEventListener("offline", handleOffline);
-      return () => {
-        window.removeEventListener("online", handleOnline);
-        window.removeEventListener("offline", handleOffline);
-      };
     }
+
+    const onOnline = () => handleOnlineDetected();
+    const onOffline = () => handleOfflineDetected();
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
 
     return () => {
       if (networkListener) {
         networkListener.then((sub: any) => sub.remove()).catch(() => {});
       }
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
     };
   }, []);
 
+  const handleManualRetry = async () => {
+    setIsCheckingConnection(true);
+    try {
+      let isConnected = false;
+      if (Capacitor.isNativePlatform()) {
+        const status = await Network.getStatus();
+        isConnected = Boolean(status.connected);
+      } else {
+        isConnected = navigator.onLine;
+      }
+
+      if (isConnected) {
+        setJustReconnected(true);
+        setTimeout(() => {
+          setIsOffline(false);
+          setJustReconnected(false);
+          setDismissedOfflineScreen(false);
+          try {
+            window.dispatchEvent(new Event("online"));
+            window.dispatchEvent(
+              new CustomEvent("screww:app-resume", { detail: { reconnected: true, timestamp: Date.now() } })
+            );
+          } catch {}
+          toast.success("Back Online", { description: "Connected to SCREWW network." });
+        }, 900);
+      } else {
+        toast.error("Still Offline", {
+          description: "No active internet connection found. Please check Wi-Fi or mobile data.",
+          duration: 3000,
+        });
+      }
+    } catch {
+      toast.error("Network check failed", {
+        description: "Please check your network settings.",
+      });
+    } finally {
+      setTimeout(() => {
+        setIsCheckingConnection(false);
+      }, 600);
+    }
+  };
+
+  const handleViewBookmarks = () => {
+    setDismissedOfflineScreen(true);
+    navigate("/saved-contractors");
+  };
+
   return (
     <>
-      {/* Offline Banner Indicator */}
-      {isOffline && (
-        <div className="fixed top-0 left-0 right-0 z-[99999] bg-amber-500 text-white text-xs font-semibold py-1.5 px-3 flex items-center justify-center gap-2 shadow-md animate-in slide-in-from-top duration-200">
-          <WifiOff className="w-3.5 h-3.5" />
-          <span>You are offline. Showing cached information.</span>
+      {/* Offline Banner Indicator (shown when full-screen is dismissed to browse saved bookmarks) */}
+      {isOffline && dismissedOfflineScreen && (
+        <div className="fixed top-0 left-0 right-0 z-[99999] bg-amber-500 text-white text-xs font-semibold py-1.5 px-3 flex items-center justify-between shadow-md animate-in slide-in-from-top duration-200">
+          <div className="flex items-center gap-2">
+            <WifiOff className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">You are offline. Showing cached information.</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDismissedOfflineScreen(false)}
+            className="underline text-[11px] font-bold hover:text-amber-100 ml-2 shrink-0 cursor-pointer"
+          >
+            Connection Status
+          </button>
+        </div>
+      )}
+
+      {/* Dedicated Auto-Reconnecting Offline Screen */}
+      {!showSplash && (isOffline || justReconnected) && !dismissedOfflineScreen && (
+        <div
+          className="fixed inset-0 z-[99998] bg-white dark:bg-[#121212] flex flex-col justify-between items-center px-6 py-10 transition-colors duration-300 select-none"
+          style={{
+            paddingTop: "max(2.5rem, env(safe-area-inset-top, 2.5rem))",
+            paddingBottom: "max(2rem, env(safe-area-inset-bottom, 2rem))",
+          }}
+        >
+          {/* Header Brand Logo */}
+          <div className="w-full flex justify-center pt-2">
+            <img
+              src="/screww-logo-full.png"
+              alt="SCREWW"
+              className="w-36 max-w-[50vw] h-auto object-contain dark:brightness-0 dark:invert opacity-90"
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).src = "/screww-logo.png";
+              }}
+            />
+          </div>
+
+          {/* Center Card / Illustration */}
+          <div className="flex flex-col items-center text-center max-w-sm px-4 my-auto">
+            {justReconnected ? (
+              <div className="relative mb-6">
+                <div className="w-24 h-24 rounded-full bg-emerald-50 dark:bg-emerald-950/40 border-2 border-emerald-400 dark:border-emerald-600 flex items-center justify-center text-emerald-500 shadow-lg shadow-emerald-500/10 animate-in zoom-in duration-300">
+                  <CheckCircle2 className="w-12 h-12" />
+                </div>
+              </div>
+            ) : (
+              <div className="relative mb-6">
+                <span className="animate-ping absolute inset-0 rounded-full bg-amber-400/20 dark:bg-amber-500/10 scale-125"></span>
+                <div className="relative w-24 h-24 rounded-full bg-amber-50 dark:bg-amber-950/40 border-2 border-amber-300 dark:border-amber-700/60 flex items-center justify-center text-amber-500 dark:text-amber-400 shadow-xl shadow-amber-500/10">
+                  <WifiOff className="w-12 h-12" />
+                </div>
+              </div>
+            )}
+
+            {justReconnected ? (
+              <>
+                <h2 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight animate-in fade-in duration-200">
+                  Back Online!
+                </h2>
+                <p className="text-sm text-slate-600 dark:text-slate-400 mt-2 font-medium">
+                  Connected to network. Resuming SCREWW...
+                </p>
+                <div className="flex items-center gap-1.5 mt-4">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-bounce [animation-delay:-0.3s]"></span>
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-bounce [animation-delay:-0.15s]"></span>
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-bounce"></span>
+                </div>
+              </>
+            ) : (
+              <>
+                <h2 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+                  No Internet Connection
+                </h2>
+                <p className="text-sm text-slate-600 dark:text-slate-400 mt-2.5 leading-relaxed">
+                  Please connect to mobile data or Wi-Fi. The app will automatically resume as soon as you're online.
+                </p>
+
+                {/* Live Auto-detecting Radar Pill */}
+                <div className="inline-flex items-center gap-2 mt-5 px-3.5 py-1.5 rounded-full bg-slate-100 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  <span className="relative flex h-2 w-2">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
+                    <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
+                  </span>
+                  <span>Waiting for connection...</span>
+                </div>
+
+                {/* Actions */}
+                <div className="flex flex-col gap-2.5 w-full mt-8">
+                  <button
+                    type="button"
+                    onClick={handleManualRetry}
+                    disabled={isCheckingConnection}
+                    className="w-full py-3 px-5 bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-bold text-sm rounded-xl hover:bg-slate-800 dark:hover:bg-slate-100 active:scale-[0.98] transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer disabled:opacity-70"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${isCheckingConnection ? "animate-spin" : ""}`} />
+                    <span>{isCheckingConnection ? "Checking Connection..." : "Retry Connection"}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleViewBookmarks}
+                    className="w-full py-2.5 px-4 bg-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-semibold text-xs rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Bookmark className="w-3.5 h-3.5" />
+                    <span>Browse Saved Contractors Offline</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Bottom Footnote */}
+          <div className="text-center">
+            <p className="text-[11px] text-slate-400 dark:text-slate-500">
+              SCREWW auto-detects Wi-Fi and 4G/5G mobile networks
+            </p>
+          </div>
         </div>
       )}
 
