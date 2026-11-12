@@ -573,7 +573,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     Password <span className="text-red-500">*</span>
                   </Label>
                   <a
-                    href="/auth"
+                    href="/auth?mode=forgot-password"
                     onClick={() => handleClose()}
                     className="text-xs text-gray-600 hover:text-black underline font-medium"
                   >

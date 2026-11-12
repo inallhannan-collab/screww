@@ -64,6 +64,9 @@ const getInitialAuthStep = (): AuthStep => {
   ) {
     return "reset-password";
   }
+  if (mode === "forgot-password" || modeStep === "forgot-password") {
+    return "forgot-password-input";
+  }
   if (mode === "signup" || modeStep === "signup-role" || modeStep === "signup") {
     return "signup-role";
   }
@@ -234,6 +237,8 @@ const Auth = () => {
       isResettingPasswordRef.current = true;
       setStep("reset-password");
       toast.info("Please set your new password.");
+    } else if (mode === "forgot-password" || modeStep === "forgot-password") {
+      setStep("forgot-password-input");
     } else if (mode === "signup" || modeStep === "signup-role" || modeStep === "signup") {
       setStep("signup-role");
     } else if (mode === "login" || modeStep === "login") {
