@@ -995,15 +995,6 @@ const Auth = () => {
       {/* Right auth panel */}
       <div className="flex-1 flex items-center justify-center p-6 sm:p-12">
         <div className="w-full max-w-md transition-all duration-300">
-          {/* Mobile logo */}
-          <div className="lg:hidden flex items-center justify-center gap-2 mb-6">
-            <img
-              src="/screww-logo-original.png"
-              alt="SCREWW Logo"
-              className="h-14 w-auto object-contain shrink-0"
-            />
-          </div>
-
           <AnimatePresence mode="wait">
             {/* ───────────────────────────────────────────────────────────── */}
             {/* STEP 1: PHONE INPUT (LOGO & PHONE NUMBER COLUMN, NO AUTOFOCUS) */}
