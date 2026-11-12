@@ -1513,11 +1513,15 @@ const Auth = () => {
                           <SelectValue placeholder="Select your trade" />
                         </SelectTrigger>
                         <SelectContent className="max-h-56">
-                          {trades.map((trade) => (
-                            <SelectItem key={trade} value={trade}>
-                              {trade}
-                            </SelectItem>
-                          ))}
+                          {trades.map((trade: any) => {
+                            const tradeValue = typeof trade === "string" ? trade : (trade?.name || trade?.id || String(trade));
+                            const tradeKey = typeof trade === "string" ? trade : (trade?.id || trade?.name || String(trade));
+                            return (
+                              <SelectItem key={tradeKey} value={tradeValue}>
+                                {tradeValue}
+                              </SelectItem>
+                            );
+                          })}
                         </SelectContent>
                       </Select>
                       <p className="text-[11px] text-muted-foreground leading-tight">

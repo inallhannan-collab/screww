@@ -28,6 +28,8 @@ export const MobileAppBridge: React.FC = () => {
   const [justReconnected, setJustReconnected] = useState(false);
   const [dismissedOfflineScreen, setDismissedOfflineScreen] = useState(false);
   const lastBackPressTime = useRef<number>(0);
+  const isOfflineRef = useRef<boolean>(false);
+  const lastOnlineToastRef = useRef<number>(0);
 
   // 1. Initial 2.5s Brand Splash Screen (cold start only)
   useEffect(() => {
@@ -189,25 +191,36 @@ export const MobileAppBridge: React.FC = () => {
     let networkListener: any = null;
 
     const handleOnlineDetected = () => {
+      // Only transition if currently marked offline to prevent duplicate loops
+      if (!isOfflineRef.current) return;
+      isOfflineRef.current = false;
+
       setJustReconnected(true);
       setTimeout(() => {
         setIsOffline(false);
         setJustReconnected(false);
         setDismissedOfflineScreen(false);
         try {
-          window.dispatchEvent(new Event("online"));
           window.dispatchEvent(
             new CustomEvent("screww:app-resume", { detail: { reconnected: true, timestamp: Date.now() } })
           );
         } catch {}
-        toast.success("Back Online", {
-          description: "Connected to SCREWW network.",
-          duration: 3000,
-        });
+
+        // Single deduplicated toast with 10-second debounce
+        const now = Date.now();
+        if (now - lastOnlineToastRef.current > 10000) {
+          lastOnlineToastRef.current = now;
+          toast.success("Back Online", {
+            id: "screww-back-online-toast",
+            description: "Connected to SCREWW network.",
+            duration: 3000,
+          });
+        }
       }, 900);
     };
 
     const handleOfflineDetected = () => {
+      isOfflineRef.current = true;
       setIsOffline(true);
       setJustReconnected(false);
     };
@@ -215,10 +228,14 @@ export const MobileAppBridge: React.FC = () => {
     const checkInitialStatus = async () => {
       try {
         const status = await Network.getStatus();
-        setIsOffline(!status.connected);
+        const offline = !status.connected;
+        isOfflineRef.current = offline;
+        setIsOffline(offline);
       } catch {
         // Browser fallback
-        setIsOffline(!navigator.onLine);
+        const offline = !navigator.onLine;
+        isOfflineRef.current = offline;
+        setIsOffline(offline);
       }
     };
 
@@ -262,20 +279,43 @@ export const MobileAppBridge: React.FC = () => {
       }
 
       if (isConnected) {
-        setJustReconnected(true);
-        setTimeout(() => {
-          setIsOffline(false);
-          setJustReconnected(false);
-          setDismissedOfflineScreen(false);
-          try {
-            window.dispatchEvent(new Event("online"));
-            window.dispatchEvent(
-              new CustomEvent("screww:app-resume", { detail: { reconnected: true, timestamp: Date.now() } })
-            );
-          } catch {}
-          toast.success("Back Online", { description: "Connected to SCREWW network." });
-        }, 900);
+        const wasOffline = isOfflineRef.current || isOffline;
+        isOfflineRef.current = false;
+        if (wasOffline) {
+          setJustReconnected(true);
+          setTimeout(() => {
+            setIsOffline(false);
+            setJustReconnected(false);
+            setDismissedOfflineScreen(false);
+            try {
+              window.dispatchEvent(
+                new CustomEvent("screww:app-resume", { detail: { reconnected: true, timestamp: Date.now() } })
+              );
+            } catch {}
+            const now = Date.now();
+            if (now - lastOnlineToastRef.current > 10000) {
+              lastOnlineToastRef.current = now;
+              toast.success("Back Online", {
+                id: "screww-back-online-toast",
+                description: "Connected to SCREWW network.",
+                duration: 3000,
+              });
+            }
+          }, 900);
+        } else {
+          const now = Date.now();
+          if (now - lastOnlineToastRef.current > 10000) {
+            lastOnlineToastRef.current = now;
+            toast.success("Online", {
+              id: "screww-back-online-toast",
+              description: "Connected to SCREWW network.",
+              duration: 2500,
+            });
+          }
+        }
       } else {
+        isOfflineRef.current = true;
+        setIsOffline(true);
         toast.error("Still Offline", {
           description: "No active internet connection found. Please check Wi-Fi or mobile data.",
           duration: 3000,
@@ -301,7 +341,7 @@ export const MobileAppBridge: React.FC = () => {
     <>
       {/* Offline Banner Indicator (shown when full-screen is dismissed to browse saved bookmarks) */}
       {isOffline && dismissedOfflineScreen && (
-        <div className="fixed top-0 left-0 right-0 z-[99999] bg-amber-500 text-white text-xs font-semibold py-1.5 px-3 flex items-center justify-between shadow-md animate-in slide-in-from-top duration-200">
+        <div className="fixed top-0 left-0 right-0 z-[99999] bg-neutral-900 dark:bg-white text-white dark:text-neutral-900 text-xs font-semibold py-1.5 px-3 flex items-center justify-between shadow-md animate-in slide-in-from-top duration-200">
           <div className="flex items-center gap-2">
             <WifiOff className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">You are offline. Showing cached information.</span>
@@ -309,7 +349,7 @@ export const MobileAppBridge: React.FC = () => {
           <button
             type="button"
             onClick={() => setDismissedOfflineScreen(false)}
-            className="underline text-[11px] font-bold hover:text-amber-100 ml-2 shrink-0 cursor-pointer"
+            className="underline text-[11px] font-bold hover:opacity-80 ml-2 shrink-0 cursor-pointer"
           >
             Connection Status
           </button>
@@ -341,14 +381,14 @@ export const MobileAppBridge: React.FC = () => {
           <div className="flex flex-col items-center text-center max-w-sm px-4 my-auto">
             {justReconnected ? (
               <div className="relative mb-6">
-                <div className="w-24 h-24 rounded-full bg-emerald-50 dark:bg-emerald-950/40 border-2 border-emerald-400 dark:border-emerald-600 flex items-center justify-center text-emerald-500 shadow-lg shadow-emerald-500/10 animate-in zoom-in duration-300">
+                <div className="w-24 h-24 rounded-full bg-neutral-100 dark:bg-neutral-800 border-2 border-neutral-900 dark:border-white flex items-center justify-center text-neutral-900 dark:text-white shadow-lg animate-in zoom-in duration-300">
                   <CheckCircle2 className="w-12 h-12" />
                 </div>
               </div>
             ) : (
               <div className="relative mb-6">
-                <span className="animate-ping absolute inset-0 rounded-full bg-amber-400/20 dark:bg-amber-500/10 scale-125"></span>
-                <div className="relative w-24 h-24 rounded-full bg-amber-50 dark:bg-amber-950/40 border-2 border-amber-300 dark:border-amber-700/60 flex items-center justify-center text-amber-500 dark:text-amber-400 shadow-xl shadow-amber-500/10">
+                <span className="animate-ping absolute inset-0 rounded-full bg-neutral-900/15 dark:bg-white/20 scale-125"></span>
+                <div className="relative w-24 h-24 rounded-full bg-neutral-100 dark:bg-neutral-900 border-2 border-neutral-300 dark:border-neutral-700 flex items-center justify-center text-neutral-900 dark:text-neutral-100 shadow-xl">
                   <WifiOff className="w-12 h-12" />
                 </div>
               </div>
@@ -363,9 +403,9 @@ export const MobileAppBridge: React.FC = () => {
                   Connected to network. Resuming SCREWW...
                 </p>
                 <div className="flex items-center gap-1.5 mt-4">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-bounce [animation-delay:-0.3s]"></span>
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-bounce [animation-delay:-0.15s]"></span>
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-bounce"></span>
+                  <span className="w-2 h-2 rounded-full bg-neutral-900 dark:bg-white animate-bounce [animation-delay:-0.3s]"></span>
+                  <span className="w-2 h-2 rounded-full bg-neutral-900 dark:bg-white animate-bounce [animation-delay:-0.15s]"></span>
+                  <span className="w-2 h-2 rounded-full bg-neutral-900 dark:bg-white animate-bounce"></span>
                 </div>
               </>
             ) : (
@@ -378,10 +418,10 @@ export const MobileAppBridge: React.FC = () => {
                 </p>
 
                 {/* Live Auto-detecting Radar Pill */}
-                <div className="inline-flex items-center gap-2 mt-5 px-3.5 py-1.5 rounded-full bg-slate-100 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                <div className="inline-flex items-center gap-2 mt-5 px-3.5 py-1.5 rounded-full bg-neutral-100 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-xs font-semibold text-neutral-700 dark:text-neutral-300">
                   <span className="relative flex h-2 w-2">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-neutral-500 opacity-75"></span>
+                    <span className="relative inline-flex rounded-full h-2 w-2 bg-neutral-900 dark:bg-white"></span>
                   </span>
                   <span>Waiting for connection...</span>
                 </div>
