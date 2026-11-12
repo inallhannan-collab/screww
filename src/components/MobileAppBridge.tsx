@@ -153,35 +153,30 @@ export const MobileAppBridge: React.FC = () => {
         return;
       }
 
-      // Priority 3: Navigate back in history if not at the root home route ("/")
+      // Priority 3: Double-tap back button to exit when on root home route ("/") or entry gate ("/auth")
       const currentPath = location.pathname;
-      const isHome = currentPath === "/";
+      const isRootEntry = currentPath === "/" || currentPath === "/auth";
 
-      if (currentPath === "/auth") {
-        localStorage.setItem("screww_has_skipped_onboarding", "true");
-        navigate("/", { replace: true });
-        return;
-      }
-
-      if (!isHome) {
-        if (canGoBack) {
-          navigate(-1);
+      if (isRootEntry) {
+        const now = Date.now();
+        if (now - lastBackPressTime.current < 2000) {
+          CapacitorApp.exitApp();
         } else {
-          navigate("/", { replace: true });
+          lastBackPressTime.current = now;
+          toast("Press back again to exit SCREWW", {
+            duration: 2000,
+          });
         }
         return;
       }
 
-      // Priority 4: Double-tap back button to exit only when strictly on home route ("/")
-      const now = Date.now();
-      if (now - lastBackPressTime.current < 2000) {
-        CapacitorApp.exitApp();
+      // Priority 4: Navigate back in history for secondary routes
+      if (canGoBack) {
+        navigate(-1);
       } else {
-        lastBackPressTime.current = now;
-        toast("Press back again to exit SCREWW", {
-          duration: 2000,
-        });
+        navigate("/", { replace: true });
       }
+      return;
     });
 
     return () => {

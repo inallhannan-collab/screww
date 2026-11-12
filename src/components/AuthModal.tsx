@@ -494,7 +494,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         setErrorMsg(null);
                       }}
                       maxLength={10}
-                      autoFocus
                       required
                     />
                   </div>
@@ -827,7 +826,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       setErrorMsg(null);
                     }}
                     required
-                    autoFocus
                   />
                 </div>
               </div>

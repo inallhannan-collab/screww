@@ -354,17 +354,6 @@ const Auth = () => {
     }
   }, [user, role, loading, navigate, step, authEvent]);
 
-  // Handle guest skip action
-  const handleSkipToGuest = () => {
-    localStorage.setItem("screww_has_skipped_onboarding", "true");
-    const redirectParam = searchParams.get("redirect") || searchParams.get("returnUrl");
-    if (redirectParam && !redirectParam.includes("auth")) {
-      navigate(redirectParam, { replace: true });
-    } else {
-      navigate("/", { replace: true });
-    }
-  };
-
   // Step 1: Send SMS OTP to phone
   const handleSendPhoneOtp = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -926,18 +915,6 @@ const Auth = () => {
 
   return (
     <div className="min-h-screen bg-background flex relative">
-      {/* Top Right "Skip" Button for Guest Browsing (Available across all auth screens) */}
-      <div className="absolute top-4 right-4 sm:top-6 sm:right-8 z-30">
-        <button
-          type="button"
-          onClick={handleSkipToGuest}
-          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-semibold text-muted-foreground hover:text-foreground hover:bg-muted/70 transition-all border border-border/40 hover:border-border cursor-pointer shadow-2xs backdrop-blur-xs"
-        >
-          <span>Skip</span>
-          <ArrowRight className="h-3.5 w-3.5" />
-        </button>
-      </div>
-
       {/* Left branding panel – building photo from screww/5.png */}
       <div
         className="hidden lg:flex lg:w-[45%] relative overflow-hidden items-center justify-center p-10"
@@ -1029,23 +1006,30 @@ const Auth = () => {
 
           <AnimatePresence mode="wait">
             {/* ───────────────────────────────────────────────────────────── */}
-            {/* STEP 1: PHONE INPUT (ZOMATO-STYLE DEFAULT ONBOARDING SCREEN) */}
+            {/* STEP 1: PHONE INPUT (LOGO & PHONE NUMBER COLUMN, NO AUTOFOCUS) */}
             {/* ───────────────────────────────────────────────────────────── */}
             {step === "phone-input" && (
               <motion.div key="phone-input" {...fadeVariants} transition={{ duration: 0.2 }}>
                 <div className="text-center mb-6">
-                  <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
+                  <div className="flex justify-center mb-3">
+                    <img
+                      src="/screww-logo-original.png"
+                      alt="SCREWW Logo"
+                      className="h-16 w-auto object-contain"
+                    />
+                  </div>
+                  <h2 className="font-display text-2xl font-bold tracking-tight text-foreground">
                     India's Construction & Renovation Network
                   </h2>
-                  <p className="text-xs sm:text-sm text-muted-foreground mt-2 max-w-sm mx-auto leading-relaxed">
-                    Connect with verified contractors, compare estimates, post requirements & track your project.
+                  <p className="text-xs text-muted-foreground mt-1.5 max-w-sm mx-auto leading-relaxed">
+                    Enter your mobile number to sign up or log in.
                   </p>
                 </div>
 
                 <form onSubmit={handleSendPhoneOtp} className="space-y-4">
                   <div className="space-y-1.5">
                     <Label htmlFor="signupPhone" className="text-xs font-semibold text-foreground">
-                      Enter Mobile Number
+                      Mobile Number
                     </Label>
                     <div className="flex gap-2">
                       <div className="h-11 px-3 bg-muted/60 rounded-xl flex items-center justify-center gap-1.5 border border-input text-xs font-bold text-foreground shrink-0 select-none">
@@ -1060,12 +1044,11 @@ const Auth = () => {
                           inputMode="numeric"
                           maxLength={10}
                           placeholder="10-digit mobile number"
-                          className="pl-10 h-11 text-base font-medium rounded-xl focus-visible:ring-primary"
+                          className="pl-10 h-11 text-base font-medium rounded-xl focus-visible:ring-primary cursor-pointer"
                           value={signupPhone}
                           onChange={(e) => {
                             setSignupPhone(e.target.value.replace(/\D/g, "").slice(0, 10));
                           }}
-                          autoFocus
                           required
                         />
                       </div>
@@ -1129,8 +1112,15 @@ const Auth = () => {
             {/* ───────────────────────────────────────────────────────────── */}
             {step === "login" && (
               <motion.div key="login" {...fadeVariants} transition={{ duration: 0.2 }}>
-                <div className="mb-6">
-                  <h2 className="font-display text-2xl font-bold text-foreground">Welcome back</h2>
+                <div className="text-center mb-6">
+                  <div className="flex justify-center mb-3">
+                    <img
+                      src="/screww-logo-original.png"
+                      alt="SCREWW Logo"
+                      className="h-16 w-auto object-contain"
+                    />
+                  </div>
+                  <h2 className="font-display text-2xl font-bold tracking-tight text-foreground">Welcome back</h2>
                   <p className="text-muted-foreground mt-1 text-sm">
                     Sign in with your mobile number & password
                   </p>
@@ -1211,7 +1201,6 @@ const Auth = () => {
                             if (passwordError) setPasswordError(null);
                           }}
                           required
-                          autoFocus
                         />
                       </div>
                     </div>
@@ -1474,7 +1463,6 @@ const Auth = () => {
                         value={fullName}
                         onChange={(e) => setFullName(e.target.value)}
                         required
-                        autoFocus
                       />
                     </div>
                   </div>
@@ -1708,7 +1696,6 @@ const Auth = () => {
                             if (forgotPasswordError) setForgotPasswordError(null);
                           }}
                           required
-                          autoFocus
                         />
                       </div>
                     </div>
@@ -1770,7 +1757,6 @@ const Auth = () => {
                           if (pasted) setForgotPasswordOtp(pasted);
                         }}
                         required
-                        autoFocus
                       />
                     </div>
                   </div>
@@ -1835,7 +1821,6 @@ const Auth = () => {
                         onChange={(e) => setResetPasswordVal(e.target.value)}
                         autoComplete="new-password"
                         required
-                        autoFocus
                       />
                     </div>
                     <PasswordStrengthMeter password={resetPasswordVal} />

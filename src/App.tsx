@@ -105,52 +105,14 @@ class RootErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState
 }
 
 const RoutePreserver = () => {
-  const location = useLocation();
-  const navigate = useNavigate();
-  const hasRestoredRef = useRef(false);
-
-  // Restore active route on initial app mount (e.g. cold start, warm resume, or background process recreation)
+  // Fresh start on cold app launch: purge saved active route keys so reopening after RAM clear starts at Home
   useEffect(() => {
-    if (hasRestoredRef.current) return;
-    hasRestoredRef.current = true;
-
-    const isRoot = location.pathname === "/" && !location.search && !location.hash;
-    if (isRoot) {
-      try {
-        const savedRoute =
-          sessionStorage.getItem("screww_last_active_route") ||
-          localStorage.getItem("screww_last_active_route");
-
-        if (
-          savedRoute &&
-          savedRoute !== "/" &&
-          savedRoute.startsWith("/") &&
-          !savedRoute.includes("type=recovery") &&
-          !savedRoute.includes("mode=reset-password") &&
-          !savedRoute.includes("/delete-account")
-        ) {
-          navigate(savedRoute, { replace: true });
-        }
-      } catch {}
-    }
-  }, [location.pathname, location.search, location.hash, navigate]);
-
-  // Persist current route on every navigation
-  useEffect(() => {
-    const fullPath = location.pathname + location.search + location.hash;
-    if (
-      fullPath.includes("type=recovery") ||
-      fullPath.includes("mode=reset-password") ||
-      fullPath.includes("/delete-account")
-    ) {
-      return;
-    }
-
     try {
-      sessionStorage.setItem("screww_last_active_route", fullPath);
-      localStorage.setItem("screww_last_active_route", fullPath);
+      localStorage.removeItem("screww_last_active_route");
+      sessionStorage.removeItem("screww_last_active_route");
+      localStorage.removeItem("screww_has_skipped_onboarding");
     } catch {}
-  }, [location.pathname, location.search, location.hash]);
+  }, []);
 
   return null;
 };
@@ -272,7 +234,7 @@ const OnboardingRouteGuard = () => {
   return null;
 };
 
-const FirstTimeOnboardingGuard = () => {
+const AuthRequiredGuard = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { user, loading } = useAuth();
@@ -280,28 +242,13 @@ const FirstTimeOnboardingGuard = () => {
   useEffect(() => {
     if (loading || user) return;
 
-    // Check if user has already skipped or has a session/cached identity
-    const hasSkipped = localStorage.getItem("screww_has_skipped_onboarding") === "true";
+    // Fast check for cached authenticated identity
     const hasCachedUser = Boolean(
       localStorage.getItem("screww_custom_user") ||
       localStorage.getItem("screww_user_id") ||
       localStorage.getItem("screww_cached_role")
     );
-
-    if (hasSkipped || hasCachedUser) return;
-
-    // Do not redirect if opening deep link, shared post, or contractor profile
-    const query = location.search || "";
-    if (
-      query.includes("post=") ||
-      query.includes("returnUrl=") ||
-      query.includes("redirect=") ||
-      location.pathname.startsWith("/contractor/") ||
-      location.pathname.startsWith("/feed/") ||
-      location.pathname.startsWith("/post/")
-    ) {
-      return;
-    }
+    if (hasCachedUser) return;
 
     const publicAllowed = [
       "/auth",
@@ -315,12 +262,15 @@ const FirstTimeOnboardingGuard = () => {
       "/how-it-works",
     ];
 
-    if (publicAllowed.some((prefix) => location.pathname === prefix || location.pathname.startsWith(prefix))) {
-      return;
-    }
+    const isPublic = publicAllowed.some(
+      (prefix) => location.pathname === prefix || location.pathname.startsWith(prefix)
+    );
+    if (isPublic) return;
 
-    // Direct first-time cold install visitor at root to Zomato onboarding
-    if (location.pathname === "/") {
+    const targetUrl = location.pathname + location.search;
+    if (targetUrl !== "/") {
+      navigate(`/auth?redirect=${encodeURIComponent(targetUrl)}`, { replace: true });
+    } else {
       navigate("/auth", { replace: true });
     }
   }, [user, loading, location.pathname, location.search, navigate]);
@@ -378,7 +328,7 @@ const App = () => {
                 <PullToRefresh />
                 <AuthRecoveryRedirector />
                 <OnboardingRouteGuard />
-                <FirstTimeOnboardingGuard />
+                <AuthRequiredGuard />
                 <Suspense fallback={<PageLoadingFallback />}>
                   <Routes>
                     <Route path="/" element={<Index />} />
