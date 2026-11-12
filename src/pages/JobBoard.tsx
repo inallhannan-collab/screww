@@ -28,6 +28,7 @@ import SupportModal from "@/components/SupportModal";
 import ProjectBriefDetailModal from "@/components/ProjectBriefDetailModal";
 import { formatProjectBriefDescription, parseJobBrief, formatRelativeTime, getProjectVisibility } from "@/lib/projectBriefParser";
 import { createNotification } from "@/services/notificationService";
+import { compressImage } from "@/lib/utils";
 import { toSentenceCase, toTitleCase, autoCapitalizeFirstLetter } from "@/lib/textFormatters";
 import ContractorResponsesModal from "@/components/ContractorResponsesModal";
 import ListPagination from "@/components/ListPagination";
@@ -1715,19 +1716,35 @@ const JobBoard = () => {
         }
       }
 
-      // Upload any attached images to Supabase storage with automatic fallback
+      // Upload any attached images to Supabase storage with client-side compression & automatic fallback
       const uploadedImageUrls: string[] = [];
       if (uploadedFiles.length > 0) {
         for (const item of uploadedFiles) {
           let resolvedUrl: string | null = null;
           if (item.file) {
+            let fileToUpload: File | Blob = item.file;
+            let compressedBase64 = "";
+
+            // Client-side image compression to prevent heavy payload & database bloat
+            if (item.isImage && item.file.type.startsWith("image/")) {
+              try {
+                compressedBase64 = await compressImage(item.file, 1200, 800, 0.76);
+                if (compressedBase64) {
+                  const blobRes = await fetch(compressedBase64);
+                  fileToUpload = await blobRes.blob();
+                }
+              } catch (compErr) {
+                console.warn("Client image compression fallback:", compErr);
+              }
+            }
+
             try {
               const cleanName = item.name.replace(/[^a-zA-Z0-9.-]/g, "_");
               const storagePath = `briefs/${Date.now()}_${Math.random().toString(36).substring(2, 7)}_${cleanName}`;
 
               const { data: uploadData, error: uploadErr } = await supabase.storage
                 .from("contractor-uploads")
-                .upload(storagePath, item.file, { upsert: true });
+                .upload(storagePath, fileToUpload, { upsert: true });
 
               if (!uploadErr && uploadData?.path) {
                 const { data: urlData } = supabase.storage
@@ -1741,17 +1758,21 @@ const JobBoard = () => {
               console.warn("Storage upload error, using inline fallback:", storageErr);
             }
 
-            // Fallback: convert image to base64 DataURL so it is 100% guaranteed to be preserved and visible
+            // Fallback: use compressed base64 DataURL so it is 100% guaranteed to be preserved and lightweight
             if (!resolvedUrl && item.isImage) {
-              try {
-                resolvedUrl = await new Promise<string>((resolve, reject) => {
-                  const reader = new FileReader();
-                  reader.onload = () => resolve(reader.result as string);
-                  reader.onerror = reject;
-                  reader.readAsDataURL(item.file);
-                });
-              } catch (e) {
-                console.warn("Base64 conversion failed:", e);
+              if (compressedBase64) {
+                resolvedUrl = compressedBase64;
+              } else {
+                try {
+                  resolvedUrl = await new Promise<string>((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onload = () => resolve(reader.result as string);
+                    reader.onerror = reject;
+                    reader.readAsDataURL(item.file);
+                  });
+                } catch (e) {
+                  console.warn("Base64 conversion failed:", e);
+                }
               }
             }
           }
@@ -2246,7 +2267,7 @@ const JobBoard = () => {
     );
   }
 
-  if (!user) {
+  if (!user && activeTab === "my-projects") {
     return (
       <Layout>
         <div className="min-h-[70vh] flex items-center justify-center px-4 py-12">
@@ -2255,17 +2276,17 @@ const JobBoard = () => {
               <Lock className="w-8 h-8 text-neutral-800" />
             </div>
             <h2 className="text-xl sm:text-2xl font-bold text-neutral-900 mb-2">
-              Sign in to View Projects
+              Sign in to View Your Projects
             </h2>
             <p className="text-sm text-neutral-600 mb-6 leading-relaxed">
-              Browse verified construction projects, request competitive quotes, or post your own project requirements by joining the SCREWW network.
+              Track your submitted projects, manage contractor proposals, and review quotes by signing into your SCREWW account.
             </p>
             <div className="flex flex-col sm:flex-row gap-3 justify-center">
               <Button
                 onClick={() =>
                   openAuthModal({
                     initialMode: "signup",
-                    title: "Join SCREWW to View Projects",
+                    title: "Sign in to View Your Projects",
                     description: "Sign in or create an account to post construction projects, track ongoing requests, and view contractor bids.",
                     roleHint: "homeowner",
                     onSuccess: () => {
@@ -2274,16 +2295,16 @@ const JobBoard = () => {
                     },
                   })
                 }
-                className="bg-black hover:bg-neutral-800 text-white font-semibold py-2.5 px-6 rounded-xl shadow-xs"
+                className="bg-black hover:bg-neutral-800 text-white font-semibold py-2.5 px-6 rounded-xl shadow-xs cursor-pointer"
               >
                 Sign In / Join SCREWW
               </Button>
               <Button
                 variant="outline"
-                onClick={() => navigate("/")}
-                className="border-neutral-300 text-neutral-700 hover:bg-neutral-50 rounded-xl"
+                onClick={() => setActiveTab("browse")}
+                className="border-neutral-300 text-neutral-700 hover:bg-neutral-50 rounded-xl cursor-pointer"
               >
-                Return to Home
+                Browse Projects
               </Button>
             </div>
           </div>

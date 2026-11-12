@@ -412,7 +412,7 @@ const FeedPostCard: React.FC<{
   isSaved?: boolean;
   onToggleSave?: (post: FeedPost) => void;
 }> = ({ post, onOpenLightbox, onUpdatePost, isSaved, onToggleSave }) => {
-  const { user } = useAuth();
+  const { user, openAuthModal } = useAuth();
   const cardRef = useRef<HTMLElement>(null);
   const [isInViewport, setIsInViewport] = useState(false);
 
@@ -474,6 +474,16 @@ const FeedPostCard: React.FC<{
     e.preventDefault();
     e.stopPropagation();
 
+    if (!user) {
+      openAuthModal({
+        initialMode: "signup",
+        title: "Join SCREWW to Save Posts",
+        description: "Sign in or create an account to bookmark posts and contractors to your profile.",
+        roleHint: "homeowner",
+      });
+      return;
+    }
+
     if (onToggleSave) {
       onToggleSave(post);
     } else {
@@ -504,6 +514,16 @@ const FeedPostCard: React.FC<{
   const handleToggleLike = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+
+    if (!user) {
+      openAuthModal({
+        initialMode: "signup",
+        title: "Join SCREWW to Like Posts",
+        description: "Sign in or create an account to like contractor projects and save them to your profile.",
+        roleHint: "homeowner",
+      });
+      return;
+    }
 
     const nextLiked = !liked;
     setLiked(nextLiked);
@@ -610,6 +630,15 @@ const FeedPostCard: React.FC<{
 
   const handleAddComment = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!user) {
+      openAuthModal({
+        initialMode: "signup",
+        title: "Join SCREWW to Comment",
+        description: "Sign in or create an account to leave a comment on this project.",
+        roleHint: "homeowner",
+      });
+      return;
+    }
     if (!newCommentText.trim()) return;
 
     const author =
@@ -761,7 +790,6 @@ const FeedPostCard: React.FC<{
                 playsInline
                 preload="metadata"
                 className="w-full h-full object-contain bg-black"
-                onDoubleClick={handleMediaDoubleClick}
               />
             ) : (
               <div className="w-full h-full bg-neutral-950 flex flex-col items-center justify-center text-neutral-400 gap-2">
@@ -1097,6 +1125,15 @@ const Feed = () => {
   }, [user?.id]);
 
   const handleToggleSavePost = (postToSave: FeedPost) => {
+    if (!user) {
+      openAuthModal({
+        initialMode: "signup",
+        title: "Join SCREWW to Save Posts",
+        description: "Sign in or create an account to bookmark posts and contractors to your profile.",
+        roleHint: "homeowner",
+      });
+      return;
+    }
     const isNowSaved = toggleSavePost(postToSave, user?.id);
     setSavedPostIds((prev) => {
       const next = new Set(prev);
@@ -1126,10 +1163,6 @@ const Feed = () => {
 
   // Fetch only REAL contractor posts from Supabase and verified localStorage posts
   const loadRealPosts = useCallback(async (isSilent = false, isRefresh = false) => {
-    if (!user) {
-      setIsLoading(false);
-      return;
-    }
     if (isRefresh) {
       setIsLoading(true);
       refreshCycleRef.current += 1;
@@ -1909,9 +1942,9 @@ const Feed = () => {
     };
   }, [loadRealPosts, searchParams, routePostId, navigate, setSearchParams]);
 
-  // Prompt authentication modal when an unauthenticated visitor enters /feed directly
+  // Prompt authentication modal when an unauthenticated visitor enters /feed directly (skip if viewing a shared post link)
   useEffect(() => {
-    if (!loading && !user) {
+    if (!loading && !user && !targetPostId) {
       openAuthModal({
         initialMode: "signup",
         title: "Join SCREWW to View Feed",
@@ -1922,7 +1955,7 @@ const Feed = () => {
         },
       });
     }
-  }, [loading, user, loadRealPosts]);
+  }, [loading, user, targetPostId, loadRealPosts]);
 
   const openLightbox = (images: FeedMediaItem[], index: number) => {
     setLightboxState({
@@ -2024,7 +2057,7 @@ const Feed = () => {
     );
   }
 
-  if (!user) {
+  if (!user && !targetPostId) {
     return (
       <Layout hideFooter={true}>
         <div className="container max-w-xl mx-auto px-4 py-16 sm:py-24 flex flex-col items-center justify-center min-h-[75vh]">

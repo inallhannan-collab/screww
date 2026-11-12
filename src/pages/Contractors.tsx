@@ -595,53 +595,7 @@ const Contractors = () => {
     );
   }
 
-  if (!user) {
-    return (
-      <Layout>
-        <div className="container max-w-xl mx-auto px-4 py-16 sm:py-24 flex flex-col items-center justify-center">
-          <div className="w-full bg-white rounded-2xl border border-gray-200 p-8 sm:p-10 text-center shadow-xs">
-            <div className="w-16 h-16 rounded-2xl bg-black text-white flex items-center justify-center mx-auto mb-5 shadow-xs">
-              <Lock className="w-7 h-7 text-white" />
-            </div>
-            <h1 className="font-display text-2xl font-bold text-gray-950 mb-2">
-              Sign in to View Contractors
-            </h1>
-            <p className="text-sm text-gray-600 mb-8 max-w-md mx-auto leading-relaxed">
-              Explore verified contractors, check portfolios, compare pricing, and send direct project quotes on SCREWW.
-            </p>
-            <div className="flex flex-col sm:flex-row gap-3 justify-center">
-              <Button
-                type="button"
-                onClick={() => {
-                  openAuthModal({
-                    initialMode: "signup",
-                    title: "Join SCREWW to Explore Contractors",
-                    description: "Sign in or create an account to view verified contractors, compare rates, and request quotes.",
-                    roleHint: "homeowner",
-                    onSuccess: () => {
-                      queryClient.invalidateQueries({ queryKey: ["contractors-list"] });
-                    },
-                  });
-                }}
-                className="bg-black hover:bg-neutral-800 text-white font-bold h-11 px-6 rounded-xl shadow-xs"
-              >
-                Sign In / Join SCREWW
-              </Button>
-              <Link to="/">
-                <Button
-                  variant="outline"
-                  type="button"
-                  className="w-full sm:w-auto border-gray-300 font-semibold h-11 px-6 rounded-xl"
-                >
-                  Return to Home
-                </Button>
-              </Link>
-            </div>
-          </div>
-        </div>
-      </Layout>
-    );
-  }
+
 
   return (
     <Layout>

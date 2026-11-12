@@ -727,12 +727,15 @@ const Navbar = () => {
                       return;
                     }
                     const currentIdx = getCurrentTabIndex();
-                    // If tapping the already-active tab, reload the current page
-                    // (same behaviour as native iOS/Android apps)
+                    // If tapping the already-active tab, smoothly scroll to top
+                    // and refresh active feed if on feed (standard native app behaviour)
                     if (active || idx === currentIdx) {
                       e.preventDefault();
                       e.stopPropagation();
-                      window.location.reload();
+                      window.scrollTo({ top: 0, behavior: "smooth" });
+                      if (link.to === "/feed" || location.pathname === "/feed") {
+                        window.dispatchEvent(new CustomEvent("screww_refresh_feed"));
+                      }
                       return;
                     }
                     if (link.to === "/feed" && location.pathname === "/feed") {

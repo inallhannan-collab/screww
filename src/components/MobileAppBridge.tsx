@@ -153,16 +153,20 @@ export const MobileAppBridge: React.FC = () => {
         return;
       }
 
-      // Priority 3: Navigate back in history if not at the root route
+      // Priority 3: Navigate back in history if not at the root home route ("/")
       const currentPath = location.pathname;
-      const isRootRoute = currentPath === "/" || currentPath === "/feed" || currentPath === "/contractors";
+      const isHome = currentPath === "/";
 
-      if (canGoBack && !isRootRoute) {
-        navigate(-1);
+      if (!isHome) {
+        if (canGoBack) {
+          navigate(-1);
+        } else {
+          navigate("/", { replace: true });
+        }
         return;
       }
 
-      // Priority 4: Double-tap back button to exit on top-level routes
+      // Priority 4: Double-tap back button to exit only when strictly on home route ("/")
       const now = Date.now();
       if (now - lastBackPressTime.current < 2000) {
         CapacitorApp.exitApp();

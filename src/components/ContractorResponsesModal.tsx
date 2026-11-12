@@ -10,6 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import ScrewwIcon from "@/components/ScrewwIcon";
+import { openWhatsAppChat } from "@/lib/whatsappUtils";
 import {
   ShieldCheck,
   MapPin,
@@ -849,18 +850,21 @@ export default function ContractorResponsesModal({
                                 <Phone className="h-3 w-3 text-neutral-800" />
                                 Call
                               </a>
-                              <a
-                                href={`https://wa.me/91${phoneNum}?text=${encodeURIComponent(
-                                  `Hi ${contractor.name}, I received your interest on my project "${project.title}" on Screww. Let's negotiate and discuss the quote.`
-                                )}`}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 text-xs font-bold text-neutral-900 hover:text-black border border-neutral-300 bg-neutral-100 hover:bg-neutral-200 px-2.5 py-1.5 rounded-md shadow-2xs transition-colors"
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  openWhatsAppChat(
+                                    phoneNum,
+                                    `Hi ${contractor.name}, I received your interest on my project "${project.title}" on Screww. Let's negotiate and discuss the quote.`
+                                  );
+                                }}
+                                className="inline-flex items-center gap-1 text-xs font-bold text-neutral-900 hover:text-black border border-neutral-300 bg-neutral-100 hover:bg-neutral-200 px-2.5 py-1.5 rounded-md shadow-2xs transition-colors cursor-pointer"
                                 title="Chat on WhatsApp"
                               >
                                 <MessageCircle className="h-3 w-3 text-neutral-800" />
                                 WhatsApp
-                              </a>
+                              </button>
                             </>
                           )}
                         </div>

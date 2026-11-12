@@ -51,7 +51,7 @@ import { getDefaultTradeBanner, getDefaultTradeBio, normalizeCategoryToEnum } fr
 import { isGenericContractorName, sanitizeContractorName } from "@/lib/contractorUtils";
 import { isContractorSaved, toggleSaveContractor, SAVED_CONTRACTORS_UPDATED_EVENT } from "@/services/savedContractorsService";
 
-const REVIEWS_PER_PAGE = 2;
+const REVIEWS_PER_PAGE = 6;
 
 const isGenericName = isGenericContractorName;
 

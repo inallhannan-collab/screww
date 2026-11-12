@@ -37,6 +37,7 @@ import CityAutocomplete from "@/components/CityAutocomplete";
 import SupportModal from "@/components/SupportModal";
 import { validatePasswordStrength } from "@/pages/Auth";
 import { compressImage } from "@/lib/utils";
+import { openWhatsAppChat } from "@/lib/whatsappUtils";
 import { isGenericContractorName, sanitizeContractorName } from "@/lib/contractorUtils";
 import { sendOtp, verifyOtp } from "@/services/otpService";
 import { getDefaultTradeBanner, getDefaultTradeBio, normalizeCategoryToEnum } from "@/lib/tradeBanners";
@@ -3024,18 +3025,18 @@ const ContractorDashboard = () => {
                             </a>
                           </Button>
                           <Button
-                            asChild
                             size="sm"
                             variant="outline"
-                            className="h-9 px-3.5 rounded-xl border-gray-200 hover:bg-gray-100 text-gray-800 font-semibold text-xs flex-1 sm:flex-initial"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              openWhatsAppChat(
+                                details.clientPhone,
+                                `Hello ${details.customerName}, I am contacting you regarding your project "${details.cleanTitle}" on Screww.`
+                              );
+                            }}
+                            className="h-9 px-3.5 rounded-xl border-gray-200 hover:bg-gray-100 text-gray-800 font-semibold text-xs flex-1 sm:flex-initial cursor-pointer"
                           >
-                            <a
-                              href={`https://wa.me/91${details.clientPhone}?text=${encodeURIComponent(`Hello ${details.customerName}, I am contacting you regarding your project "${details.cleanTitle}" on Screww.`)}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                            >
-                              <MessageSquare className="w-3.5 h-3.5 mr-1.5 text-gray-700" /> WhatsApp
-                            </a>
+                            <MessageSquare className="w-3.5 h-3.5 mr-1.5 text-gray-700" /> WhatsApp
                           </Button>
                         </div>
                       )}
@@ -3270,18 +3271,18 @@ const ContractorDashboard = () => {
                             </a>
                           </Button>
                           <Button
-                            asChild
                             size="sm"
                             variant="outline"
-                            className="h-9 px-3.5 rounded-xl border-gray-200 hover:bg-gray-100 text-gray-800 font-semibold text-xs flex-1 sm:flex-initial"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              openWhatsAppChat(
+                                details.clientPhone,
+                                `Hello ${details.customerName}, I am contacting you regarding active project "${details.cleanTitle}".`
+                              );
+                            }}
+                            className="h-9 px-3.5 rounded-xl border-gray-200 hover:bg-gray-100 text-gray-800 font-semibold text-xs flex-1 sm:flex-initial cursor-pointer"
                           >
-                            <a
-                              href={`https://wa.me/91${details.clientPhone}?text=${encodeURIComponent(`Hello ${details.customerName}, I am contacting you regarding active project "${details.cleanTitle}".`)}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                            >
-                              <MessageSquare className="w-3.5 h-3.5 mr-1.5 text-gray-700" /> WhatsApp
-                            </a>
+                            <MessageSquare className="w-3.5 h-3.5 mr-1.5 text-gray-700" /> WhatsApp
                           </Button>
                         </div>
                       )}

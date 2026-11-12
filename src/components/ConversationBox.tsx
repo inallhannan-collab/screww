@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { createNotification } from "@/services/notificationService";
+import { openWhatsAppChat } from "@/lib/whatsappUtils";
 
 export interface ChatMessage {
   id: string;
@@ -465,18 +466,21 @@ export default function ConversationBox({
                   <Phone className="h-3 w-3 text-neutral-800" />
                   Call
                 </a>
-                <a
-                  href={`https://wa.me/91${cleanPhone}?text=${encodeURIComponent(
-                    `Hi ${cleanContractorName}, discussing project "${projectTitle}" on Screww.`
-                  )}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-[11px] font-bold text-neutral-900 hover:text-black bg-neutral-100 hover:bg-neutral-200 border border-neutral-300 px-2 py-1 rounded-md transition-colors"
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    openWhatsAppChat(
+                      cleanPhone,
+                      `Hi ${cleanContractorName}, discussing project "${projectTitle}" on Screww.`
+                    );
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] font-bold text-neutral-900 hover:text-black bg-neutral-100 hover:bg-neutral-200 border border-neutral-300 px-2 py-1 rounded-md transition-colors cursor-pointer"
                   title="WhatsApp"
                 >
                   <MessageCircle className="h-3 w-3 text-neutral-800" />
                   WhatsApp
-                </a>
+                </button>
               </div>
             )}
 

@@ -7,6 +7,7 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { openWhatsAppChat } from "@/lib/whatsappUtils";
 import {
   FileText,
   MapPin,
@@ -415,18 +416,15 @@ export const ProjectBriefDetailModal: React.FC<ProjectBriefDetailModalProps> = (
                     </a>
                   </Button>
                   <Button
-                    asChild
                     size="sm"
                     variant="outline"
-                    className="border-neutral-300 hover:bg-neutral-100 text-neutral-900 font-bold text-sm h-10 px-4 flex-1 sm:flex-initial rounded-xl"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      openWhatsAppChat(cleanPhone, decodeURIComponent(whatsappMessage));
+                    }}
+                    className="border-neutral-300 hover:bg-neutral-100 text-neutral-900 font-bold text-sm h-10 px-4 flex-1 sm:flex-initial rounded-xl cursor-pointer"
                   >
-                    <a
-                      href={`https://wa.me/91${cleanPhone}?text=${whatsappMessage}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      <MessageSquare className="h-4 w-4 mr-1.5 text-neutral-800" /> WhatsApp
-                    </a>
+                    <MessageSquare className="h-4 w-4 mr-1.5 text-neutral-800" /> WhatsApp
                   </Button>
                 </div>
               )}
