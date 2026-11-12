@@ -83,6 +83,38 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     return () => clearInterval(interval);
   }, [view, otpTimer]);
 
+  // WebOTP API: Auto-fill SMS verification code on Android / Chrome devices
+  useEffect(() => {
+    if (!isOpen || view !== "signup-otp" || signupMethod !== "phone") return;
+    if (typeof window === "undefined" || !("OTPCredential" in window)) return;
+
+    const ac = new AbortController();
+    (navigator.credentials as any)
+      ?.get({
+        otp: { transport: ["sms"] },
+        signal: ac.signal,
+      })
+      .then((content: any) => {
+        if (content?.code) {
+          const raw = String(content.code).replace(/\D/g, "").slice(0, 6);
+          if (raw.length === 6) {
+            setEnteredOtp(raw.split(""));
+            setErrorMsg(null);
+            document.getElementById("modal-signup-otp-5")?.focus();
+          }
+        }
+      })
+      .catch(() => {
+        // Silently ignore if WebOTP is dismissed or unsupported
+      });
+
+    return () => {
+      try {
+        ac.abort();
+      } catch {}
+    };
+  }, [isOpen, view, signupMethod]);
+
   // Prevent page behind from scrolling while popup is open
   useEffect(() => {
     if (isOpen) {
@@ -758,17 +790,62 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
               <div className="space-y-2">
                 <Label className="block text-xs font-semibold text-center text-gray-700">Enter 6-Digit Code</Label>
-                <div className="flex justify-between gap-1.5 max-w-[280px] mx-auto py-1">
+                <div 
+                  className="flex justify-between gap-1.5 max-w-[280px] mx-auto py-1"
+                  onPaste={(e) => {
+                    e.preventDefault();
+                    const pasted = e.clipboardData.getData("text").replace(/\D/g, "").slice(0, 6);
+                    if (pasted) {
+                      const nextOtp = ["", "", "", "", "", ""];
+                      for (let i = 0; i < pasted.length; i++) {
+                        nextOtp[i] = pasted[i];
+                      }
+                      setEnteredOtp(nextOtp);
+                      setErrorMsg(null);
+                      const nextIdx = Math.min(pasted.length, 5);
+                      document.getElementById(`modal-signup-otp-${nextIdx}`)?.focus();
+                    }
+                  }}
+                >
                   {enteredOtp.map((digit, idx) => (
                     <input
                       key={idx}
                       id={`modal-signup-otp-${idx}`}
                       type="text"
-                      maxLength={1}
+                      inputMode="numeric"
+                      autoComplete={idx === 0 ? "one-time-code" : "off"}
                       pattern="\d*"
                       value={digit}
+                      onPaste={(e) => {
+                        e.preventDefault();
+                        const pasted = e.clipboardData.getData("text").replace(/\D/g, "").slice(0, 6);
+                        if (pasted) {
+                          const nextOtp = [...enteredOtp];
+                          for (let i = 0; i < pasted.length; i++) {
+                            if (idx + i < 6) nextOtp[idx + i] = pasted[i];
+                          }
+                          setEnteredOtp(nextOtp);
+                          setErrorMsg(null);
+                          const nextIdx = Math.min(idx + pasted.length, 5);
+                          document.getElementById(`modal-signup-otp-${nextIdx}`)?.focus();
+                        }
+                      }}
                       onChange={(e) => {
                         const val = e.target.value.replace(/\D/g, "");
+                        if (val.length > 1) {
+                          // Multi-digit keyboard autofill or paste
+                          const digits = val.slice(0, 6).split("");
+                          const nextOtp = [...enteredOtp];
+                          digits.forEach((d, i) => {
+                            if (idx + i < 6) nextOtp[idx + i] = d;
+                          });
+                          setEnteredOtp(nextOtp);
+                          setErrorMsg(null);
+                          const nextIdx = Math.min(idx + digits.length, 5);
+                          document.getElementById(`modal-signup-otp-${nextIdx}`)?.focus();
+                          return;
+                        }
+
                         const nextOtp = [...enteredOtp];
                         nextOtp[idx] = val;
                         setEnteredOtp(nextOtp);

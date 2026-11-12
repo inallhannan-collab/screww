@@ -135,6 +135,68 @@ const Auth = () => {
     return () => clearInterval(timer);
   }, [step, otpTimer]);
 
+  // WebOTP API: Auto-fill SMS verification code on Android / Chrome devices
+  useEffect(() => {
+    if (step !== "otp-verify" || signupMethod !== "phone") return;
+    if (typeof window === "undefined" || !("OTPCredential" in window)) return;
+
+    const ac = new AbortController();
+    (navigator.credentials as any)
+      ?.get({
+        otp: { transport: ["sms"] },
+        signal: ac.signal,
+      })
+      .then((content: any) => {
+        if (content?.code) {
+          const raw = String(content.code).replace(/\D/g, "").slice(0, 6);
+          if (raw.length === 6) {
+            setEnteredOtp(raw.split(""));
+            setOtpError("");
+            document.getElementById("otp-input-5")?.focus();
+          }
+        }
+      })
+      .catch(() => {
+        // Silently ignore if WebOTP is dismissed or unsupported
+      });
+
+    return () => {
+      try {
+        ac.abort();
+      } catch {}
+    };
+  }, [step, signupMethod]);
+
+  // WebOTP API for Forgot Password SMS OTP
+  useEffect(() => {
+    if (step !== "forgot-password-otp" || forgotPasswordMethod !== "phone") return;
+    if (typeof window === "undefined" || !("OTPCredential" in window)) return;
+
+    const ac = new AbortController();
+    (navigator.credentials as any)
+      ?.get({
+        otp: { transport: ["sms"] },
+        signal: ac.signal,
+      })
+      .then((content: any) => {
+        if (content?.code) {
+          const raw = String(content.code).replace(/\D/g, "").slice(0, 6);
+          if (raw) {
+            setForgotPasswordOtp(raw);
+          }
+        }
+      })
+      .catch(() => {
+        // Silently ignore
+      });
+
+    return () => {
+      try {
+        ac.abort();
+      } catch {}
+    };
+  }, [step, forgotPasswordMethod]);
+
 
   useEffect(() => {
     let timer: NodeJS.Timeout;
@@ -1464,20 +1526,66 @@ const Auth = () => {
                 <form onSubmit={handleVerifyOtp} className="space-y-6">
                   <div className="space-y-2">
                     <Label className="text-center block text-sm font-semibold">Enter 6-Digit Code</Label>
-                    <div className="flex justify-between gap-2 max-w-xs mx-auto my-4">
+                    <div 
+                      className="flex justify-between gap-2 max-w-xs mx-auto my-4"
+                      onPaste={(e) => {
+                        e.preventDefault();
+                        const pasted = e.clipboardData.getData("text").replace(/\D/g, "").slice(0, 6);
+                        if (pasted) {
+                          const newOtp = ["", "", "", "", "", ""];
+                          for (let i = 0; i < pasted.length; i++) {
+                            newOtp[i] = pasted[i];
+                          }
+                          setEnteredOtp(newOtp);
+                          setOtpError("");
+                          const nextIdx = Math.min(pasted.length, 5);
+                          document.getElementById(`otp-input-${nextIdx}`)?.focus();
+                        }
+                      }}
+                    >
                       {enteredOtp.map((digit, idx) => (
                         <input
                           key={idx}
                           id={`otp-input-${idx}`}
                           type="text"
-                          maxLength={1}
+                          inputMode="numeric"
+                          autoComplete={idx === 0 ? "one-time-code" : "off"}
                           pattern="\d*"
                           value={digit}
+                          onPaste={(e) => {
+                            e.preventDefault();
+                            const pasted = e.clipboardData.getData("text").replace(/\D/g, "").slice(0, 6);
+                            if (pasted) {
+                              const newOtp = [...enteredOtp];
+                              for (let i = 0; i < pasted.length; i++) {
+                                if (idx + i < 6) newOtp[idx + i] = pasted[i];
+                              }
+                              setEnteredOtp(newOtp);
+                              setOtpError("");
+                              const nextIdx = Math.min(idx + pasted.length, 5);
+                              document.getElementById(`otp-input-${nextIdx}`)?.focus();
+                            }
+                          }}
                           onChange={(e) => {
                             const val = e.target.value.replace(/\D/g, "");
+                            if (val.length > 1) {
+                              // Handles multi-digit keyboard autofill or paste
+                              const digits = val.slice(0, 6).split("");
+                              const newOtp = [...enteredOtp];
+                              digits.forEach((d, i) => {
+                                if (idx + i < 6) newOtp[idx + i] = d;
+                              });
+                              setEnteredOtp(newOtp);
+                              setOtpError("");
+                              const nextIdx = Math.min(idx + digits.length, 5);
+                              document.getElementById(`otp-input-${nextIdx}`)?.focus();
+                              return;
+                            }
+
                             const newOtp = [...enteredOtp];
                             newOtp[idx] = val;
                             setEnteredOtp(newOtp);
+                            setOtpError("");
                             
                             // Auto-focus next input
                             if (val && idx < 5) {
@@ -1839,11 +1947,18 @@ const Auth = () => {
                       <Input
                         id="forgotPasswordOtp"
                         type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
                         maxLength={6}
                         placeholder="123456"
                         className="pl-10 tracking-widest text-center font-bold text-lg"
                         value={forgotPasswordOtp}
                         onChange={(e) => setForgotPasswordOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                        onPaste={(e) => {
+                          e.preventDefault();
+                          const pasted = e.clipboardData.getData("text").replace(/\D/g, "").slice(0, 6);
+                          if (pasted) setForgotPasswordOtp(pasted);
+                        }}
                         required
                         autoFocus
                       />
