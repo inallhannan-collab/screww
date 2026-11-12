@@ -272,6 +272,62 @@ const OnboardingRouteGuard = () => {
   return null;
 };
 
+const FirstTimeOnboardingGuard = () => {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { user, loading } = useAuth();
+
+  useEffect(() => {
+    if (loading || user) return;
+
+    // Check if user has already skipped or has a session/cached identity
+    const hasSkipped = localStorage.getItem("screww_has_skipped_onboarding") === "true";
+    const hasCachedUser = Boolean(
+      localStorage.getItem("screww_custom_user") ||
+      localStorage.getItem("screww_user_id") ||
+      localStorage.getItem("screww_cached_role")
+    );
+
+    if (hasSkipped || hasCachedUser) return;
+
+    // Do not redirect if opening deep link, shared post, or contractor profile
+    const query = location.search || "";
+    if (
+      query.includes("post=") ||
+      query.includes("returnUrl=") ||
+      query.includes("redirect=") ||
+      location.pathname.startsWith("/contractor/") ||
+      location.pathname.startsWith("/feed/") ||
+      location.pathname.startsWith("/post/")
+    ) {
+      return;
+    }
+
+    const publicAllowed = [
+      "/auth",
+      "/terms",
+      "/privacy",
+      "/delete-account",
+      "/account-deletion",
+      "/csae-standards",
+      "/child-safety",
+      "/csae",
+      "/how-it-works",
+    ];
+
+    if (publicAllowed.some((prefix) => location.pathname === prefix || location.pathname.startsWith(prefix))) {
+      return;
+    }
+
+    // Direct first-time cold install visitor at root to Zomato onboarding
+    if (location.pathname === "/") {
+      navigate("/auth", { replace: true });
+    }
+  }, [user, loading, location.pathname, location.search, navigate]);
+
+  return null;
+};
+
 const App = () => {
   useEffect(() => {
     // Purge legacy shared and contaminated cache keys
@@ -322,6 +378,7 @@ const App = () => {
                 <PullToRefresh />
                 <AuthRecoveryRedirector />
                 <OnboardingRouteGuard />
+                <FirstTimeOnboardingGuard />
                 <Suspense fallback={<PageLoadingFallback />}>
                   <Routes>
                     <Route path="/" element={<Index />} />
