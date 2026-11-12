@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">SCREWW</string>
-    <string name="title_activity_main">SCREWW</string>
+    <string name="app_name">Screww</string>
+    <string name="title_activity_main">Screww</string>
     <string name="package_name">in.screww.app</string>
     <string name="custom_url_scheme">in.screww.app</string>
 </resources>
