@@ -1514,8 +1514,8 @@ const Auth = () => {
                         </SelectTrigger>
                         <SelectContent className="max-h-56">
                           {trades.map((trade) => (
-                            <SelectItem key={trade.id} value={trade.name}>
-                              {trade.name}
+                            <SelectItem key={trade} value={trade}>
+                              {trade}
                             </SelectItem>
                           ))}
                         </SelectContent>
