@@ -28,6 +28,11 @@ export default defineConfig(({ mode }) => {
         overlay: false,
       },
       proxy: {
+        "/api/send-sms-otp": {
+          target: "https://screww.in",
+          changeOrigin: true,
+          secure: true,
+        },
         "/api/fast2sms": {
           target: "https://www.fast2sms.com",
           changeOrigin: true,
