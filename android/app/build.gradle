@@ -1,5 +1,11 @@
 apply plugin: 'com.android.application'
 
+def keyPropsFile = rootProject.file("key.properties")
+def keyProps = new Properties()
+if (keyPropsFile.exists()) {
+    keyProps.load(new FileInputStream(keyPropsFile))
+}
+
 android {
     namespace = "in.screww.app"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -22,10 +28,10 @@ android {
     }
     signingConfigs {
         release {
-            storeFile file('screww-release-key.jks')
-            storePassword 'ScrewwRelease@2026'
-            keyAlias 'screww-key'
-            keyPassword 'ScrewwRelease@2026'
+            storeFile file(keyProps.getProperty("storeFile", "screww-release-key.jks"))
+            storePassword keyProps.getProperty("storePassword", System.getenv("SCREWW_STORE_PASSWORD") ?: "ScrewwRelease@2026")
+            keyAlias keyProps.getProperty("keyAlias", System.getenv("SCREWW_KEY_ALIAS") ?: "screww-key")
+            keyPassword keyProps.getProperty("keyPassword", System.getenv("SCREWW_KEY_PASSWORD") ?: "ScrewwRelease@2026")
         }
     }
     buildTypes {

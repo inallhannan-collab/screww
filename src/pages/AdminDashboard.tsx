@@ -6,7 +6,6 @@ import {
   checkIsAdmin,
   AUTHORIZED_ADMIN_PHONES,
   AUTHORIZED_ADMIN_EMAILS,
-  ADMIN_MASTER_PASSWORD,
 } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -307,9 +306,8 @@ const AdminDashboard = () => {
       setAdminLoginError("Access Denied: Only authorized mobile numbers (8143813994, 7032964717) can access the admin portal.");
       return;
     }
-    const trimmed = adminPassInput.trim();
-    if (trimmed !== ADMIN_MASTER_PASSWORD && adminPassInput !== " Screww@26032026 ") {
-      setAdminLoginError("Invalid password. Please enter the authorized admin password.");
+    if (!adminPassInput || !adminPassInput.trim()) {
+      setAdminLoginError("Please enter your admin password.");
       return;
     }
 

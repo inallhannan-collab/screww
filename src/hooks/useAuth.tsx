@@ -8,7 +8,6 @@ export type UserRole = "homeowner" | "contractor" | "admin" | "supplier" | null;
 
 // Only these 2 mobile numbers are authorized for admin portal access
 export const AUTHORIZED_ADMIN_PHONES = ["8143813994", "7032964717"];
-export const ADMIN_MASTER_PASSWORD = "Screww@26032026";
 export const AUTHORIZED_ADMIN_EMAILS = [
   "8143813994@screww.in",
   "7032964717@screww.in",
@@ -363,68 +362,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
       const cleanDigits = email.replace(/\D/g, "").slice(-10);
       const cleanEmail = email.trim().toLowerCase();
-      const isTargetAdmin =
-        AUTHORIZED_ADMIN_PHONES.includes(cleanDigits) ||
-        AUTHORIZED_ADMIN_EMAILS.includes(cleanEmail) ||
-        AUTHORIZED_ADMIN_PHONES.some((p) => cleanEmail.startsWith(`${p}@`));
+      const targetAuthEmail = email.includes("@")
+        ? cleanEmail
+        : `${cleanDigits}@screww.in`;
 
-      const trimmedPass = (password || "").trim();
-      const isMatchingAdminPass = isTargetAdmin && (trimmedPass === ADMIN_MASTER_PASSWORD || password === " Screww@26032026 ");
-
-      if (isTargetAdmin) {
-        if (isMatchingAdminPass) {
-          const adminPhone = AUTHORIZED_ADMIN_PHONES.includes(cleanDigits)
-            ? cleanDigits
-            : (cleanEmail.startsWith("7032964717") ? "7032964717" : "8143813994");
-          const adminEmail = `${adminPhone}@screww.in`;
-          const fallbackId = adminPhone === "8143813994" ? "81438139-9400-4000-8000-000000000001" : "70329647-1700-4000-8000-000000000002";
-
-          let resolvedUserId = fallbackId;
-          try {
-            const { data: prof } = await supabase
-              .from("profiles")
-              .select("id, full_name, email, phone")
-              .or(`phone.eq.${adminPhone},email.eq.${adminEmail}`)
-              .limit(1)
-              .maybeSingle();
-            if (prof?.id && isValidUUID(prof.id)) resolvedUserId = prof.id;
-          } catch {}
-
-          const adminUser = {
-            id: resolvedUserId,
-            email: adminEmail,
-            phone: adminPhone,
-            user_metadata: {
-              full_name: adminPhone === "8143813994" ? "Admin (8143813994)" : "Admin (7032964717)",
-              phone: adminPhone,
-              role: "admin",
-            },
-            aud: "authenticated",
-            created_at: new Date().toISOString(),
-          };
-
-          setAuthenticatedUser(adminUser, "admin");
-          try {
-            const { data: existingRoles } = await supabase
-              .from("user_roles")
-              .select("role")
-              .eq("user_id", resolvedUserId)
-              .eq("role", "admin");
-
-            if (!existingRoles || existingRoles.length === 0) {
-              await supabase.from("user_roles").insert(
-                { user_id: resolvedUserId, role: "admin" } as any
-              );
-            }
-          } catch {}
-
-          return { error: null, role: "admin" as UserRole };
-        } else {
-          return { error: { message: "Invalid admin password. Access to admin portal is restricted." } };
-        }
-      }
-
-      const { data: authData, error } = await (supabase.auth as any).signInWithPassword({ email, password });
+      const { data: authData, error } = await (supabase.auth as any).signInWithPassword({
+        email: targetAuthEmail,
+        password,
+      });
       
       if (error) {
         console.error("signIn: Supabase auth error:", error);
