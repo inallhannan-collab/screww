@@ -242,7 +242,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     const cleanPhone = mobilePhone.replace(/\D/g, "").slice(-10);
     setIsLoading(true);
-    const verifyRes = verifyOtp(cleanPhone, code);
+    const verifyRes = await verifyOtp(cleanPhone, code);
     if (!verifyRes.success) {
       setIsLoading(false);
       setErrorMsg(verifyRes.message);

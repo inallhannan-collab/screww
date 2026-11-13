@@ -82,14 +82,6 @@ export async function findUserByAnyPhone(phone: string): Promise<{ email?: strin
   const cleanDigits = (phone || "").replace(/\D/g, "").slice(-10);
   if (cleanDigits.length !== 10) return null;
 
-  // 0. Check authorized admin numbers
-  if (["8143813994", "7032964717"].includes(cleanDigits)) {
-    return {
-      email: `${cleanDigits}@screww.in`,
-      userId: cleanDigits === "8143813994" ? "81438139-9400-4000-8000-000000000001" : "70329647-1700-4000-8000-000000000002",
-    };
-  }
-
   try {
     // 1. Check primary profiles
     const { data: primaryProfiles } = await supabase

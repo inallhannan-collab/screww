@@ -1,28 +1,21 @@
 /**
- * OTP Service — Fast2SMS DLT SMS & Local Verification
+ * Secure OTP Service — Serverless Fast2SMS DLT SMS & PostgreSQL Verification
  * 
- * Uses Fast2SMS route=dlt (DLT SMS) at ₹0.25/SMS with:
- * - Sender ID: SCREWW
- * - Fast2SMS Message ID: 224973
- * - DLT Template: "Your OTP for verification on SCREWW is {#var#} . This OTP is valid for 10 minutes. Please do not share it with anyone."
+ * Security architecture:
+ * 1. OTP generation happens strictly on the backend server (Netlify serverless / Supabase Edge Functions).
+ * 2. OTP is NEVER transmitted to or stored inside the client browser.
+ * 3. Client only sends { phone } to request an SMS.
+ * 4. Verification is performed by PostgreSQL via SECURITY DEFINER function `verify_otp_code()`.
+ * 5. Fast2SMS private credentials never touch client bundles.
  */
 
 import { supabase } from "@/integrations/supabase/client";
 
-const DLT_SENDER_ID = "SCREWW";
-const DLT_MESSAGE_ID = "224973";
-const DLT_ENTITY_ID = "1201178765105504241";
-const DLT_CHAIN_ID = "1215178938077434020";
-const FAST2SMS_API_KEY = "FGfBzMJ4tZHELCyPSIoY2pQRx8TueNV7qnOWja50cAKi1XD3vrVezRcfyU4FlZWdtm0sqXL95DOC2kEg";
-
-// Store OTPs with expiry (in-memory + sessionStorage backup)
-const otpStore = new Map<string, { otp: string; expiresAt: number }>();
-
 export interface OtpSendResult {
   success: boolean;
-  otp: string;
   message: string;
   smsDelivered: boolean;
+  otp?: string; // Kept for backwards compatibility, never contains sensitive cleartext OTP
 }
 
 export interface OtpVerifyResult {
@@ -30,56 +23,8 @@ export interface OtpVerifyResult {
   message: string;
 }
 
-function generateOtp(): string {
-  return Math.floor(100000 + Math.random() * 900000).toString();
-}
-
-function storeOtp(phone: string, otp: string) {
-  const expiresAt = Date.now() + 10 * 60 * 1000; // 10 minutes
-  otpStore.set(phone, { otp, expiresAt });
-  try {
-    if (typeof sessionStorage !== "undefined") {
-      sessionStorage.setItem(`screww_otp_${phone}`, JSON.stringify({ otp, expiresAt }));
-    }
-  } catch (e) {
-    // Ignore storage quota
-  }
-}
-
-function getStoredOtp(phone: string): { otp: string; expiresAt: number } | null {
-  const inMemory = otpStore.get(phone);
-  if (inMemory) return inMemory;
-
-  try {
-    if (typeof sessionStorage !== "undefined") {
-      const stored = sessionStorage.getItem(`screww_otp_${phone}`);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (parsed?.otp && parsed?.expiresAt) {
-          otpStore.set(phone, parsed);
-          return parsed;
-        }
-      }
-    }
-  } catch (e) {
-    // Ignore
-  }
-  return null;
-}
-
-function clearStoredOtp(phone: string) {
-  otpStore.delete(phone);
-  try {
-    if (typeof sessionStorage !== "undefined") {
-      sessionStorage.removeItem(`screww_otp_${phone}`);
-    }
-  } catch (e) {
-    // Ignore
-  }
-}
-
 /**
- * Send OTP securely via Netlify Serverless, Fast2SMS DLT Gateway, or Supabase
+ * Send OTP securely via Netlify Serverless or Supabase Edge Functions.
  * Handles Capacitor Android/iOS native apps where relative URLs fail.
  */
 export async function sendOtp(phoneNumber: string): Promise<OtpSendResult> {
@@ -88,23 +33,9 @@ export async function sendOtp(phoneNumber: string): Promise<OtpSendResult> {
   if (digits.length !== 10) {
     return {
       success: false,
-      otp: "",
       message: "Please enter a valid 10-digit mobile number.",
       smsDelivered: false,
     };
-  }
-
-  const otp = generateOtp();
-  storeOtp(digits, otp);
-
-  // Persist in database for server-side verification and reset security
-  try {
-    await (supabase.rpc as any)("record_otp_verification", {
-      _identifier: `${digits}@phone.screww.in`,
-      _otp: otp,
-    });
-  } catch (dbOtpErr) {
-    // Non-blocking fallback
   }
 
   let smsDelivered = false;
@@ -115,6 +46,7 @@ export async function sendOtp(phoneNumber: string): Promise<OtpSendResult> {
       data &&
       (data.return === true ||
        data.status_code === 200 ||
+       data.success === true ||
        (Array.isArray(data.message) && data.message.some((m: string) => /sent|success/i.test(m))))
     );
   };
@@ -147,13 +79,14 @@ export async function sendOtp(phoneNumber: string): Promise<OtpSendResult> {
   endpoints.push("https://screww1.netlify.app/api/send-sms-otp");
   endpoints.push("https://screww1.netlify.app/.netlify/functions/send-sms-otp");
 
-  // 1. Try serverless proxy endpoints
+  // Call serverless proxy endpoints (which generate the OTP on the server and send Fast2SMS)
   for (const endpoint of endpoints) {
     try {
       const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone: digits, otp }),
+        // Notice: strictly phone number only; NO OTP generated in or sent by client!
+        body: JSON.stringify({ phone: digits }),
       });
 
       if (res.ok) {
@@ -172,88 +105,14 @@ export async function sendOtp(phoneNumber: string): Promise<OtpSendResult> {
           statusMessage = Array.isArray(data.message) ? data.message.join(" ") : String(data.message);
         }
       }
-    } catch (endpointErr) {
+    } catch {
       // Continue to next endpoint
       continue;
     }
   }
 
-  // 2. Direct Fast2SMS DLT gateway API fallback
-  if (!smsDelivered) {
-    try {
-      const dltPayload = {
-        route: "dlt",
-        sender_id: DLT_SENDER_ID,
-        message: DLT_MESSAGE_ID,
-        variables_values: otp,
-        numbers: digits,
-        flash: 0,
-        entity_id: DLT_ENTITY_ID,
-        chain_id: DLT_CHAIN_ID,
-      };
-
-      const directRes = await fetch("https://www.fast2sms.com/dev/bulkV2", {
-        method: "POST",
-        headers: {
-          authorization: FAST2SMS_API_KEY,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(dltPayload),
-      });
-
-      if (directRes.ok) {
-        const directData = await directRes.json();
-        if (isFast2SmsSuccess(directData)) {
-          smsDelivered = true;
-          statusMessage = `SMS OTP sent successfully to +91 ${digits}`;
-        } else if (directData.status_code === 416) {
-          statusMessage = "SMS provider balance depleted. Please contact support.";
-        } else if (directData.status_code === 427) {
-          statusMessage = "Mobile number is registered in DND. Please check your SMS settings.";
-        } else if (directData.message) {
-          statusMessage = Array.isArray(directData.message) ? directData.message.join(" ") : String(directData.message);
-        }
-      }
-    } catch (directErr) {
-      console.warn("Direct Fast2SMS gateway fallback error:", directErr);
-    }
-  }
-
-  // 3. Fallback to local Vite dev proxy if testing on localhost
-  if (!smsDelivered && isBrowser && (hostname === "localhost" || hostname === "127.0.0.1")) {
-    try {
-      const dltPayload = {
-        route: "dlt",
-        sender_id: DLT_SENDER_ID,
-        message: DLT_MESSAGE_ID,
-        variables_values: otp,
-        numbers: digits,
-        flash: 0,
-        entity_id: DLT_ENTITY_ID,
-        chain_id: DLT_CHAIN_ID,
-      };
-
-      const devRes = await fetch("/api/fast2sms/dev/bulkV2", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(dltPayload),
-      });
-
-      if (devRes.ok) {
-        const devData = await devRes.json();
-        if (isFast2SmsSuccess(devData)) {
-          smsDelivered = true;
-          statusMessage = `SMS OTP sent successfully to +91 ${digits}`;
-        }
-      }
-    } catch (devErr) {
-      // Ignore in dev
-    }
-  }
-
   return {
     success: smsDelivered,
-    otp,
     message: smsDelivered
       ? `SMS OTP sent successfully to +91 ${digits}`
       : (statusMessage || "Could not deliver SMS OTP. Please check your mobile number and signal, then try again."),
@@ -263,25 +122,54 @@ export async function sendOtp(phoneNumber: string): Promise<OtpSendResult> {
 
 /**
  * Verify OTP entered by the user
+ * Verified securely by PostgreSQL via SECURITY DEFINER function `verify_otp_code()`.
  */
-export function verifyOtp(phoneNumber: string, enteredOtp: string): OtpVerifyResult {
+export async function verifyOtp(phoneNumber: string, enteredOtp: string): Promise<OtpVerifyResult> {
   const digits = phoneNumber.replace(/\D/g, "").slice(-10);
-  const stored = getStoredOtp(digits);
+  const code = enteredOtp.trim();
 
-  if (!stored) {
-    return { success: false, message: "No OTP was requested for this number or it has expired." };
+  if (!digits || digits.length !== 10) {
+    return { success: false, message: "Invalid 10-digit mobile number." };
   }
 
-  if (Date.now() > stored.expiresAt) {
-    clearStoredOtp(digits);
-    return { success: false, message: "OTP has expired. Please request a new one." };
+  if (!code || code.length !== 6) {
+    return { success: false, message: "Please enter a valid 6-digit verification code." };
   }
 
-  if (stored.otp !== enteredOtp.trim()) {
-    return { success: false, message: "Invalid OTP. Please check the code and try again." };
-  }
+  try {
+    // 1. Verify against the database via server-side SECURITY DEFINER function
+    const { data: isMatch, error: rpcErr } = await (supabase.rpc as any)("verify_otp_code", {
+      _identifier: digits,
+      _entered_otp: code,
+    });
 
-  // Clean up on success
-  clearStoredOtp(digits);
-  return { success: true, message: "Phone number verified successfully!" };
+    if (rpcErr) {
+      console.warn("verify_otp_code RPC primary identifier failed, trying phone email format:", rpcErr);
+      const { data: match2 } = await (supabase.rpc as any)("verify_otp_code", {
+        _identifier: `${digits}@phone.screww.in`,
+        _entered_otp: code,
+      });
+      if (match2) {
+        return { success: true, message: "Phone number verified successfully!" };
+      }
+      return { success: false, message: "Invalid OTP. Please check the code and try again." };
+    }
+
+    if (isMatch) {
+      return { success: true, message: "Phone number verified successfully!" };
+    }
+
+    // Try secondary format if needed
+    const { data: match2 } = await (supabase.rpc as any)("verify_otp_code", {
+      _identifier: `${digits}@phone.screww.in`,
+      _entered_otp: code,
+    });
+    if (match2) {
+      return { success: true, message: "Phone number verified successfully!" };
+    }
+
+    return { success: false, message: "Invalid OTP code. Please check and try again." };
+  } catch (err: any) {
+    return { success: false, message: err.message || "Failed to verify OTP." };
+  }
 }

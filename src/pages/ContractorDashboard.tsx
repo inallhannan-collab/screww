@@ -352,7 +352,7 @@ const ContractorDashboard = () => {
     }
     setIsVerifyingPhoneOtp(true);
     try {
-      const res = verifyOtp(cleanPhone, phoneOtpInput.trim());
+      const res = await verifyOtp(cleanPhone, phoneOtpInput.trim());
       if (!res.success) {
         toast.error(res.message);
         return;

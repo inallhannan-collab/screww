@@ -290,7 +290,7 @@ const ContractorOnboarding = () => {
     }
     setIsVerifyingPhoneOtp(true);
     try {
-      const res = verifyOtp(clean, code);
+      const res = await verifyOtp(clean, code);
       if (res.success) {
         setIsPhoneVerifiedLocally(true);
         setVerifiedPhone(clean);

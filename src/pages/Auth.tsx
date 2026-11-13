@@ -130,7 +130,6 @@ const Auth = () => {
   const [enteredOtp, setEnteredOtp] = useState(["", "", "", "", "", ""]);
   const [otpTimer, setOtpTimer] = useState(60);
   const [otpError, setOtpError] = useState("");
-  const [visibleOtp, setVisibleOtp] = useState<string>("");
   const otpExpiryRef = useRef<number>(0);
 
   const startOtpTimer = (seconds = 60) => {
@@ -376,7 +375,6 @@ const Auth = () => {
       return;
     }
 
-    setVisibleOtp(res.otp);
     setStep("otp-verify");
     toast.success(`Verification code sent to +91 ${cleanPhone}. Please check your SMS.`);
   };
@@ -394,7 +392,7 @@ const Auth = () => {
     setOtpError("");
 
     const cleanPhone = signupPhone.replace(/\D/g, "").slice(-10);
-    const verifyRes = verifyOtp(cleanPhone, enteredCode);
+    const verifyRes = await verifyOtp(cleanPhone, enteredCode);
     if (!verifyRes.success) {
       setIsLoading(false);
       setOtpError(verifyRes.message);
@@ -627,7 +625,6 @@ const Auth = () => {
     setOtpError("");
     const res = await sendOtp(cleanPhone);
     if (res.success) {
-      setVisibleOtp(res.otp);
       toast.success(`New verification code sent to +91 ${cleanPhone}`);
     } else {
       toast.error(res.message || "Failed to resend OTP.");
@@ -770,7 +767,6 @@ const Auth = () => {
     if (res.success) {
       setForgotPasswordTargetPhone(cleanDigits);
       setForgotPasswordTargetEmail(targetEmail);
-      setVisibleOtp(res.otp);
       startForgotPasswordTimer(60);
       setStep("forgot-password-otp");
       toast.success("OTP sent to your phone! Please check your SMS.");
@@ -782,22 +778,19 @@ const Auth = () => {
   const handleVerifyForgotPasswordOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanOtp = forgotPasswordOtp.trim();
-    if (cleanOtp.length < 4) {
-      toast.error("Please enter the verification OTP code.");
+    if (cleanOtp.length !== 6) {
+      toast.error("Please enter the 6-digit verification OTP code.");
       return;
     }
 
-    if (cleanOtp !== visibleOtp) {
-      toast.error("Invalid verification code. Please check the code and try again.");
+    setIsLoading(true);
+    const verifyRes = await verifyOtp(forgotPasswordTargetPhone || forgotPasswordIdentifier, cleanOtp);
+    setIsLoading(false);
+
+    if (!verifyRes.success) {
+      toast.error(verifyRes.message || "Invalid verification code. Please check the code and try again.");
       return;
     }
-
-    try {
-      await (supabase.rpc as any)("verify_otp_code", {
-        _identifier: forgotPasswordTargetPhone || forgotPasswordIdentifier,
-        _entered_otp: cleanOtp,
-      });
-    } catch (rpcErr) {}
 
     toast.success("OTP verified! Please set your new password.");
     setResetPasswordVal("");

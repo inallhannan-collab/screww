@@ -198,7 +198,7 @@ const ContractorEditProfileModal = ({
 
     setIsVerifyingOtp(true);
     try {
-      const res = verifyOtp(cleanDigits, newPhoneOtp.trim());
+      const res = await verifyOtp(cleanDigits, newPhoneOtp.trim());
       setIsVerifyingOtp(false);
       if (!res.success) {
         toast.error(res.message || "Invalid OTP code. Please try again.");
