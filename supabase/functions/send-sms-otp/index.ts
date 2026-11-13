@@ -1,6 +1,8 @@
 // Supabase Edge Function: send-sms-otp
 // Handles sending Fast2SMS DLT SMS securely without exposing FAST2SMS_API_KEY to frontend bundles.
 
+declare const Deno: any;
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
@@ -15,7 +17,7 @@ const DLT_CHAIN_ID = "1215178938077434020";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") || "https://fulsknlolavjzutgafpr.supabase.co";
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
 
-Deno.serve(async (req) => {
+Deno.serve(async (req: any) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }

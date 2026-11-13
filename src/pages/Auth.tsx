@@ -718,7 +718,6 @@ const Auth = () => {
     const digits = (loginIdentifier || signupPhone).replace(/\D/g, "").slice(-10);
     setForgotPasswordIdentifier(digits);
     setForgotPasswordOtp("");
-    setVisibleOtp("");
     setForgotPasswordError(null);
     setResetPasswordVal("");
     setResetConfirmPasswordVal("");
