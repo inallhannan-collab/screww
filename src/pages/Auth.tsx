@@ -353,7 +353,7 @@ const Auth = () => {
     }
   }, [user, role, loading, navigate, step, authEvent]);
 
-  // Step 1: Send SMS OTP to phone
+  // Step 1: Send SMS OTP or Route Existing Users Directly to Password
   const handleSendPhoneOtp = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const cleanPhone = signupPhone.replace(/\D/g, "").slice(-10);
@@ -363,6 +363,25 @@ const Auth = () => {
     }
 
     setIsLoading(true);
+
+    // 1. If user is ALREADY registered, route directly to password login (no unwanted OTP!)
+    try {
+      const existing = await checkPhoneAlreadyExists(cleanPhone);
+      if (existing.exists) {
+        setIsLoading(false);
+        setLoginIdentifier(cleanPhone);
+        setLoginPassword("");
+        setPasswordError(null);
+        setNotRegisteredError(null);
+        setStep("login");
+        toast.info("Welcome back! Please enter your password to continue.");
+        return;
+      }
+    } catch (checkErr) {
+      console.warn("Phone existence check fallback:", checkErr);
+    }
+
+    // 2. New user -> Send SMS OTP for initial phone verification
     setEnteredOtp(["", "", "", "", "", ""]);
     setOtpError("");
     startOtpTimer(60);
@@ -655,16 +674,15 @@ const Auth = () => {
     let targetEmail = "";
     try {
       const foundUser = await findUserByAnyPhone(cleanDigits);
-      if (!foundUser || !foundUser.email) {
-        setIsLoading(false);
-        setNotRegisteredError(
-          `No account registered with +91 ${cleanDigits}. Please sign up with phone number.`
-        );
-        return;
+      if (foundUser?.email) {
+        targetEmail = foundUser.email;
       }
-      targetEmail = foundUser.email;
     } catch (err) {
       console.error("Error checking registered mobile:", err);
+    }
+
+    if (!targetEmail) {
+      targetEmail = `${cleanDigits}@screww.in`;
     }
 
     const { error, role: resolvedRole } = await signIn(targetEmail, loginPassword);

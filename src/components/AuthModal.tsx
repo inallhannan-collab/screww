@@ -160,14 +160,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     try {
       const foundUser = await findUserByAnyPhone(cleanDigits);
-      if (!foundUser || !foundUser.email) {
-        setIsLoading(false);
-        setErrorMsg(`No account found with +91 ${cleanDigits}. Please sign up.`);
-        return;
+      if (foundUser?.email) {
+        targetEmail = foundUser.email;
       }
-      targetEmail = foundUser.email;
     } catch (err) {
       console.error("Error checking mobile:", err);
+    }
+
+    if (!targetEmail) {
+      targetEmail = `${cleanDigits}@screww.in`;
     }
 
     const { error } = await signIn(targetEmail, password);
@@ -211,6 +212,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     setIsLoading(true);
     try {
+      // If user is already registered, transition directly to password view
+      const existing = await checkPhoneAlreadyExists(cleanPhone);
+      if (existing.exists) {
+        setIsLoading(false);
+        setPhoneIdentifier(cleanPhone);
+        setPassword("");
+        setErrorMsg(null);
+        setView("login-password");
+        toast.info("Welcome back! Please enter your password to continue.");
+        return;
+      }
+
       const res = await sendOtp(cleanPhone);
       setIsLoading(false);
 

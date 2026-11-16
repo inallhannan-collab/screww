@@ -211,13 +211,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     let mounted = true;
     let isFetchingRole = false;
 
-    // Safety timeout to ensure loading doesn't hang forever (reduced to 2s)
+    // Safety timeout to ensure loading doesn't hang forever on slow mobile starts (6s)
     const timeout = setTimeout(() => {
       if (mounted && loading) {
         console.warn("Auth resolution timeout reached.");
         setLoading(false);
       }
-    }, 2000);
+    }, 6000);
 
     const handleAuth = async (currentSession: Session | null) => {
       if (!mounted) return;
@@ -281,9 +281,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
                     return;
                   }
                 }
-                localStorage.removeItem("screww_custom_user");
-                setUser(null);
-                setRole(null);
+                // Fallback: Preserve user session rather than wiping and forcing login again
+                setUser(parsed as any);
+                const resolvedRole = parsed?.role || "homeowner";
+                setRole(resolvedRole);
                 setLoading(false);
                 clearTimeout(timeout);
                 return;
