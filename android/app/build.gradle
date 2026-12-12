@@ -1,10 +1,19 @@
 apply plugin: 'com.android.application'
 
-def keyPropsFile = rootProject.file("key.properties")
+// Release signing comes ONLY from a key.properties file kept outside git (path in SCREWW_KEY_PROPERTIES,
+// default android/key.properties, which is git-ignored) or from environment variables (CI).
+// There is deliberately no default password: without signing details a release build stops with an error.
 def keyProps = new Properties()
+def keyPropsFile = file(System.getenv("SCREWW_KEY_PROPERTIES") ?: rootProject.file("key.properties").path)
 if (keyPropsFile.exists()) {
-    keyProps.load(new FileInputStream(keyPropsFile))
+    keyPropsFile.withInputStream { keyProps.load(it) }
 }
+def signingValue = { String prop, String env -> keyProps.getProperty(prop) ?: System.getenv(env) }
+def releaseStoreFile = signingValue("storeFile", "SCREWW_STORE_FILE")
+def releaseStorePassword = signingValue("storePassword", "SCREWW_STORE_PASSWORD")
+def releaseKeyAlias = signingValue("keyAlias", "SCREWW_KEY_ALIAS")
+def releaseKeyPassword = signingValue("keyPassword", "SCREWW_KEY_PASSWORD")
+def hasReleaseSigning = [releaseStoreFile, releaseStorePassword, releaseKeyAlias, releaseKeyPassword].every { it }
 
 android {
     namespace = "in.screww.app"
@@ -27,19 +36,38 @@ android {
         targetCompatibility JavaVersion.VERSION_21
     }
     signingConfigs {
-        release {
-            storeFile file(keyProps.getProperty("storeFile", "screww-release-key.jks"))
-            storePassword keyProps.getProperty("storePassword", System.getenv("SCREWW_STORE_PASSWORD") ?: "ScrewwRelease@2026")
-            keyAlias keyProps.getProperty("keyAlias", System.getenv("SCREWW_KEY_ALIAS") ?: "screww-key")
-            keyPassword keyProps.getProperty("keyPassword", System.getenv("SCREWW_KEY_PASSWORD") ?: "ScrewwRelease@2026")
+        if (hasReleaseSigning) {
+            release {
+                storeFile file(releaseStoreFile)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
         }
     }
     buildTypes {
         release {
-            signingConfig signingConfigs.release
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
+            debuggable false
+            // R8: shrinks and obfuscates the Java/Kotlin side; Capacitor plugins are kept by proguard-rules.pro
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
+    }
+}
+
+gradle.taskGraph.whenReady { graph ->
+    def wantsRelease = graph.allTasks.any { t ->
+        (t.name.startsWith("assemble") || t.name.startsWith("bundle") || t.name.startsWith("package")) && t.name.endsWith("Release")
+    }
+    if (wantsRelease && !hasReleaseSigning) {
+        throw new GradleException(
+            "Release signing is not configured. Create key.properties outside git (see docs/hardening/07-android.md) " +
+            "and set SCREWW_KEY_PROPERTIES, or set SCREWW_STORE_FILE, SCREWW_STORE_PASSWORD, SCREWW_KEY_ALIAS and SCREWW_KEY_PASSWORD."
+        )
     }
 }
 
