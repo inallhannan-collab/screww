@@ -33,7 +33,9 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
+import { isContractorAccount } from "@/lib/roles";
 import { supabase } from "@/integrations/supabase/client";
+import { addPostComment, fetchPostInteractions, setPostLiked } from "@/services/feedInteractionsDb";
 import { createNotification } from "@/services/notificationService";
 import {
   broadcastFeedInteraction,
@@ -59,6 +61,7 @@ import {
 } from "@/services/savedPostsService";
 import { isGenericContractorName, sanitizeContractorName } from "@/lib/contractorUtils";
 import { RealtimeTimeAgo, formatRealtimeTimeAgo, getNowIST } from "@/lib/timeUtils";
+import { fallbackToOriginal, thumbnailUrl } from "@/lib/mediaUpload";
 
 export interface FeedMediaItem {
   type: "image" | "video";
@@ -93,6 +96,8 @@ export interface FeedPost {
   commentsCount: number;
   sharesCount: number;
   comments: FeedComment[];
+  /** From feed_post_likes (database). undefined until loaded. */
+  likedByMe?: boolean;
   contractorCity?: string;
   contractorAreasServed?: string[];
   rankingScore?: number;
@@ -250,160 +255,6 @@ const syncPostInteractionToStorage = (
   }
 };
 
-// Helper to sync likes and comments to Supabase cloud with atomic comment merging and race-condition protection
-const syncPostInteractionToCloud = async (
-  postId: string,
-  contractorId: string,
-  contractorUserId?: string,
-  update?: { likesCount?: number; comments?: FeedComment[] }
-) => {
-  try {
-    let targetProfileId = contractorId;
-    let targetDoc: any = null;
-
-    // 1. Check contractor_profiles by id
-    if (contractorId) {
-      const { data: byId } = await supabase
-        .from("contractor_profiles")
-        .select("id, user_id, reference_contacts")
-        .eq("id", contractorId)
-        .maybeSingle();
-
-      if (byId) {
-        targetDoc = byId;
-        targetProfileId = byId.id;
-      }
-    }
-
-    // 2. Check by contractorUserId or contractorId as user_id
-    if (!targetDoc && (contractorUserId || contractorId)) {
-      const uid = contractorUserId || contractorId;
-      const { data: byUser } = await supabase
-        .from("contractor_profiles")
-        .select("id, user_id, reference_contacts")
-        .eq("user_id", uid)
-        .maybeSingle();
-
-      if (byUser) {
-        targetDoc = byUser;
-        targetProfileId = byUser.id;
-      }
-    }
-
-    // 3. Fallback: locate contractor profile whose social_posts array has this postId
-    if (!targetDoc) {
-      const { data: allProfiles } = await supabase
-        .from("contractor_profiles")
-        .select("id, user_id, reference_contacts")
-        .limit(60);
-
-      if (Array.isArray(allProfiles)) {
-        targetDoc = allProfiles.find((p: any) => {
-          const refs = p?.reference_contacts as any;
-          const posts = Array.isArray(refs?.social_posts) ? refs.social_posts : [];
-          return posts.some((sp: any) => sp.id === postId);
-        });
-        if (targetDoc) {
-          targetProfileId = targetDoc.id;
-        }
-      }
-    }
-
-    if (!targetDoc) return;
-
-    // Fetch the freshest copy of reference_contacts to avoid "Last Write Wins" race conditions
-    const { data: freshProfile } = await supabase
-      .from("contractor_profiles")
-      .select("reference_contacts")
-      .eq("id", targetProfileId)
-      .maybeSingle();
-
-    const refs = (freshProfile?.reference_contacts && typeof freshProfile.reference_contacts === "object")
-      ? freshProfile.reference_contacts
-      : (targetDoc.reference_contacts && typeof targetDoc.reference_contacts === "object")
-        ? targetDoc.reference_contacts
-        : {};
-
-    const posts = Array.isArray((refs as any).social_posts) ? (refs as any).social_posts : [];
-    let found = false;
-
-    const updatedPosts = posts.map((p: any) => {
-      if (p.id === postId) {
-        found = true;
-        // Merge comments atomically rather than clobbering concurrent interactions
-        let mergedComments = Array.isArray(p.comments) ? [...p.comments] : [];
-        if (update?.comments !== undefined) {
-          const existingCommentKeys = new Set(
-            mergedComments.map((c: any) => c.id || `${c.authorName || ""}_${c.createdAt || ""}`)
-          );
-          const newIncoming = update.comments.filter(
-            (c: any) => !existingCommentKeys.has(c.id || `${c.authorName || ""}_${c.createdAt || ""}`)
-          );
-          mergedComments = [...mergedComments, ...newIncoming];
-        }
-
-        return {
-          ...p,
-          ...(update?.likesCount !== undefined ? { likesCount: Math.max(p.likesCount || 0, update.likesCount) } : {}),
-          comments: mergedComments,
-          commentsCount: mergedComments.length,
-        };
-      }
-      return p;
-    });
-
-    if (!found) {
-      // Find the post from targeted candidate keys without scanning all localStorage keys
-      const candidatePostKeys = [
-        `screww_contractor_posts_${targetProfileId}`,
-        contractorUserId ? `screww_contractor_posts_${contractorUserId}` : null,
-        "screww_feed_contractor_posts",
-      ].filter(Boolean) as string[];
-
-      for (const k of candidatePostKeys) {
-        try {
-          const arr = JSON.parse(localStorage.getItem(k) || "[]");
-          if (Array.isArray(arr)) {
-            const match = arr.find((item: any) => item.id === postId);
-            if (match) {
-              found = true;
-              updatedPosts.unshift({
-                ...match,
-                ...(update?.likesCount !== undefined ? { likesCount: update.likesCount } : {}),
-                ...(update?.comments !== undefined ? { comments: update.comments, commentsCount: update.comments.length } : {}),
-              });
-              break;
-            }
-          }
-        } catch {}
-      }
-    }
-
-    if (!found) return;
-
-    const newRefContacts = {
-      ...(refs as any),
-      social_posts: updatedPosts,
-    };
-
-    // Only allow direct cloud write if current user is the owner of this contractor profile.
-    // Cross-user interactions are broadcast in real-time via broadcastFeedInteraction and cached locally.
-    const { data: authData } = await supabase.auth.getUser();
-    const currentUserId = authData?.user?.id;
-    const isOwner = Boolean(currentUserId && (currentUserId === targetDoc.user_id || currentUserId === targetProfileId));
-
-    if (isOwner) {
-      await supabase
-        .from("contractor_profiles")
-        .update({ reference_contacts: newRefContacts })
-        .eq("id", targetProfileId);
-    }
-  } catch (err) {
-    console.warn("Cloud interaction sync warning:", err);
-  }
-};
-
-
 // Single Contractor Feed Card Component
 const FeedPostCard: React.FC<{
   post: FeedPost;
@@ -504,8 +355,14 @@ const FeedPostCard: React.FC<{
   }, [post.likesCount]);
 
   useEffect(() => {
-    setLiked(localStorage.getItem(`screww_feed_like_${post.id}`) === "true");
-  }, [post.id]);
+    setLiked(
+      post.likedByMe !== undefined ? post.likedByMe : localStorage.getItem(`screww_feed_like_${post.id}`) === "true"
+    );
+  }, [post.id, post.likedByMe]);
+
+  useEffect(() => {
+    setLikesCount(post.likesCount);
+  }, [post.likesCount]);
 
   useEffect(() => {
     setComments(post.comments || []);
@@ -547,11 +404,18 @@ const FeedPostCard: React.FC<{
       senderId: user?.id,
     });
 
-    // Sync to localStorage contractor posts
+    // Sync to localStorage contractor posts (instant-render cache)
     syncPostInteractionToStorage(post.id, post.contractorId, { likesCount: nextLikesCount });
 
-    // Sync to Supabase in background
-    syncPostInteractionToCloud(post.id, post.contractorId, post.contractorUserId, { likesCount: nextLikesCount });
+    // Persist: one row per like in feed_post_likes (the database is the source of truth)
+    setPostLiked(post.id, post.contractorId, nextLiked).then((ok) => {
+      if (!ok) {
+        setLiked(!nextLiked);
+        setLikesCount(likesCount);
+        onUpdatePost?.(post.id, { likesCount });
+        toast.error("Could not save your like. Please try again.");
+      }
+    });
 
     if (nextLiked) {
       // Notify post author only if it's someone else (never notify self)
@@ -667,7 +531,7 @@ const FeedPostCard: React.FC<{
         existing.push(post.id);
         localStorage.setItem("screww_commented_post_ids", JSON.stringify(existing));
       }
-    } catch {}
+    } catch { /* ignore */ }
 
     // Update parent state immediately
     onUpdatePost?.(post.id, { comments: updated, commentsCount: updated.length });
@@ -681,11 +545,13 @@ const FeedPostCard: React.FC<{
       senderId: user?.id,
     });
 
-    // Sync to localStorage contractor posts
+    // Sync to localStorage contractor posts (instant-render cache)
     syncPostInteractionToStorage(post.id, post.contractorId, { comments: updated });
 
-    // Sync to Supabase
-    syncPostInteractionToCloud(post.id, post.contractorId, post.contractorUserId, { comments: updated });
+    // Persist: one row per comment in feed_post_comments
+    addPostComment(post.id, post.contractorId, newComment.text, author).then((saved) => {
+      if (!saved) toast.error("Your comment could not be saved. Please try again.");
+    });
 
     toast.success("Comment added!");
 
@@ -800,6 +666,11 @@ const FeedPostCard: React.FC<{
           ) : (
             <img
               src={currentMedia.url}
+              // Small screens get the 480px thumbnail made at upload time (falls back for older photos).
+              srcSet={thumbnailUrl(currentMedia.url) !== currentMedia.url ? `${thumbnailUrl(currentMedia.url)} 480w, ${currentMedia.url} 1600w` : undefined}
+              sizes="(max-width: 640px) 100vw, 640px"
+              onError={fallbackToOriginal(currentMedia.url)}
+              decoding="async"
               alt="Project Showcase"
               className="w-full h-full object-contain sm:object-cover bg-neutral-900 cursor-pointer transition-transform duration-300"
               onDoubleClick={handleMediaDoubleClick}
@@ -1152,13 +1023,7 @@ const Feed = () => {
   const isContractorUser = useMemo(() => {
     if (!user) return false;
     if (isContractorInDb) return true;
-    const userMetaRole = user.user_metadata?.role;
-    if (role === "contractor" || userMetaRole === "contractor") {
-      return true;
-    }
-    const localProf = localStorage.getItem(`screww_contractor_profile_${user.id}`);
-    if (localProf) return true;
-    return false;
+    return isContractorAccount(user, role);
   }, [user, role, isContractorInDb]);
 
   // Fetch only REAL contractor posts from Supabase and verified localStorage posts
@@ -1211,7 +1076,7 @@ const Feed = () => {
               mergedComments = Array.from(commentMap.values());
             }
           }
-        } catch {}
+        } catch { /* ignore */ }
 
         let resolvedLikes = typeof rawLikesCount === "number" ? Math.max(0, rawLikesCount) : 0;
         try {
@@ -1219,7 +1084,7 @@ const Feed = () => {
           if (isUserLiked && resolvedLikes === 0) {
             resolvedLikes = 1;
           }
-        } catch {}
+        } catch { /* ignore */ }
 
         return {
           comments: mergedComments,
@@ -1236,13 +1101,6 @@ const Feed = () => {
       // Populate local contractor profile data for active user session without scanning all keys
       const localContractorMap = new Map<string, any>();
       try {
-        const storedCustomUser = localStorage.getItem("screww_custom_user");
-        if (storedCustomUser) {
-          try {
-            const parsed = JSON.parse(storedCustomUser);
-            if (parsed?.id) localContractorMap.set(parsed.id, parsed);
-          } catch {}
-        }
         if (user?.id) {
           const userProf = localStorage.getItem(`screww_contractor_profile_${user.id}`);
           if (userProf) {
@@ -1251,10 +1109,10 @@ const Feed = () => {
               if (parsed?.id) localContractorMap.set(parsed.id, parsed);
               if (parsed?.user_id) localContractorMap.set(parsed.user_id, parsed);
               localContractorMap.set(user.id, parsed);
-            } catch {}
+            } catch { /* ignore */ }
           }
         }
-      } catch {}
+      } catch { /* ignore */ }
 
       let userProfilesMap: Record<string, any> = {};
       const contractorProfilesMap = new Map<string, any>();
@@ -1274,7 +1132,7 @@ const Feed = () => {
           if (userIds.length > 0) {
             try {
               const { data: pData } = await supabase
-                .from("profiles")
+                .from("public_profiles")
                 .select("id, avatar_url, full_name")
                 .in("id", userIds);
               if (pData) {
@@ -1812,7 +1670,35 @@ const Feed = () => {
       setPosts(ranked);
       try {
         localStorage.setItem("screww_feed_cached_posts_v1", JSON.stringify(ranked));
-      } catch {}
+      } catch { /* ignore */ }
+
+      // Merge likes / comments stored in the database (feed_post_likes / feed_post_comments).
+      fetchPostInteractions(ranked.map((p) => p.id))
+        .then(({ stats, comments }) => {
+          if (stats.size === 0 && comments.size === 0) return;
+          setPosts((prev) =>
+            prev.map((p) => {
+              const st = stats.get(p.id);
+              const dbComments = comments.get(p.id) || [];
+              const known = new Set((p.comments || []).map((c) => c.id));
+              const merged: FeedComment[] = [
+                ...dbComments
+                  .filter((c) => !known.has(c.id))
+                  .map((c) => ({ id: c.id, authorName: c.authorName, text: c.text, createdAt: c.createdAt })),
+                ...(p.comments || []),
+              ];
+              return {
+                ...p,
+                // legacy counts kept in the post JSON + rows created since the migration
+                likesCount: (p.likesCount || 0) + (st?.likesCount || 0),
+                likedByMe: st ? st.likedByMe : p.likedByMe,
+                comments: merged,
+                commentsCount: merged.length,
+              };
+            })
+          );
+        })
+        .catch(() => {});
 
       if (isRefresh) {
         window.scrollTo({ top: 0, behavior: "smooth" });

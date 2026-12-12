@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { insertNotificationRow } from "@/services/notificationService";
 import { toSentenceCase, toTitleCase } from "@/lib/textFormatters";
 
 export interface BugReport {
@@ -24,7 +25,6 @@ export interface BugReport {
 
 export const LOCAL_BUG_REPORTS_KEY = "screww_bug_reports";
 export const BUG_REPORTS_UPDATED_EVENT = "screww_bug_reports_updated";
-const DEFAULT_ADMIN_UUID = "3aaa9e33-6ed8-4e5e-85ce-1fd049ada31c";
 
 export const isValidUUID = (str?: string | null): boolean => {
   if (!str) return false;
@@ -68,7 +68,7 @@ export function getAllBugReports(): BugReport[] {
             });
           }
         });
-      } catch {}
+      } catch { /* ignore */ }
     }
 
     // Sort newest first
@@ -91,7 +91,7 @@ export async function fetchAllBugReports(): Promise<BugReport[]> {
   });
 
   try {
-    const { data: rows } = await (supabase as any)
+    const { data: rows } = await supabase
       .from("notifications")
       .select("*")
       .eq("type", "bug_report")
@@ -142,7 +142,7 @@ export async function fetchAllBugReports(): Promise<BugReport[]> {
 
   try {
     localStorage.setItem(LOCAL_BUG_REPORTS_KEY, JSON.stringify(merged));
-  } catch {}
+  } catch { /* ignore */ }
 
   return merged;
 }
@@ -225,19 +225,19 @@ export async function createBugReport(params: {
       updated_at: now,
     };
     localStorage.setItem("screww_support_tickets", JSON.stringify([bugTicket, ...tickets]));
-  } catch (err) {}
+  } catch (err) { /* ignore */ }
 
   // 3. Persist to Supabase notifications table (guaranteed cross-device availability for admin portal)
   try {
-    const targetUserId = isValidUUID(params.userId) ? params.userId : DEFAULT_ADMIN_UUID;
-    await (supabase as any).from("notifications").insert({
-      user_id: targetUserId,
+    if (!isValidUUID(params.userId)) throw new Error("not signed in");
+    const targetUserId = String(params.userId);
+    await insertNotificationRow({
+      target: targetUserId,
       type: "bug_report",
       title: `[Bug] ${newBug.title}`,
       message: `${newBug.description}\n\nSeverity: ${newBug.severity} | Area: ${newBug.feature_area}`,
       link: `/admin`,
-      data: newBug,
-      is_read: false,
+      data: newBug as unknown as Record<string, unknown>,
     });
   } catch (notifErr) {
     console.warn("Could not write bug report to notifications table:", notifErr);
@@ -258,7 +258,7 @@ export async function createBugReport(params: {
     if (isValidUUID(params.userId)) {
       insertPayload.user_id = params.userId;
     }
-    await (supabase as any).from("support_tickets").insert(insertPayload);
+    await supabase.from("support_tickets").insert(insertPayload);
   } catch (dbErr) {
     // Non-blocking fallback
   }
@@ -313,26 +313,27 @@ export async function updateBugReport(
           return t;
         });
         localStorage.setItem("screww_support_tickets", JSON.stringify(mapped));
-      } catch {}
+      } catch { /* ignore */ }
     }
 
     // Update in Supabase notifications
     try {
-      const { data: rows } = await (supabase as any)
+      const { data: rows } = await supabase
         .from("notifications")
         .select("id, data")
         .eq("type", "bug_report");
 
       if (Array.isArray(rows)) {
         for (const row of rows) {
-          if (row.data && row.data.id === bugId) {
+          const rd = (row.data ?? {}) as Record<string, any>; // notifications.data is free-form JSON
+          if (rd && rd.id === bugId) {
             const updatedData = {
-              ...row.data,
-              status: update.status !== undefined ? update.status : row.data.status,
-              admin_notes: update.admin_notes !== undefined ? update.admin_notes : row.data.admin_notes,
+              ...rd,
+              status: update.status !== undefined ? update.status : rd.status,
+              admin_notes: update.admin_notes !== undefined ? update.admin_notes : rd.admin_notes,
               updated_at: now,
             };
-            await (supabase as any)
+            await supabase
               .from("notifications")
               .update({
                 data: updatedData,
@@ -342,7 +343,7 @@ export async function updateBugReport(
           }
         }
       }
-    } catch {}
+    } catch { /* ignore */ }
 
     window.dispatchEvent(new Event(BUG_REPORTS_UPDATED_EVENT));
     window.dispatchEvent(new Event("storage"));
@@ -366,24 +367,25 @@ export async function deleteBugReport(bugId: string): Promise<void> {
         const supportTickets: any[] = JSON.parse(supportRaw);
         const filteredSupport = supportTickets.filter((t) => t.id !== bugId);
         localStorage.setItem("screww_support_tickets", JSON.stringify(filteredSupport));
-      } catch {}
+      } catch { /* ignore */ }
     }
 
     // Remove from Supabase notifications
     try {
-      const { data: rows } = await (supabase as any)
+      const { data: rows } = await supabase
         .from("notifications")
         .select("id, data")
         .eq("type", "bug_report");
 
       if (Array.isArray(rows)) {
         for (const row of rows) {
-          if (row.data && row.data.id === bugId) {
-            await (supabase as any).from("notifications").delete().eq("id", row.id);
+          const rd = (row.data ?? {}) as Record<string, any>; // notifications.data is free-form JSON
+          if (rd && rd.id === bugId) {
+            await supabase.from("notifications").delete().eq("id", row.id);
           }
         }
       }
-    } catch {}
+    } catch { /* ignore */ }
 
     window.dispatchEvent(new Event(BUG_REPORTS_UPDATED_EVENT));
     window.dispatchEvent(new Event("storage"));

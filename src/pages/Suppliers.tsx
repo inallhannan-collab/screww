@@ -63,7 +63,7 @@ const Suppliers = () => {
           is_verified,
           approval_status,
           created_at,
-          profiles (avatar_url, phone),
+          profiles:public_profiles (avatar_url),
           supplier_reviews (rating),
           supplier_materials(*)
         `)
@@ -93,7 +93,7 @@ const Suppliers = () => {
       reviewCount: s.supplier_reviews?.length || 0,
       image: s.display_photo_url || s.profiles?.avatar_url || "https://images.unsplash.com/photo-1581094794329-c8112a89af12?auto=format&fit=crop&q=80&w=400",
       logo: s.logo_url,
-      phone: s.phone || s.profiles?.phone || "No phone listed",
+      phone: s.phone || "No phone listed",
       verified: s.is_verified || false,
       deliveryRadius: s.delivery_time || "25 km radius",
     };

@@ -7,6 +7,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
+import { normalizeIndianMobile } from "@/lib/passwordPolicy";
 import {
   Upload, Loader2, Plus, X, IndianRupee, Mail, Phone, Trash2, ImageIcon, Globe, CheckCircle2, Crop, Briefcase, Pencil
 } from "lucide-react";
@@ -23,14 +24,12 @@ import { useAuth, isValidUUID } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { useQueryClient } from "@tanstack/react-query";
 import CityAutocomplete from "@/components/CityAutocomplete";
-import { compressImage } from "@/lib/utils";
-import { sendOtp, verifyOtp } from "@/services/otpService";
-import { checkPhoneAlreadyExists } from "@/services/phoneVerificationService";
 import { getDefaultTradeBanner, normalizeCategoryToEnum } from "@/lib/tradeBanners";
 import { POPULAR_LANGUAGES } from "@/data/seedData";
 import { toSentenceCase, toTitleCase, autoCapitalizeFirstLetter } from "@/lib/textFormatters";
 import { deleteStorageFileByUrl } from "@/lib/storageCleanup";
 import { isGenericContractorName, sanitizeContractorName } from "@/lib/contractorUtils";
+import { uploadMedia } from "@/lib/mediaUpload";
 
 export const CONTRACTOR_CATEGORIES = [
   { value: "builder", label: "Builder / Construction Firm" },
@@ -99,11 +98,6 @@ const ContractorEditProfileModal = ({
   const [additionalPhones, setAdditionalPhones] = useState<string[]>([]);
   const [isAddingPhone, setIsAddingPhone] = useState(false);
   const [newPhoneInput, setNewPhoneInput] = useState("");
-  const [newPhoneOtp, setNewPhoneOtp] = useState("");
-  const [isPhoneOtpSent, setIsPhoneOtpSent] = useState(false);
-  const [isSendingOtp, setIsSendingOtp] = useState(false);
-  const [isVerifyingOtp, setIsVerifyingOtp] = useState(false);
-  const [phoneTimer, setPhoneTimer] = useState(60);
 
   // Past Projects & Experience state
   const [contractorProfileId, setContractorProfileId] = useState<string>("");
@@ -122,100 +116,36 @@ const ContractorEditProfileModal = ({
     }
   };
 
-  useEffect(() => {
-    let t: NodeJS.Timeout;
-    if (isPhoneOtpSent && phoneTimer > 0) {
-      t = setInterval(() => setPhoneTimer((prev) => prev - 1), 1000);
-    }
-    return () => clearInterval(t);
-  }, [isPhoneOtpSent, phoneTimer]);
-
   const handleStartAddPhone = () => {
     setIsAddingPhone(true);
     setNewPhoneInput("");
-    setNewPhoneOtp("");
-    setIsPhoneOtpSent(false);
-    setPhoneTimer(60);
   };
 
   const handleCancelAddPhone = () => {
     setIsAddingPhone(false);
     setNewPhoneInput("");
-    setNewPhoneOtp("");
-    setIsPhoneOtpSent(false);
   };
 
-  const handleSendAdditionalPhoneOtp = async () => {
-    const cleanDigits = newPhoneInput.replace(/\D/g, "").slice(-10);
-    if (cleanDigits.length !== 10) {
+  // Alternate numbers are private contact numbers (stored in contractor_kyc), not login numbers.
+  // SMS verification is gone (not free), so they are added as entered and shown as unverified.
+  const handleAddAdditionalPhone = () => {
+    const cleanDigits = normalizeIndianMobile(newPhoneInput);
+    if (!cleanDigits) {
       toast.error("Please enter a valid 10-digit mobile number.");
       return;
     }
-
     if (cleanPhone && cleanDigits === cleanPhone) {
       toast.error("This is already your primary mobile number.");
       return;
     }
-
     if (additionalPhones.includes(cleanDigits)) {
       toast.error("This mobile number is already added to your profile.");
       return;
     }
-
-    setIsSendingOtp(true);
-    try {
-      // 1. Strict duplicate check in database
-      const checkResult = await checkPhoneAlreadyExists(cleanDigits, user?.id);
-      if (checkResult.exists) {
-        setIsSendingOtp(false);
-        toast.error("This mobile number is already registered or linked to another account.");
-        return;
-      }
-
-      // 2. Send SMS OTP via Fast2SMS
-      const res = await sendOtp(cleanDigits);
-      setIsSendingOtp(false);
-      if (!res.success) {
-        toast.error(res.message || "Failed to send OTP. Please try again.");
-        return;
-      }
-
-      setIsPhoneOtpSent(true);
-      setPhoneTimer(60);
-      toast.success(`OTP sent to +91 ${cleanDigits}`);
-    } catch (err: any) {
-      setIsSendingOtp(false);
-      toast.error(err.message || "Error sending verification code.");
-    }
-  };
-
-  const handleVerifyAndAddPhone = async () => {
-    const cleanDigits = newPhoneInput.replace(/\D/g, "").slice(-10);
-    if (newPhoneOtp.trim().length !== 6) {
-      toast.error("Please enter the 6-digit OTP.");
-      return;
-    }
-
-    setIsVerifyingOtp(true);
-    try {
-      const res = await verifyOtp(cleanDigits, newPhoneOtp.trim());
-      setIsVerifyingOtp(false);
-      if (!res.success) {
-        toast.error(res.message || "Invalid OTP code. Please try again.");
-        return;
-      }
-
-      const updated = [...additionalPhones, cleanDigits];
-      setAdditionalPhones(updated);
-      setIsAddingPhone(false);
-      setNewPhoneInput("");
-      setNewPhoneOtp("");
-      setIsPhoneOtpSent(false);
-      toast.success(`+91 ${cleanDigits} verified and added! Click 'Save Profile' to save.`);
-    } catch (err: any) {
-      setIsVerifyingOtp(false);
-      toast.error(err.message || "Verification failed.");
-    }
+    setAdditionalPhones((prev) => [...prev, cleanDigits]);
+    setIsAddingPhone(false);
+    setNewPhoneInput("");
+    toast.success(`+91 ${cleanDigits} added. Click 'Save Profile' to save.`);
   };
 
   const handleRemoveAdditionalPhone = (phoneToRemove: string) => {
@@ -253,7 +183,7 @@ const ContractorEditProfileModal = ({
         try {
           const raw = user.id ? localStorage.getItem(`screww_contractor_profile_${user.id}`) : null;
           if (raw) localBackup = JSON.parse(raw);
-        } catch {}
+        } catch { /* ignore */ }
 
         const refContacts = (typeof contractorRecord?.reference_contacts === "object" && !Array.isArray(contractorRecord?.reference_contacts))
           ? contractorRecord.reference_contacts
@@ -360,9 +290,13 @@ const ContractorEditProfileModal = ({
           });
           setBannerUrl(effectiveBanner && effectiveBanner !== "/contr_1.png" && effectiveBanner !== "white" ? effectiveBanner : "/screww-default-banner.svg");
 
-          const rawAdditional = Array.isArray(refContacts?.additional_phones)
-            ? refContacts.additional_phones
-            : (Array.isArray(localBackup?.reference_contacts?.additional_phones) ? localBackup.reference_contacts.additional_phones : []);
+          // Additional phones are private: stored in contractor_kyc (owner + admins only).
+          const { data: kycRow } = await supabase
+            .from("contractor_kyc")
+            .select("additional_phones")
+            .eq("user_id", user.id)
+            .maybeSingle();
+          const rawAdditional: string[] = Array.isArray(kycRow?.additional_phones) ? kycRow!.additional_phones : [];
 
           const loadedAdditional: string[] = rawAdditional
             .map((p: any) => String(p).replace(/\D/g, "").slice(-10))
@@ -371,8 +305,6 @@ const ContractorEditProfileModal = ({
           setAdditionalPhones(Array.from(new Set<string>(loadedAdditional)).slice(0, 2));
           setIsAddingPhone(false);
           setNewPhoneInput("");
-          setNewPhoneOtp("");
-          setIsPhoneOtpSent(false);
 
           const resolvedContractorId = contractorRecord?.id || user.id;
           setContractorProfileId(resolvedContractorId);
@@ -398,31 +330,9 @@ const ContractorEditProfileModal = ({
     };
   }, [isOpen, user]);
 
-  const uploadFile = async (file: File, folder: string) => {
-    if (!user) throw new Error("Not authenticated");
-    try {
-      const ext = file.name.split(".").pop();
-      const fileName = `${Math.random().toString(36).substring(2)}-${Date.now()}.${ext}`;
-      const path = `${user.id}/${folder}/${fileName}`;
-
-      const { data, error } = await supabase.storage
-        .from("contractor-uploads")
-        .upload(path, file);
-
-      if (error) {
-        console.warn("Storage upload rejected, falling back to compressed data URL:", error.message);
-        return await compressImage(file, 1200, 800, 0.76);
-      }
-
-      const { data: urlData } = supabase.storage
-        .from("contractor-uploads")
-        .getPublicUrl(data.path);
-
-      return urlData.publicUrl;
-    } catch (e: any) {
-      console.warn("Storage upload exception, falling back to compressed data URL:", e);
-      return await compressImage(file, 1200, 800, 0.76);
-    }
+  // Compressed, EXIF-free upload into the user's folder. Throws on failure (never stores base64).
+  const uploadFile = async (file: File, folder: "avatar" | "banner" | "portfolio") => {
+    return (await uploadMedia(file, folder)).url;
   };
 
   const handleAvatarFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -485,24 +395,13 @@ const ContractorEditProfileModal = ({
           await supabase.auth.updateUser({
             data: { avatar_url: publicUrl }
           });
-        } catch {}
+        } catch { /* ignore */ }
 
         try {
           const rawLocal = localStorage.getItem(`screww_contractor_profile_${user.id}`);
           const existingLocal = rawLocal ? JSON.parse(rawLocal) : {};
           localStorage.setItem(`screww_contractor_profile_${user.id}`, JSON.stringify({ ...existingLocal, avatar_url: publicUrl }));
-        } catch {}
-
-        try {
-          const customUser = localStorage.getItem("screww_custom_user");
-          if (customUser) {
-            const parsed = JSON.parse(customUser);
-            if (!parsed.user_metadata) parsed.user_metadata = {};
-            parsed.user_metadata.avatar_url = publicUrl;
-            parsed.avatar_url = publicUrl;
-            localStorage.setItem("screww_custom_user", JSON.stringify(parsed));
-          }
-        } catch {}
+        } catch { /* ignore */ }
 
         if (typeof window !== "undefined") {
           window.dispatchEvent(new CustomEvent("screww:avatar_updated", { detail: { avatar_url: publicUrl } }));
@@ -560,7 +459,7 @@ const ContractorEditProfileModal = ({
           await supabase.auth.updateUser({
             data: { avatar_url: null }
           });
-        } catch {}
+        } catch { /* ignore */ }
 
         try {
           const rawLocal = localStorage.getItem(`screww_contractor_profile_${user.id}`);
@@ -569,14 +468,7 @@ const ContractorEditProfileModal = ({
             delete existingLocal.avatar_url;
             localStorage.setItem(`screww_contractor_profile_${user.id}`, JSON.stringify(existingLocal));
           }
-          const customUser = localStorage.getItem("screww_custom_user");
-          if (customUser) {
-            const parsed = JSON.parse(customUser);
-            if (parsed.user_metadata) delete parsed.user_metadata.avatar_url;
-            delete parsed.avatar_url;
-            localStorage.setItem("screww_custom_user", JSON.stringify(parsed));
-          }
-        } catch {}
+        } catch { /* ignore */ }
 
         if (typeof window !== "undefined") {
           window.dispatchEvent(new CustomEvent("screww:avatar_updated", { detail: { avatar_url: null } }));
@@ -791,7 +683,6 @@ const ContractorEditProfileModal = ({
       // 3. Direct RPC bypass
       try {
         await (supabase.rpc as any)("save_contractor_profile_direct", {
-          p_user_id: user.id,
           p_business_name: cleanBusinessName,
           p_category: normalizedCat,
           p_bio: cleanBio,
@@ -825,7 +716,7 @@ const ContractorEditProfileModal = ({
             languages: profileData.languages || [],
           }
         });
-      } catch {}
+      } catch { /* ignore */ }
 
       try {
         const localBackup = {
@@ -836,7 +727,7 @@ const ContractorEditProfileModal = ({
         };
         localStorage.setItem(`screww_contractor_profile_${user.id}`, JSON.stringify(localBackup));
         localStorage.removeItem("screww_contractor_profile");
-      } catch {}
+      } catch { /* ignore */ }
 
       // Invalidate queries so that ContractorProfile, ContractorDashboard & Contractors List update immediately
       await queryClient.invalidateQueries({ queryKey: ["contractor-profile"] });
@@ -849,7 +740,7 @@ const ContractorEditProfileModal = ({
         if (profileData.avatar_url) {
           window.dispatchEvent(new CustomEvent("screww:avatar_updated", { detail: { avatar_url: profileData.avatar_url } }));
         }
-      } catch {}
+      } catch { /* ignore */ }
 
       toast.success("Profile saved successfully!");
       onClose();
@@ -893,7 +784,7 @@ const ContractorEditProfileModal = ({
                   <div className="flex items-center justify-between text-[11px] font-semibold text-neutral-600 px-0.5">
                     <span>Primary Account Number</span>
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1">
-                      <CheckCircle2 className="h-3 w-3" /> {displayPhone ? "Verified" : "Not given"}
+                      <CheckCircle2 className="h-3 w-3" /> {displayPhone ? "On profile" : "Not given"}
                     </span>
                   </div>
                   <div className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border border-neutral-200 text-xs font-semibold text-neutral-900 shadow-2xs">
@@ -907,8 +798,8 @@ const ContractorEditProfileModal = ({
                   <div key={pNum} className="space-y-1.5 pt-1">
                     <div className="flex items-center justify-between text-[11px] font-semibold text-neutral-600 px-0.5">
                       <span>Alternate Number #{idx + 1}</span>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1">
-                        <CheckCircle2 className="h-3 w-3" /> Verified
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-neutral-100 text-neutral-600 border border-neutral-200">
+                        Contact only
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl bg-white border border-neutral-200 text-xs font-semibold text-neutral-900 shadow-2xs">
@@ -942,90 +833,42 @@ const ContractorEditProfileModal = ({
                       </button>
                     </div>
 
-                    {!isPhoneOtpSent ? (
-                      <div className="space-y-2">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-semibold text-neutral-500 bg-neutral-100 px-2 py-2 rounded-lg border border-neutral-200 shrink-0">
-                            +91
-                          </span>
-                          <Input
-                            type="tel"
-                            maxLength={10}
-                            placeholder="Enter 10-digit mobile number"
-                            value={newPhoneInput}
-                            onChange={(e) => setNewPhoneInput(e.target.value.replace(/\D/g, "").slice(0, 10))}
-                            className="h-9 text-xs rounded-xl"
-                          />
-                        </div>
-                        <div className="flex items-center justify-end gap-2 pt-1">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={handleCancelAddPhone}
-                            className="h-8 text-xs font-semibold rounded-lg"
-                          >
-                            Cancel
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            disabled={newPhoneInput.length !== 10 || isSendingOtp}
-                            onClick={handleSendAdditionalPhoneOtp}
-                            className="h-8 text-xs font-bold rounded-lg bg-black hover:bg-neutral-800 text-white cursor-pointer"
-                          >
-                            {isSendingOtp ? (
-                              <>
-                                <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
-                                Sending OTP...
-                              </>
-                            ) : (
-                              "Send OTP"
-                            )}
-                          </Button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="space-y-2">
-                        <p className="text-[11px] text-neutral-600">
-                          Enter 6-digit verification code sent to <strong>+91 {newPhoneInput}</strong>
-                        </p>
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2 max-w-md">
+                        <span className="text-xs font-semibold text-neutral-500 bg-neutral-100 px-2 py-2 rounded-lg border border-neutral-200 shrink-0">
+                          +91
+                        </span>
                         <Input
-                          type="text"
-                          maxLength={6}
-                          placeholder="6-digit OTP"
-                          value={newPhoneOtp}
-                          onChange={(e) => setNewPhoneOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                          className="h-9 text-center font-mono tracking-widest text-sm rounded-xl font-bold"
+                          type="tel"
+                          inputMode="numeric"
+                          maxLength={10}
+                          placeholder="10-digit mobile number"
+                          value={newPhoneInput}
+                          onChange={(e) => setNewPhoneInput(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                          className="h-9 text-xs rounded-xl sm:w-64 max-w-[280px]"
                         />
-                        <div className="flex items-center justify-between pt-1">
-                          <button
-                            type="button"
-                            disabled={phoneTimer > 0 || isSendingOtp}
-                            onClick={handleSendAdditionalPhoneOtp}
-                            className="text-[11px] font-semibold text-neutral-600 hover:text-black disabled:opacity-50 cursor-pointer"
-                          >
-                            {phoneTimer > 0 ? `Resend in ${phoneTimer}s` : "Resend OTP"}
-                          </button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            disabled={newPhoneOtp.length !== 6 || isVerifyingOtp}
-                            onClick={handleVerifyAndAddPhone}
-                            className="h-8 text-xs font-bold rounded-lg bg-black hover:bg-neutral-800 text-white cursor-pointer"
-                          >
-                            {isVerifyingOtp ? (
-                              <>
-                                <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
-                                Verifying...
-                              </>
-                            ) : (
-                              "Verify & Add"
-                            )}
-                          </Button>
-                        </div>
                       </div>
-                    )}
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={handleCancelAddPhone}
+                          className="h-8 text-xs font-semibold rounded-lg"
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={newPhoneInput.length !== 10}
+                          onClick={handleAddAdditionalPhone}
+                          className="h-8 text-xs font-bold rounded-lg bg-black hover:bg-neutral-800 text-white cursor-pointer"
+                        >
+                          Add number
+                        </Button>
+                      </div>
+                    </div>
                   </div>
                 ) : (
                   additionalPhones.length < 2 && (
@@ -1041,7 +884,7 @@ const ContractorEditProfileModal = ({
                 )}
 
                 <p className="text-[10px] text-neutral-400">
-                  Homeowners and clients can reach your business on any of your verified phone numbers.
+                  Signed-in homeowners can reach your business on these numbers. They are kept private from the public profile.
                 </p>
               </div>
 

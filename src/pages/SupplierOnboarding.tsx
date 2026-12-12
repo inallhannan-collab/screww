@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
+import { uploadKycDocument } from "@/lib/kycStorage";
 import { toast } from "sonner";
 import { indianCities } from "@/data/seedData";
 import { createNotification } from "@/services/notificationService";
@@ -16,6 +17,7 @@ import {
   Upload, CheckCircle2, Building2, MapPin, Package,
   Image as ImageIcon, Camera
 } from "lucide-react";
+import { uploadMedia } from "@/lib/mediaUpload";
 
 const STEPS = [
   { icon: Briefcase, label: "Business Details" },
@@ -59,13 +61,8 @@ const SupplierOnboarding = () => {
 
   const progress = ((currentStep + 1) / STEPS.length) * 100;
 
-  const uploadFile = async (file: File, folder: string) => {
-    const ext = file.name.split(".").pop();
-    const path = `${user!.id}/${folder}/${Date.now()}.${ext}`;
-    const { data, error } = await supabase.storage.from("contractor-uploads").upload(path, file);
-    if (error) throw error;
-    const { data: urlData } = supabase.storage.from("contractor-uploads").getPublicUrl(data.path);
-    return urlData.publicUrl;
+  const uploadFile = async (file: File, folder: "supplier-business-photos" | "supplier-branding") => {
+    return (await uploadMedia(file, folder === "supplier-branding" ? "logo" : "business-photo")).url;
   };
 
   const handleComplete = async () => {
@@ -75,7 +72,8 @@ const SupplierOnboarding = () => {
       // 1. Upload Verification Document
       let docUrl = "";
       if (verificationDoc) {
-        docUrl = await uploadFile(verificationDoc, "supplier-verification");
+        // Private bucket; the DB stores the object path, viewed via a signed URL.
+        docUrl = await uploadKycDocument(verificationDoc, "supplier-verification");
       }
 
       // 2. Upload Business Photo

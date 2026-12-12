@@ -28,7 +28,8 @@ import {
   MessageSquare,
 } from "lucide-react";
 import ScrewwIcon from "@/components/ScrewwIcon";
-import { useAuth, isValidUUID, checkIsAdmin } from "@/hooks/useAuth";
+import { useAuth, isValidUUID } from "@/hooks/useAuth";
+import { isContractorAccount } from "@/lib/roles";
 import { supabase } from "@/integrations/supabase/client";
 import SupportModal from "@/components/SupportModal";
 import ContractorEditProfileModal from "@/components/ContractorEditProfileModal";
@@ -74,10 +75,7 @@ const Navbar = () => {
   const queryClient = useQueryClient();
   const { triggerSlide, getCurrentTabIndex } = useSwipeNavigation();
 
-  const isContractorUser =
-    role === "contractor" ||
-    user?.user_metadata?.role === "contractor" ||
-    (user?.id ? Boolean(localStorage.getItem(`screww_contractor_profile_${user.id}`)) : false);
+  const isContractorUser = isContractorAccount(user, role);
 
   const handleConfirmSignOut = async () => {
     setShowSignOutConfirm(false);
@@ -195,16 +193,7 @@ const Navbar = () => {
           return parsed.avatar_url;
         }
       }
-
-      const customUser = localStorage.getItem("screww_custom_user");
-      if (customUser) {
-        const parsed = JSON.parse(customUser);
-        const aUrl = parsed?.user_metadata?.avatar_url || parsed?.avatar_url;
-        if (aUrl && !aUrl.includes("placeholder") && !aUrl.includes("contr_1")) {
-          return aUrl;
-        }
-      }
-    } catch {}
+    } catch { /* ignore */ }
     return "";
   });
 
@@ -235,16 +224,6 @@ const Navbar = () => {
           }
         }
 
-        const customUser = localStorage.getItem("screww_custom_user");
-        if (customUser) {
-          const parsed = JSON.parse(customUser);
-          const aUrl = parsed?.user_metadata?.avatar_url || parsed?.avatar_url;
-          if (aUrl && !aUrl.includes("placeholder") && !aUrl.includes("contr_1")) {
-            if (isMounted) setUserAvatarUrl(aUrl);
-            return;
-          }
-        }
-
         const globalProf = localStorage.getItem("screww_contractor_profile");
         if (globalProf) {
           const parsed = JSON.parse(globalProf);
@@ -253,7 +232,7 @@ const Navbar = () => {
             return;
           }
         }
-      } catch {}
+      } catch { /* ignore */ }
 
       try {
         if (user.id && isValidUUID(user.id)) {
@@ -353,7 +332,7 @@ const Navbar = () => {
         </DropdownMenuLabel>
         <DropdownMenuSeparator className="my-1" />
         {role === "contractor" && (
-          <DropdownMenuItem onClick={() => navigate(`/contractor/${user.id}`)} className="cursor-pointer text-xs font-semibold py-2">
+          <DropdownMenuItem onClick={() => user && navigate(`/contractor/${user.id}`)} className="cursor-pointer text-xs font-semibold py-2">
             <Eye className="h-3.5 w-3.5 mr-2 text-gray-500" /> View Public Profile
           </DropdownMenuItem>
         )}
@@ -365,7 +344,7 @@ const Navbar = () => {
             <Briefcase className="h-3.5 w-3.5 mr-2 text-gray-500" /> My Projects
           </DropdownMenuItem>
         )}
-        {(role === "admin" || checkIsAdmin(user?.email, user?.phone || (user?.user_metadata as any)?.phone)) && (
+        {role === "admin" && (
           <DropdownMenuItem onClick={() => navigate("/admin")} className="cursor-pointer text-xs font-semibold py-2">
             <ShieldCheck className="h-3.5 w-3.5 mr-2" /> Admin Dashboard
           </DropdownMenuItem>

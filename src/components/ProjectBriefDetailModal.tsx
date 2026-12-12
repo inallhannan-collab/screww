@@ -127,7 +127,7 @@ export const ProjectBriefDetailModal: React.FC<ProjectBriefDetailModalProps> = (
       `PROJECT BRIEF: ${job.title}`,
       `• Trade / Category: ${parsed.services.join(", ")}`,
       `• Location: ${parsed.locationDisplay || job.city || "N/A"}`,
-      Boolean(parsed.budgetDisplay || job.budget_range) ? `• Budget: ${parsed.budgetDisplay || job.budget_range}` : "",
+      parsed.budgetDisplay || job.budget_range ? `• Budget: ${parsed.budgetDisplay || job.budget_range}` : "",
       parsed.propertyType ? `• Property: ${parsed.propertyType}` : "",
       parsed.areaDisplay ? `• Built-up Area: ${parsed.areaDisplay}` : "",
       parsed.layoutDisplay ? `• Layout: ${parsed.layoutDisplay}` : "",

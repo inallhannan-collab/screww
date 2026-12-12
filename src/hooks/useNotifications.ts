@@ -18,8 +18,7 @@ export function useNotifications() {
   const [notifications, setNotifications] = useState<AppNotification[]>(() => {
     if (typeof window === "undefined") return [];
     try {
-      const rawUser = localStorage.getItem("screww_custom_user");
-      const uid = user?.id || (rawUser ? JSON.parse(rawUser)?.id : undefined);
+      const uid = user?.id;
       return uid ? getCachedUserNotifications(uid) : [];
     } catch {
       return [];
@@ -71,7 +70,7 @@ export function useNotifications() {
         const parsed = JSON.parse(localProf);
         if (parsed?.id) contractorProfId = parsed.id;
       }
-    } catch {}
+    } catch { /* ignore */ }
 
     const isNotificationForMe = (notif: any): boolean => {
       if (!notif || !user?.id) return false;
@@ -233,7 +232,7 @@ export function useNotifications() {
           handleIncomingNotification(event?.data);
         };
       }
-    } catch {}
+    } catch { /* ignore */ }
 
     // Also listen for localStorage updates from other windows/tabs
     const handleStorageUpdate = (e: StorageEvent) => {
@@ -304,13 +303,13 @@ export function useNotifications() {
       if (notifBroadcastChannel) {
         try {
           notifBroadcastChannel.close();
-        } catch {}
+        } catch { /* ignore */ }
       }
       clearInterval(interval);
       if (globalBroadcastChannel) {
         try {
           supabase.removeChannel(globalBroadcastChannel);
-        } catch {}
+        } catch { /* ignore */ }
       }
       if (channel) {
         supabase.removeChannel(channel);

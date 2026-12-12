@@ -133,7 +133,7 @@ export function parseJobBrief(
   }
 
   // Strip all HTML comments (e.g. <!-- BRIEF_META: ... -->) completely
-  let cleanDesc = rawDesc.replace(/<!--[\s\S]*?-->/g, "").trim();
+  const cleanDesc = rawDesc.replace(/<!--[\s\S]*?-->/g, "").trim();
 
   // Extract images from metadata or embedded tags (sanitizing URLs to prevent key leakage)
   let images: string[] = [];
@@ -153,18 +153,18 @@ export function parseJobBrief(
   let propertyType = meta?.propertyType;
   let areaDisplay = meta?.totalArea ? `${meta.totalArea} ${meta.areaUnit || "Sq Ft"}` : undefined;
   
-  let layoutParts: string[] = [];
+  const layoutParts: string[] = [];
   if (meta?.bedrooms) layoutParts.push(formatBedrooms(meta.bedrooms));
   if (meta?.bathrooms) layoutParts.push(formatBathrooms(meta.bathrooms));
   if (meta?.floors) layoutParts.push(formatFloors(meta.floors));
   let layoutDisplay = layoutParts.length > 0 ? layoutParts.join(" • ") : undefined;
 
-  let timelineParts: string[] = [];
+  const timelineParts: string[] = [];
   if (meta?.startDate) timelineParts.push(`Start: ${meta.startDate}`);
   if (meta?.completionDate) timelineParts.push(`Target: ${meta.completionDate}`);
   let timelineDisplay = timelineParts.length > 0 ? timelineParts.join(" → ") : undefined;
 
-  let locationParts: string[] = [];
+  const locationParts: string[] = [];
   if (meta?.fullAddress) locationParts.push(meta.fullAddress);
   if (meta?.pincode) locationParts.push(`PIN: ${meta.pincode}`);
   let locationDisplay = locationParts.length > 0 ? locationParts.join(", ") : undefined;
@@ -460,12 +460,12 @@ export function getProjectVisibility(job: any): "public" | "private" {
     if (parsed.rawMeta?.visibility === "private" || parsed.rawMeta?.visibility === "public") {
       return parsed.rawMeta.visibility;
     }
-  } catch {}
+  } catch { /* ignore */ }
   if (typeof window !== "undefined" && job.id) {
     try {
       const local = localStorage.getItem(`screww_project_visibility_${job.id}`);
       if (local === "private" || local === "public") return local as "public" | "private";
-    } catch {}
+    } catch { /* ignore */ }
   }
   return "public";
 }

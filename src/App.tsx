@@ -5,18 +5,33 @@ import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider, useAuth } from "@/hooks/useAuth";
+import { isContractorAccount } from "@/lib/roles";
 import ScrollToTop from "@/components/ScrollToTop";
 import { SwipeNavigationProvider } from "@/context/SwipeNavigationContext";
 import { supabase } from "@/integrations/supabase/client";
 import PullToRefresh from "@/components/PullToRefresh";
 import { MobileAppBridge } from "@/components/MobileAppBridge";
+import { UserStateSync } from "@/services/userStateSync";
+import { NativeAppServices } from "@/components/NativeAppServices";
+import { reportError } from "@/lib/errorReporting";
 import { SEOManager } from "@/components/SEOManager";
 
-// Core routes loaded directly for instant rendering without loading screens
+// Home and sign-in load with the first bundle. Feed and Contractors are split out (they are the
+// largest pages) and prefetched right after the first screen renders, so tab switches stay instant.
 import Index from "./pages/Index.tsx";
-import Contractors from "./pages/Contractors.tsx";
-import Feed from "./pages/Feed.tsx";
 import Auth from "./pages/Auth.tsx";
+const loadFeed = () => import("./pages/Feed.tsx");
+const loadContractors = () => import("./pages/Contractors.tsx");
+const Feed = lazy(loadFeed);
+const Contractors = lazy(loadContractors);
+if (typeof window !== "undefined") {
+  const prefetchTabs = () => {
+    void loadFeed();
+    void loadContractors();
+  };
+  if ("requestIdleCallback" in window) window.requestIdleCallback(prefetchTabs, { timeout: 3000 });
+  else setTimeout(prefetchTabs, 1500);
+}
 
 // Code-split heavy and secondary routes
 const ContractorOnboarding = lazy(() => import("./pages/ContractorOnboarding.tsx"));
@@ -41,6 +56,8 @@ const CommentedPosts = lazy(() => import("./pages/CommentedPosts.tsx"));
 const SavedPosts = lazy(() => import("./pages/SavedPosts.tsx"));
 const Notifications = lazy(() => import("./pages/Notifications.tsx"));
 const NotFound = lazy(() => import("./pages/NotFound.tsx"));
+const AuthCallback = lazy(() => import("./pages/AuthCallback.tsx"));
+const AuthConfirm = lazy(() => import("./pages/AuthConfirm.tsx"));
 
 const PageLoadingFallback = () => (
   <div className="min-h-screen flex items-center justify-center bg-white text-slate-500 font-medium">
@@ -71,13 +88,13 @@ class RootErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error("RootErrorBoundary caught:", error, errorInfo);
+    reportError(error, "RootErrorBoundary");
   }
 
   handleReload = () => {
     try {
-      localStorage.removeItem("screww_custom_user");
       sessionStorage.clear();
-    } catch {}
+    } catch { /* ignore */ }
     window.location.href = "/";
   };
 
@@ -111,31 +128,29 @@ const RoutePreserver = () => {
       localStorage.removeItem("screww_last_active_route");
       sessionStorage.removeItem("screww_last_active_route");
       localStorage.removeItem("screww_has_skipped_onboarding");
-    } catch {}
+    } catch { /* ignore */ }
   }, []);
 
   return null;
 };
 
+/**
+ * Old-style recovery links (implicit flow, #type=recovery) still land on arbitrary pages: send them to
+ * the reset screen. The current links go to /auth/confirm, which verifies the token itself, and the
+ * in-app reset (email code) stays inside the sign-in flow, so neither is redirected here.
+ */
 const AuthRecoveryRedirector = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { authEvent } = useAuth();
 
   useEffect(() => {
+    if (location.pathname.startsWith("/auth")) return;
     const hash = window.location.hash || "";
     const search = window.location.search || "";
     const isRecovery =
-      hash.includes("type=recovery") ||
-      search.includes("type=recovery") ||
-      search.includes("mode=reset-password") ||
-      search.includes("step=reset-password") ||
-      authEvent === "PASSWORD_RECOVERY";
-
-    if (isRecovery && location.pathname !== "/auth") {
-      navigate("/auth?mode=reset-password", { replace: true });
-    }
-  }, [authEvent, location.pathname, navigate]);
+      hash.includes("type=recovery") || search.includes("mode=reset-password") || search.includes("step=reset-password");
+    if (isRecovery) navigate("/auth?mode=reset-password", { replace: true });
+  }, [location.pathname, navigate]);
 
   return null;
 };
@@ -149,10 +164,7 @@ const OnboardingRouteGuard = () => {
     if (loading || !user) return;
 
     // Check if user is a contractor
-    const isContractor =
-      role === "contractor" ||
-      user.user_metadata?.role === "contractor" ||
-      localStorage.getItem("screww_cached_role") === "contractor";
+    const isContractor = isContractorAccount(user, role);
 
     if (!isContractor) return;
 
@@ -242,14 +254,6 @@ const AuthRequiredGuard = () => {
   useEffect(() => {
     if (loading || user) return;
 
-    // Fast check for cached authenticated identity
-    const hasCachedUser = Boolean(
-      localStorage.getItem("screww_custom_user") ||
-      localStorage.getItem("screww_user_id") ||
-      localStorage.getItem("screww_cached_role")
-    );
-    if (hasCachedUser) return;
-
     const publicAllowed = [
       "/auth",
       "/terms",
@@ -300,7 +304,7 @@ const App = () => {
         }
       }
       keysToRemove.forEach((k) => localStorage.removeItem(k));
-    } catch {}
+    } catch { /* ignore */ }
 
     // Prevent Radix UI from locking body scroll and breaking sticky/fixed headers
     const observer = new MutationObserver(() => {
@@ -327,6 +331,8 @@ const App = () => {
               <SwipeNavigationProvider>
                 <PullToRefresh />
                 <AuthRecoveryRedirector />
+                <UserStateSync />
+                <NativeAppServices />
                 <OnboardingRouteGuard />
                 <AuthRequiredGuard />
                 <Suspense fallback={<PageLoadingFallback />}>
@@ -354,6 +360,8 @@ const App = () => {
                     <Route path="/how-it-works" element={<HowItWorks />} />
                     <Route path="/how-screww-works" element={<Navigate to="/how-it-works" replace />} />
                     <Route path="/auth" element={<Auth />} />
+                    <Route path="/auth/callback" element={<AuthCallback />} />
+                    <Route path="/auth/confirm" element={<AuthConfirm />} />
                     <Route path="/onboarding" element={<ContractorOnboarding />} />
                     <Route path="/admin" element={<AdminDashboard />} />
                     <Route path="/dashboard" element={<ContractorDashboard />} />

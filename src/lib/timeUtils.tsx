@@ -65,7 +65,7 @@ function subscribeToGlobalTicker(listener: () => void): () => void {
       tickerListeners.forEach((l) => {
         try {
           l();
-        } catch {}
+        } catch { /* ignore */ }
       });
     }, 1000);
   }

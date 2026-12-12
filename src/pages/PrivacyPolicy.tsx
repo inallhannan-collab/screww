@@ -60,11 +60,11 @@ const policySections: PolicySection[] = [
       },
       {
         label: "Contact Mobile Number (Phone)",
-        desc: "Collected during signup. Used for passwordless One-Time Password (OTP) verification, authenticating account access, transmitting critical project quote alerts, and facilitating direct authorized communication between clients and verified contractors."
+        desc: "Optional at signup and on project briefs. Used to sign in with your mobile number and password (only for numbers verified on older accounts), and shared with a professional only after you accept their interest in your project."
       },
       {
         label: "Email Address",
-        desc: "Collected during registration or profile management. Used for account recovery, service announcements, monthly statements, digital quotations, receipts, and formal support correspondence."
+        desc: "Collected during registration (or from Google if you choose Sign in with Google). Used to confirm your account with a 6-digit code, sign-in codes, password reset, service announcements, and support correspondence."
       },
       {
         label: "City, Locality, and Pincode (Service Area)",
@@ -151,7 +151,7 @@ const policySections: PolicySection[] = [
     highlight: "We collect data strictly to deliver, secure, and improve construction networking services.",
     content: [
       "Under Section 4 and Section 6 of the DPDP Act, 2023, SCREWW processes personal data strictly for specified, legitimate purposes:",
-      "1. Account Verification & Authentication: To verify genuine phone numbers via SMS OTP and maintain secure authenticated sessions without vulnerable passwords.",
+      "1. Account Verification & Authentication: To confirm your email address with a one-time code, protect sign-in with passwords, Google sign-in and an automated bot check, and keep your session secure.",
       "2. Matchmaking & Quote Delivery: To enable homeowners to discover nearby licensed trades and allow contractors to submit tailored proposals.",
       "3. Direct Communication: To enable direct coordination between hiring clients and verified trade specialists with zero intermediary markups.",
       "4. Quality Assurance & Trust Scores: To compute platform trust scores, authenticate portfolio entries, and maintain verified reviews.",
@@ -227,8 +227,11 @@ const policySections: PolicySection[] = [
       "• Your profile, full name, phone number, and email are permanently purged from auth and database stores.",
       "• All contractor/supplier public listings, portfolio showcase photos, and experience timelines are erased.",
       "• Project briefs, quote requests, notification logs, and support inquiries are deleted.",
+      "• Your likes, comments, saved items, follows, supplier orders and push notification registrations are deleted, and your uploaded photos and documents are removed from storage.",
       "• All client-side cookies, authentication tokens, and cached records in your browser are completely cleared.",
-      "• This action is final and irrecoverable, fulfilling your statutory Right to Erasure."
+      "• Encrypted backups made before the deletion are kept for at most 14 days and then deleted.",
+      "• This action is final and irrecoverable, fulfilling your statutory Right to Erasure.",
+      "Right to Access: on the same page (https://screww.in/delete-account) you can download a copy of all the data we hold about you, as a JSON file, at any time."
     ]
   },
   {
@@ -241,18 +244,34 @@ const policySections: PolicySection[] = [
       "• In-Transit Encryption: All traffic between your browser/device and our servers is encrypted using Transport Layer Security (TLS 1.3 / HTTPS) with modern cipher suites.",
       "• At-Rest Encryption: Database records and media assets are stored on encrypted volumes utilizing AES-256 standard encryption.",
       "• Role-Based Access Controls (RBAC): Only authorized engineering personnel with audited credentials and multi-factor authentication can access infrastructure backends.",
-      "• Automated Security Logging: Real-time monitoring detects rate-limit abuses, abnormal OTP dispatch attempts, and suspicious account behaviors."
+      "• Automated Security Logging: Real-time monitoring detects rate-limit abuses, repeated failed sign-in attempts, and suspicious account behaviors."
     ]
   },
   {
     id: 12,
     title: "Third-Party Service Providers (Data Processors)",
     category: "How We Use Data",
-    highlight: "We partner only with vetted cloud infrastructure and telecommunication providers.",
+    highlight: "We partner only with vetted cloud infrastructure and email delivery providers.",
     items: [
       {
-        label: "SMS Gateway (Fast2SMS)",
-        desc: "Used exclusively to transmit the 6-digit numeric OTP to your Indian mobile number during login or verification. No other profile information is shared with SMS carriers."
+        label: "Email Delivery (Brevo)",
+        desc: "Delivers account emails such as sign-up confirmation codes, sign-in codes and password reset codes. Only your email address and the message are shared."
+      },
+      {
+        label: "Bot Protection (Cloudflare Turnstile)",
+        desc: "Checks that sign-in and sign-up requests come from a person, not an automated script. It does not use advertising cookies."
+      },
+      {
+        label: "Google Sign-In (Google)",
+        desc: "Only if you choose Sign in with Google: Google shares your name, email address and profile photo with us."
+      },
+      {
+        label: "Push Notifications (Firebase Cloud Messaging, Google)",
+        desc: "Android app only, if you allow notifications: a device token and the text of the notification (for example, a new lead) are sent to Google to deliver it to your phone."
+      },
+      {
+        label: "Error Reports (our own database)",
+        desc: "If the app crashes, the error message, the page path, the app version and your account ID are saved so we can fix it. Kept for 30 days. No third party receives them."
       },
       {
         label: "Database & Cloud Infrastructure (Supabase / AWS)",

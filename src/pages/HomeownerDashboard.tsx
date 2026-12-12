@@ -1,6 +1,8 @@
 import { useState, useEffect } from "react";
 import { useAuth, isValidUUID } from "@/hooks/useAuth";
+import { isContractorAccount } from "@/lib/roles";
 import { supabase } from "@/integrations/supabase/client";
+import { JOB_POST_COLUMNS, attachJobContacts } from "@/lib/privateData";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -112,13 +114,7 @@ const HomeownerDashboard = () => {
   const [isSubmittingDecline, setIsSubmittingDecline] = useState(false);
 
   useEffect(() => {
-    if (
-      user && (
-        role === "contractor" ||
-        user?.user_metadata?.role === "contractor" ||
-        Boolean(localStorage.getItem(`screww_contractor_profile_${user.id}`))
-      )
-    ) {
+    if (isContractorAccount(user, role)) {
       navigate("/contractor-dashboard", { replace: true });
       return;
     }
@@ -191,10 +187,6 @@ const HomeownerDashboard = () => {
       if (user?.id && isValidUUID(user.id)) {
         orConditions.push(`homeowner_id.eq.${user.id}`);
       }
-      const cleanPhone = (user?.user_metadata?.phone || (user as any)?.phone || "").replace(/\D/g, "").slice(-10);
-      if (cleanPhone && cleanPhone.length === 10) {
-        orConditions.push(`homeowner_phone.eq.${cleanPhone}`);
-      }
       if (storedIds.length > 0) {
         orConditions.push(`id.in.(${storedIds.join(",")})`);
       }
@@ -203,14 +195,14 @@ const HomeownerDashboard = () => {
       if (orConditions.length > 0) {
         const { data: jobsData, error: jobsError } = await supabase
           .from("job_posts")
-          .select("*")
+          .select(JOB_POST_COLUMNS)
           .or(orConditions.join(","))
           .neq("status", "cancelled")
           .neq("status", "removed")
           .order("created_at", { ascending: false });
 
         if (!jobsError && jobsData) {
-          jobsList = jobsData;
+          jobsList = await attachJobContacts(jobsData as any[]);
         }
       }
 
@@ -233,7 +225,7 @@ const HomeownerDashboard = () => {
           try {
             const local = JSON.parse(localStorage.getItem(`screww_job_interests_${j.id}`) || "[]");
             if (Array.isArray(local)) localCount = local.length;
-          } catch {}
+          } catch { /* ignore */ }
           const totalCount = Math.max(countMap[j.id] || 0, j.interested_count || 0, localCount);
           return { ...j, interested_count: totalCount };
         });
@@ -251,14 +243,7 @@ const HomeownerDashboard = () => {
   const handleSubmitReview = async () => {
     if (!selectedRequest || !user) return;
     
-    const isContractorUser = Boolean(
-      user && (
-        role === "contractor" ||
-        user?.user_metadata?.role === "contractor" ||
-        user?.user_metadata?.account_type === "contractor" ||
-        Boolean(localStorage.getItem(`screww_contractor_profile_${user.id}`))
-      )
-    );
+    const isContractorUser = isContractorAccount(user, role);
     if (isContractorUser) {
       toast.error("Contractor accounts cannot submit reviews. Only registered homeowners can rate contractors.");
       return;

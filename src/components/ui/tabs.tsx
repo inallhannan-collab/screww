@@ -2,6 +2,7 @@ import * as React from "react";
 import * as TabsPrimitive from "@radix-ui/react-tabs";
 
 import { cn } from "@/lib/utils";
+import { isSignedInHint } from "@/lib/authState";
 
 const Tabs = TabsPrimitive.Root;
 
@@ -29,12 +30,9 @@ const TabsTrigger = React.forwardRef<
   React.useImperativeHandle(ref, () => innerRef.current as HTMLButtonElement);
 
   const handleClick = (e: React.MouseEvent<HTMLButtonElement>) => {
-    // Check local authentication state
-    const customUser = localStorage.getItem("screww_custom_user");
-    const supabaseSession = localStorage.getItem("sb-zcgfskkewvrmxeyqfptj-auth-token") || localStorage.getItem("supabase.auth.token");
-    const isAuthed = Boolean(customUser || supabaseSession);
-
-    if (!isAuthed) {
+    // UI hint only (data access is enforced by RLS). The session itself may live in encrypted
+    // native storage, so ask the auth provider instead of scanning localStorage.
+    if (!isSignedInHint()) {
       e.preventDefault();
       e.stopPropagation();
       const tabLabel = typeof props.children === "string" ? props.children : "this tab";

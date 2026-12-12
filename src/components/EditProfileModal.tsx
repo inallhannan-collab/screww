@@ -150,21 +150,7 @@ const EditProfileModal = ({ isOpen, onClose }: EditProfileModalProps) => {
             .or(`id.eq.${effectiveUserId},user_id.eq.${effectiveUserId}`);
         }
       }
-
-      // 4. Update localStorage and AuthContext
-      try {
-        const stored = localStorage.getItem("screww_custom_user");
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          if (!parsed.user_metadata) parsed.user_metadata = {};
-          parsed.user_metadata.full_name = cleanName;
-          parsed.user_metadata.location = cleanLocation;
-          parsed.user_metadata.city = cleanLocation;
-          parsed.full_name = cleanName;
-          parsed.location = cleanLocation;
-          localStorage.setItem("screww_custom_user", JSON.stringify(parsed));
-        }
-      } catch (e) { }
+      // 4. Update the in-memory user (display only)
 
       if (user) {
         const updatedUser = {

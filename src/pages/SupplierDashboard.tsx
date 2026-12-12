@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
+import { getKycDocumentUrl } from "@/lib/kycStorage";
+import { SUPPLIER_PROFILE_COLUMNS, getMySupplierDocsUrl } from "@/lib/privateData";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Package, ShieldAlert, BarChart3, TrendingUp, Building2, Plus, Trash2, Loader2, AlertCircle, Mail, MessageSquare, Check, X, ShoppingBag, Edit, Upload, Lock, Star } from "lucide-react";
@@ -25,6 +27,7 @@ import { toast } from "sonner";
 import { indianCities } from "@/data/seedData";
 import StatusTracker from "@/components/StatusTracker";
 import { validatePasswordStrength } from "@/pages/Auth";
+import { uploadMedia } from "@/lib/mediaUpload";
 
 const POSSIBLE_MATERIALS = [
   { name: "Cement (OPC/PPC)", category: "Cement & Concrete" },
@@ -99,7 +102,7 @@ export default function SupplierDashboard() {
         // 1. Fetch Profile
         const { data: profileData, error: profileError } = await supabase
           .from("supplier_profiles")
-          .select("*, profiles(avatar_url)")
+          .select(`${SUPPLIER_PROFILE_COLUMNS}, profiles(avatar_url)`)
           .eq("user_id", user.id)
           .maybeSingle();
 
@@ -108,7 +111,8 @@ export default function SupplierDashboard() {
         }
 
         if (profileData) {
-          setProfile(profileData);
+          const docsUrl = await getKycDocumentUrl(await getMySupplierDocsUrl());
+          setProfile({ ...profileData, verification_docs_url: docsUrl });
           setProfileData({
             business_name: profileData.business_name || "",
             phone: profileData.phone || "",
@@ -245,23 +249,8 @@ export default function SupplierDashboard() {
     }
   };
 
-  const uploadFile = async (file: File, folder: string) => {
-    if (!user) throw new Error("Not authenticated");
-    const ext = file.name.split(".").pop();
-    const fileName = `${Math.random().toString(36).substring(2)}-${Date.now()}.${ext}`;
-    const path = `${user.id}/${folder}/${fileName}`;
-    
-    const { data, error } = await supabase.storage
-      .from("contractor-uploads")
-      .upload(path, file);
-      
-    if (error) throw error;
-    
-    const { data: urlData } = supabase.storage
-      .from("contractor-uploads")
-      .getPublicUrl(data.path);
-      
-    return urlData.publicUrl;
+  const uploadFile = async (file: File, folder: "avatar" | "portfolio") => {
+    return (await uploadMedia(file, folder === "avatar" ? "logo" : "product")).url;
   };
 
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {

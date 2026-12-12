@@ -88,7 +88,7 @@ const HowItWorks = () => {
     {
       question: "How are contractors verified?",
       answer:
-        "We verify each contractor's mobile number through an OTP, review their listed business or trade details, and check their location and uploaded work photos before listing them.",
+        "We confirm each contractor's email address with a one-time code, review their listed business or trade details, and check their location and uploaded work photos before listing them.",
     },
     {
       question: "How do contractors find work through SCREWW?",

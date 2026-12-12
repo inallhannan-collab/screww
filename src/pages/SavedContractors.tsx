@@ -2,7 +2,6 @@ import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import Layout from "@/components/Layout";
 import { useAuth } from "@/hooks/useAuth";
-import { supabase } from "@/integrations/supabase/client";
 import {
   Bookmark,
   Star,
@@ -14,7 +13,7 @@ import {
 import {
   getSavedContractors,
   removeSavedContractor,
-  saveContractor,
+  syncSavedContractors,
   SavedContractor,
   SAVED_CONTRACTORS_UPDATED_EVENT,
 } from "@/services/savedContractorsService";
@@ -42,60 +41,10 @@ export const SavedContractors: React.FC = () => {
     };
   }, [user?.id]);
 
-  // Sync any followed contractors from feed or Supabase
+  // The server list is the source of truth; refresh the cache whenever this page opens.
   useEffect(() => {
-    const followedKeys = [
-      user?.id ? `screww_followed_contractors_${user.id}` : null,
-      "screww_followed_contractors",
-    ].filter(Boolean) as string[];
-
-    const followedIds: string[] = [];
-    followedKeys.forEach((k) => {
-      try {
-        const raw = localStorage.getItem(k);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) {
-            parsed.forEach((id) => id && followedIds.push(String(id)));
-          }
-        }
-      } catch {}
-    });
-
-    if (followedIds.length > 0) {
-      const missingIds = followedIds.filter((id) => !savedList.some((s) => String(s.id) === id));
-      if (missingIds.length > 0) {
-        supabase
-          .from("contractor_profiles")
-          .select("id, user_id, business_name, category, city, years_experience, is_verified, reference_contacts")
-          .or(`id.in.(${missingIds.join(",")}),user_id.in.(${missingIds.join(",")})`)
-          .then(({ data }) => {
-            if (data && data.length > 0) {
-              data.forEach((p: any) => {
-                let avatarUrl = "";
-                if (p.reference_contacts && typeof p.reference_contacts === "object") {
-                  avatarUrl = (p.reference_contacts as any).avatar_url || "";
-                }
-                saveContractor(
-                  {
-                    id: p.id,
-                    userId: p.user_id,
-                    name: p.business_name || "Contractor",
-                    trade: p.category || "General Construction",
-                    location: p.city || "India",
-                    experience: p.years_experience ? `${p.years_experience}+ Years` : "Verified",
-                    avatarImage: avatarUrl,
-                    verified: p.is_verified ?? true,
-                  },
-                  user?.id
-                );
-              });
-              setSavedList(getSavedContractors(user?.id));
-            }
-          });
-      }
-    }
-  }, [user?.id, savedList]);
+    if (user?.id) void syncSavedContractors(user.id);
+  }, [user?.id]);
 
   const handleRemove = (contractorId: string, name: string) => {
     removeSavedContractor(contractorId, user?.id);

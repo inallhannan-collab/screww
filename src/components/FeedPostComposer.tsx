@@ -22,12 +22,13 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
+import { isContractorAccount } from "@/lib/roles";
 import { supabase } from "@/integrations/supabase/client";
 import { toSentenceCase, autoCapitalizeFirstLetter } from "@/lib/textFormatters";
 import { createNotification } from "@/services/notificationService";
 import { isGenericContractorName, sanitizeContractorName } from "@/lib/contractorUtils";
 import { getNowIST } from "@/lib/timeUtils";
-import { compressImage } from "@/lib/utils";
+import { MAX_VIDEO_BYTES, fallbackToOriginal, thumbnailUrl, uploadMedia } from "@/lib/mediaUpload";
 
 export interface FeedPostComposerProps {
   onPostCreated?: () => void;
@@ -81,7 +82,7 @@ export const FeedPostComposer: React.FC<FeedPostComposerProps> = ({ onPostCreate
 
   // Detect and fetch contractor profile
   useEffect(() => {
-    let isMounted = true;
+    const isMounted = true;
 
     const detectContractor = async () => {
       if (!user) {
@@ -91,9 +92,7 @@ export const FeedPostComposer: React.FC<FeedPostComposerProps> = ({ onPostCreate
       }
 
       // Check role hints
-      const cachedRole = localStorage.getItem("screww_cached_role");
-      const userMetaRole = user.user_metadata?.role;
-      const isRoleContractor = role === "contractor" || userMetaRole === "contractor" || cachedRole === "contractor";
+      const isRoleContractor = isContractorAccount(user, role);
 
       // 1. Try local backup
       let localProf: any = null;
@@ -102,14 +101,14 @@ export const FeedPostComposer: React.FC<FeedPostComposerProps> = ({ onPostCreate
           localStorage.getItem(`screww_contractor_profile_${user.id}`) ||
           localStorage.getItem("screww_contractor_profile");
         if (raw) localProf = JSON.parse(raw);
-      } catch {}
+      } catch { /* ignore */ }
 
       // 2. Fetch from Supabase contractor_profiles
       let dbProf: any = null;
       try {
         const { data } = await supabase
           .from("contractor_profiles")
-          .select("id, user_id, business_name, category, city, banner_url, reference_contacts, is_verified, approval_status, profiles(full_name, avatar_url)")
+          .select("id, user_id, business_name, category, city, banner_url, reference_contacts, is_verified, approval_status, profiles:public_profiles(full_name, avatar_url)")
           .eq("user_id", user.id)
           .maybeSingle();
 
@@ -127,7 +126,7 @@ export const FeedPostComposer: React.FC<FeedPostComposerProps> = ({ onPostCreate
           .eq("id", user.id)
           .maybeSingle();
         if (data) userProfile = data;
-      } catch {}
+      } catch { /* ignore */ }
 
       const activeProf = dbProf || localProf;
       const isContractor = Boolean(isRoleContractor || activeProf);
@@ -212,36 +211,9 @@ export const FeedPostComposer: React.FC<FeedPostComposerProps> = ({ onPostCreate
     }
   };
 
-  // Upload file helper: uploads to Supabase storage with compressed safe fallback
-  const uploadFile = async (file: File): Promise<string> => {
-    try {
-      const ext = file.name.split(".").pop() || "jpg";
-      const contractorKey = contractorProfile?.id || user?.id || "contractor";
-      const path = `posts/${contractorKey}/${Date.now()}_${Math.random().toString(36).substring(7)}.${ext}`;
-      const { data, error } = await supabase.storage.from("contractor-uploads").upload(path, file, { upsert: true });
-
-      if (!error && data?.path) {
-        const { data: urlData } = supabase.storage.from("contractor-uploads").getPublicUrl(data.path);
-        if (urlData?.publicUrl) return urlData.publicUrl;
-      }
-    } catch (err) {
-      console.warn("Storage upload failed, falling back to safe compressed data URL:", err);
-    }
-
-    // 2. Prevent LocalStorage 5MB Quota Crash: heavily micro-compress fallback data URL if cloud storage failed
-    if (file.type.startsWith("image/")) {
-      try {
-        const compressed = await compressImage(file, 640, 480, 0.6);
-        if (compressed) return compressed;
-      } catch {}
-    }
-
-    return new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onload = (e) => resolve((e.target?.result as string) || "");
-      reader.readAsDataURL(file);
-    });
-  };
+  // Compressed upload into the user's folder. Throws a user-readable error on failure.
+  const uploadFile = async (file: File): Promise<string> => (await uploadMedia(file, "post")).url;
+  const uploadErrorText = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
 
   const onPhotosSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
@@ -256,8 +228,8 @@ export const FeedPostComposer: React.FC<FeedPostComposerProps> = ({ onPostCreate
       }
       setPendingMedia((prev) => [...prev, ...uploaded]);
       toast.success(`${files.length} photo${files.length > 1 ? "s" : ""} attached!`, { id: "media-upload" });
-    } catch {
-      toast.error("Failed to upload photos.", { id: "media-upload" });
+    } catch (err) {
+      toast.error(uploadErrorText(err, "Failed to upload photos."), { id: "media-upload" });
     }
     e.target.value = "";
   };
@@ -266,8 +238,8 @@ export const FeedPostComposer: React.FC<FeedPostComposerProps> = ({ onPostCreate
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (file.size > 100 * 1024 * 1024) {
-      toast.error("Video file size must be under 100MB.");
+    if (file.size > MAX_VIDEO_BYTES) {
+      toast.error("Videos must be under 20 MB. Please trim or compress it first.");
       return;
     }
 
@@ -276,8 +248,8 @@ export const FeedPostComposer: React.FC<FeedPostComposerProps> = ({ onPostCreate
       const url = await uploadFile(file);
       setPendingMedia((prev) => [...prev, { type: "video", url, name: file.name }]);
       toast.success("Video attached successfully!", { id: "video-upload" });
-    } catch {
-      toast.error("Failed to upload video.", { id: "video-upload" });
+    } catch (err) {
+      toast.error(uploadErrorText(err, "Failed to upload video."), { id: "video-upload" });
     }
     e.target.value = "";
   };
@@ -285,16 +257,22 @@ export const FeedPostComposer: React.FC<FeedPostComposerProps> = ({ onPostCreate
   const onBeforeSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const url = await uploadFile(file);
-    setBeforeImage(url);
+    try {
+      setBeforeImage(await uploadFile(file));
+    } catch (err) {
+      toast.error(uploadErrorText(err, "Failed to upload photo."));
+    }
     e.target.value = "";
   };
 
   const onAfterSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const url = await uploadFile(file);
-    setAfterImage(url);
+    try {
+      setAfterImage(await uploadFile(file));
+    } catch (err) {
+      toast.error(uploadErrorText(err, "Failed to upload photo."));
+    }
     e.target.value = "";
   };
 
@@ -339,7 +317,7 @@ export const FeedPostComposer: React.FC<FeedPostComposerProps> = ({ onPostCreate
       try {
         const p = JSON.parse(localProfRaw);
         resolvedLocalId = p.id || p.user_id;
-      } catch {}
+      } catch { /* ignore */ }
     }
     const contractorId = contractorProfile?.id || resolvedLocalId || user?.id || "contractor";
     const contractorName = contractorProfile?.businessName || "Professional";
@@ -404,7 +382,7 @@ export const FeedPostComposer: React.FC<FeedPostComposerProps> = ({ onPostCreate
               existingPosts = refs.social_posts;
             }
           }
-        } catch {}
+        } catch { /* ignore */ }
       }
 
       const updatedPosts = [newPost, ...existingPosts];
@@ -426,12 +404,12 @@ export const FeedPostComposer: React.FC<FeedPostComposerProps> = ({ onPostCreate
           social_posts: updatedPosts as any,
         };
 
-        const targetUserId = currentDoc?.user_id || user?.id;
+        // Only the profile owner may persist posts (the RPC writes the caller's own profile).
+        if (!user?.id || (currentDoc?.user_id && currentDoc.user_id !== user.id)) return;
         let saved = false;
-        if (targetUserId) {
+        {
           try {
             const { error: rpcErr } = await (supabase.rpc as any)("save_contractor_profile_direct", {
-              p_user_id: targetUserId,
               p_reference_contacts: newRef,
             });
             if (!rpcErr) saved = true;
@@ -735,7 +713,7 @@ export const FeedPostComposer: React.FC<FeedPostComposerProps> = ({ onPostCreate
                         <span className="text-[10px] font-medium truncate max-w-full">{m.name || "Video"}</span>
                       </div>
                     ) : (
-                      <img src={m.url} alt="Attached" className="w-full h-full object-cover" />
+                      <img src={thumbnailUrl(m.url)} onError={fallbackToOriginal(m.url)} alt="Attached" className="w-full h-full object-cover" />
                     )}
 
                     <button

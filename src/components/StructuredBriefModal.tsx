@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { MapPin, Calendar, IndianRupee, FileText, Send, Loader2, FolderKanban, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth, isValidUUID } from "@/hooks/useAuth";
+import { isContractorAccount } from "@/lib/roles";
 import { supabase } from "@/integrations/supabase/client";
 import { createNotification } from "@/services/notificationService";
 import { toSentenceCase, autoCapitalizeFirstLetter } from "@/lib/textFormatters";
@@ -153,14 +154,7 @@ const StructuredBriefModal = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [brief, setBrief] = useState<BriefData>(() => getEmptyBrief());
 
-  const isContractorUser = Boolean(
-    user && (
-      role === "contractor" ||
-      user?.user_metadata?.role === "contractor" ||
-      user?.user_metadata?.account_type === "contractor" ||
-      Boolean(localStorage.getItem(`screww_contractor_profile_${user.id}`))
-    )
-  );
+  const isContractorUser = isContractorAccount(user, role);
   const cannotSendAsContractor = recipientType === "contractor" && isContractorUser;
 
   // User posted projects for auto-filling
@@ -173,7 +167,7 @@ const StructuredBriefModal = ({
     if (isOpen) {
       try {
         localStorage.removeItem(STORAGE_KEY);
-      } catch (e) {}
+      } catch (e) { /* ignore */ }
 
       if (initialBrief) {
         setBrief({
@@ -296,7 +290,7 @@ const StructuredBriefModal = ({
     // Clean notes from previous internal tags or visibility lines
     const rawNotes = proj.description || "";
     const matchedNotes = rawNotes
-      .replace(/^[•\-]?\s*Visibility:[^\n]*\n?/gim, "")
+      .replace(/^[•-]?\s*Visibility:[^\n]*\n?/gim, "")
       .replace(/<!--[\s\S]*?-->/g, "")
       .trim();
 
@@ -484,7 +478,7 @@ const StructuredBriefModal = ({
               const existing = JSON.parse(localStorage.getItem(key) || "[]");
               const filtered = existing.filter((item: any) => item.id !== requestRecord.id);
               localStorage.setItem(key, JSON.stringify([requestRecord, ...filtered]));
-            } catch (storageErr) {}
+            } catch (storageErr) { /* ignore */ }
           });
 
           // 3. Dispatch global custom event so any open contractor windows/tabs pick up immediately

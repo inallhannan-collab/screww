@@ -94,7 +94,7 @@ export interface ScoredPost<T extends PostCandidate = PostCandidate> {
  */
 export const normalizeCity = (city?: string | null): string => {
   if (!city) return "";
-  let c = city.toLowerCase().trim().replace(/[^a-z0-9]/g, "");
+  const c = city.toLowerCase().trim().replace(/[^a-z0-9]/g, "");
   if (c === "bangalore" || c === "bengaluru") return "bengaluru";
   if (c === "bombay" || c === "mumbai") return "mumbai";
   if (c === "calcutta" || c === "kolkata") return "kolkata";
@@ -708,7 +708,7 @@ export async function fetchHomeownerRankingSignals(
         if (Array.isArray(parsed)) {
           signals.searchedTrades.push(...parsed.filter((s) => typeof s === "string"));
         }
-      } catch {}
+      } catch { /* ignore */ }
     }
 
     const storedTrade = localStorage.getItem("screww_contractor_trade");
@@ -716,27 +716,14 @@ export async function fetchHomeownerRankingSignals(
       signals.searchedTrades.push(storedTrade);
     }
 
-    // Saved & Followed contractors from localStorage
+    // Saved & followed contractors (server list, cached locally)
     try {
-      const savedList = getSavedContractors(user?.id);
+      const savedList = getSavedContractors(user?.id ?? undefined);
       savedList.forEach((s) => {
         if (s.id) signals.followedContractorIds.add(String(s.id));
         if (s.userId) signals.followedContractorIds.add(String(s.userId));
       });
-    } catch {}
-
-    const followedKey = user?.id
-      ? `screww_followed_contractors_${user.id}`
-      : "screww_followed_contractors";
-    const followedRaw = localStorage.getItem(followedKey) || localStorage.getItem("screww_followed_contractors");
-    if (followedRaw) {
-      try {
-        const parsedFollows = JSON.parse(followedRaw);
-        if (Array.isArray(parsedFollows)) {
-          parsedFollows.forEach((id) => signals.followedContractorIds.add(String(id)));
-        }
-      } catch {}
-    }
+    } catch { /* ignore */ }
 
     // Recently seen posts
     const seenKey = user?.id ? `screww_feed_impressions_${user.id}` : "screww_feed_impressions";
@@ -747,7 +734,7 @@ export async function fetchHomeownerRankingSignals(
         if (Array.isArray(parsedSeen)) {
           parsedSeen.forEach((id) => signals.seenPostIds.add(String(id)));
         }
-      } catch {}
+      } catch { /* ignore */ }
     }
 
     // Liked posts & comments interaction history
@@ -849,7 +836,7 @@ export function recordFeedImpression(postId: string, userId?: string | null): vo
     if (existingRaw) {
       try {
         seenList = JSON.parse(existingRaw);
-      } catch {}
+      } catch { /* ignore */ }
     }
     if (!seenList.includes(postId)) {
       seenList.push(postId);
@@ -857,5 +844,5 @@ export function recordFeedImpression(postId: string, userId?: string | null): vo
       if (seenList.length > 150) seenList = seenList.slice(-150);
       localStorage.setItem(key, JSON.stringify(seenList));
     }
-  } catch {}
+  } catch { /* ignore */ }
 }

@@ -82,14 +82,14 @@ export function broadcastFeedInteraction(interaction: Omit<LiveFeedInteraction, 
         new CustomEvent("screww:feed_live_interaction", { detail: fullPayload })
       );
     }
-  } catch (e) {}
+  } catch (e) { /* ignore */ }
 
   // 2. Instant local BroadcastChannel (other open tabs on the same computer)
   try {
     if (broadcastChannel) {
       broadcastChannel.postMessage(fullPayload);
     }
-  } catch (e) {}
+  } catch (e) { /* ignore */ }
 
   // 3. Instant Supabase Realtime Broadcast (all online users/devices worldwide)
   try {
@@ -118,7 +118,7 @@ export function broadcastFeedInteraction(interaction: Omit<LiveFeedInteraction, 
     } else if (fullPayload.commentsCount !== undefined) {
       localStorage.setItem(`screww_feed_comments_count_${fullPayload.postId}`, String(fullPayload.commentsCount));
     }
-  } catch (e) {}
+  } catch (e) { /* ignore */ }
 }
 
 /**
@@ -204,13 +204,13 @@ export function subscribeToLiveFeedInteractions(
     }
     try {
       supabase.removeChannel(dbChannel);
-    } catch (e) {}
+    } catch (e) { /* ignore */ }
 
     // Teardown the global broadcast channel when all components unmount to prevent ghost listeners and memory leaks
     if (activeFeedListeners.size === 0 && liveSupabaseChannel) {
       try {
         supabase.removeChannel(liveSupabaseChannel);
-      } catch (e) {}
+      } catch (e) { /* ignore */ }
       liveSupabaseChannel = null;
     }
   };

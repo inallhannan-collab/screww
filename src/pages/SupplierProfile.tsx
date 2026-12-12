@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { SUPPLIER_PROFILE_COLUMNS } from "@/lib/privateData";
 import { useAuth } from "@/hooks/useAuth";
 import Layout from "@/components/Layout";
 import { Button } from "@/components/ui/button";
@@ -34,8 +35,8 @@ const SupplierProfile = () => {
       const { data, error } = await supabase
         .from("supplier_profiles")
         .select(`
-          *,
-          profiles (*),
+          ${SUPPLIER_PROFILE_COLUMNS},
+          profiles:public_profiles (*),
           supplier_materials (*)
         `)
         .eq("id", id)
@@ -147,7 +148,7 @@ const SupplierProfile = () => {
                   {supplier.business_name}
                 </h1>
                 <TrustBadge
-                  isVerified={supplier.is_verified}
+                  isVerified={supplier.is_verified ?? undefined}
                   rating={averageRating}
                   jobsCount={totalReviews}
                   size="lg"

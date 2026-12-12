@@ -95,7 +95,7 @@ const AddProjectModal = ({
         customer_phone: phoneInfo,
       };
 
-      let insertError = null;
+      let insertError: { message: string } | null = null;
       try {
         const { error } = await supabase
           .from("project_requests")

@@ -1,12 +1,7 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
-import {
-  useAuth,
-  checkIsAdmin,
-  AUTHORIZED_ADMIN_PHONES,
-  AUTHORIZED_ADMIN_EMAILS,
-} from "@/hooks/useAuth";
+import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -20,12 +15,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import Layout from "@/components/Layout";
 import {
   Users, ShieldCheck, ShieldAlert, UserX, CheckCircle2, XCircle,
-  Search, AlertTriangle, Activity, Eye, EyeOff, Lock, Ban, Unlock, Wrench, RefreshCcw, Package, ExternalLink,
+  Search, AlertTriangle, Activity, Eye, Lock, Ban, Unlock, Wrench, RefreshCcw, Package, ExternalLink,
   MapPin, FileText, Phone, Mail, Calendar, Shield, Info, Edit, LogOut, Headphones, Trash2, Bug
 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { purgeAllStorageBuckets } from "@/lib/storageCleanup";
 import {
   fetchAllSupportTickets,
   updateSupportTicket,
@@ -105,15 +99,8 @@ const maskAadhaar = (aadhar?: string | null): string => {
 };
 
 const AdminDashboard = () => {
-  const { user, role, loading, signOut, signIn } = useAuth();
+  const { user, role, loading, signOut } = useAuth();
   const navigate = useNavigate();
-
-  // Admin Portal Gate State
-  const [adminPhoneInput, setAdminPhoneInput] = useState("");
-  const [adminPassInput, setAdminPassInput] = useState("");
-  const [showAdminPass, setShowAdminPass] = useState(false);
-  const [adminLoginError, setAdminLoginError] = useState<string | null>(null);
-  const [isAdminSubmitting, setIsAdminSubmitting] = useState(false);
 
   const handleSignOut = async () => {
     await signOut();
@@ -288,52 +275,39 @@ const AdminDashboard = () => {
     }
   };
 
-  const isAuthorizedAdmin = (email?: string | null, _userRole?: string | null, phone?: string | null) => {
-    const cleanPhone = (phone || (email?.includes("@screww.in") ? email.split("@")[0] : "") || "").replace(/\D/g, "").slice(-10);
-    const cleanEmail = (email || "").trim().toLowerCase();
-
-    // STRICT: Only the 2 designated admin mobile numbers (or their @screww.in emails) are authorized
-    if (AUTHORIZED_ADMIN_PHONES.includes(cleanPhone)) return true;
-    if (AUTHORIZED_ADMIN_EMAILS.includes(cleanEmail)) return true;
-    return false;
-  };
-
-  const handleAdminGateLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAdminLoginError(null);
-    const clean = adminPhoneInput.replace(/\D/g, "").slice(-10);
-    if (!AUTHORIZED_ADMIN_PHONES.includes(clean)) {
-      setAdminLoginError("Access Denied: Only authorized mobile numbers (8143813994, 7032964717) can access the admin portal.");
-      return;
-    }
-    if (!adminPassInput || !adminPassInput.trim()) {
-      setAdminLoginError("Please enter your admin password.");
-      return;
-    }
-
-    setIsAdminSubmitting(true);
-    const { error } = await signIn(clean, adminPassInput);
-    setIsAdminSubmitting(false);
-
-    if (error) {
-      setAdminLoginError(error.message || "Failed to authenticate admin.");
-    } else {
-      toast.success("Admin portal unlocked successfully!");
-    }
-
-
-  };
-
-
-
+  // Admin status comes only from the database (user_roles via is_admin(), which uses auth.uid()).
+  // Every admin query is additionally enforced by RLS; this flag only decides what to render.
+  const [adminCheck, setAdminCheck] = useState<"pending" | "yes" | "no">("pending");
 
   useEffect(() => {
-    const uPhone = user?.phone || (user?.user_metadata as any)?.phone;
-    const hasAdminAccess = isAuthorizedAdmin(user?.email, role, uPhone);
-    if (hasAdminAccess) {
+    let cancelled = false;
+    if (loading) return;
+    if (!user) {
+      setAdminCheck("no");
+      return;
+    }
+    setAdminCheck("pending");
+    supabase.rpc("is_admin" as never).then(({ data, error }) => {
+      if (cancelled) return;
+      setAdminCheck(!error && data === true ? "yes" : "no");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, loading]);
+
+  // Admins sign in through the normal sign-in page (captcha, rate limits,
+  // email or phone + password). This gate only explains and redirects.
+  const goToAdminSignIn = async () => {
+    if (user) await signOut();
+    navigate("/auth?redirect=%2Fadmin");
+  };
+
+  useEffect(() => {
+    if (adminCheck === "yes") {
       fetchData();
     }
-  }, [role, user]);
+  }, [adminCheck]);
 
   const fetchData = async () => {
     setIsFetching(true);
@@ -350,7 +324,17 @@ const AdminDashboard = () => {
     if (rolesRes.error) console.error("Error fetching roles:", rolesRes.error);
 
     if (profilesRes.data) setProfiles(profilesRes.data as Profile[]);
-    if (contractorsRes.data) setContractors(contractorsRes.data as ContractorProfile[]);
+    if (contractorsRes.data) {
+      // KYC fields live in contractor_kyc (owner + admins only).
+      const userIds = contractorsRes.data.map((c: { user_id: string }) => c.user_id).filter(Boolean);
+      const { data: kycRows } = userIds.length
+        ? await supabase.from("contractor_kyc").select("user_id, aadhar_number, reference_details, govt_id_url, business_registration_url").in("user_id", userIds)
+        : { data: [] as Array<Record<string, string | null>> };
+      const kycByUser = new Map<string, Record<string, unknown>>((kycRows || []).map((k) => [String(k.user_id), k as Record<string, unknown>] as const));
+      setContractors(
+        contractorsRes.data.map((c: { user_id: string }) => ({ ...c, ...(kycByUser.get(c.user_id) || {}) })) as ContractorProfile[]
+      );
+    }
     if (logsRes.data) setSuspiciousLogs(logsRes.data as SuspiciousLog[]);
     if (rolesRes.data) setUserRoles(rolesRes.data as UserRole[]);
     setIsFetching(false);
@@ -420,95 +404,11 @@ const AdminDashboard = () => {
     p.email?.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
-  const [isPurging, setIsPurging] = useState(false);
-  const [showPurgeConfirm, setShowPurgeConfirm] = useState(false);
+  if (loading || adminCheck === "pending") {
+    return <Layout><div className="container py-20 text-center">Loading...</div></Layout>;
+  }
 
-  const handlePurgeTestData = async () => {
-    setIsPurging(true);
-    try {
-      const nowIso = new Date().toISOString();
-      localStorage.setItem("screww_last_purge_at", nowIso);
-
-      // Clean all local storage test keys and contractor posts
-      const keysToRemove: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (
-          k &&
-          (k.startsWith("screww_contractor_posts_") ||
-            k.startsWith("screww_contractor_profile_") ||
-            k.startsWith("screww_profile_views_") ||
-            k.startsWith("screww_onboarding_completed_") ||
-            k.startsWith("screww_feed_like_") ||
-            k.startsWith("screww_feed_comments_") ||
-            k.startsWith("screww_verified_phone_") ||
-            k === "screww_contractor_profile" ||
-            k === "screww_project_draft" ||
-            k === "screww_support_tickets")
-        ) {
-          keysToRemove.push(k);
-        }
-      }
-      keysToRemove.forEach((k) => localStorage.removeItem(k));
-
-      // 1. Purge all uploaded files from Supabase storage buckets (avatars, portfolio, banners, docs)
-      try {
-        const storageResult = await purgeAllStorageBuckets(["contractor-uploads", "avatars", "portfolio"]);
-        console.log("Storage purge completed:", storageResult);
-      } catch (storageErr) {
-        console.warn("Storage purge warning:", storageErr);
-      }
-
-      // 2. Call RPC if configured (purges candidate tables and storage.objects)
-      const { data, error } = await supabase.rpc("purge_test_launch_data");
-
-      // 3. Direct database cleanup fallback in cascading foreign-key safe order
-      try {
-        // Child tables first (tables that reference other records)
-        await supabase.from("contractor_projects" as any).delete().neq("id", "00000000-0000-0000-0000-000000000000");
-        await supabase.from("contractor_portfolio").delete().neq("id", "00000000-0000-0000-0000-000000000000");
-        await supabase.from("contractor_reviews").delete().neq("id", "00000000-0000-0000-0000-000000000000");
-        await supabase.from("job_interests" as any).delete().neq("id", "00000000-0000-0000-0000-000000000000");
-        await supabase.from("job_bids" as any).delete().neq("id", "00000000-0000-0000-0000-000000000000");
-        await supabase.from("project_requests").delete().neq("id", "00000000-0000-0000-0000-000000000000");
-        await supabase.from("contractor_leads" as any).delete().neq("id", "00000000-0000-0000-0000-000000000000");
-        await supabase.from("supplier_inquiries" as any).delete().neq("id", "00000000-0000-0000-0000-000000000000");
-        await supabase.from("supplier_reviews" as any).delete().neq("id", "00000000-0000-0000-0000-000000000000");
-        await supabase.from("supplier_products" as any).delete().neq("id", "00000000-0000-0000-0000-000000000000");
-        await supabase.from("notifications").delete().neq("id", "00000000-0000-0000-0000-000000000000");
-
-        // Parent contractor & supplier profiles next
-        await supabase.from("contractor_profiles").delete().neq("id", "00000000-0000-0000-0000-000000000000");
-        await supabase.from("supplier_profiles" as any).delete().neq("id", "00000000-0000-0000-0000-000000000000");
-      } catch (err) {
-        console.warn("Direct DB cleanup note:", err);
-      }
-
-      if (error) {
-        toast.info("Please execute clean_launch_data.sql in Supabase SQL editor: " + error.message, { duration: 8000 });
-      } else {
-        toast.success("All test data, contractor posts & Supabase storage media have been cleanly purged for launch!");
-      }
-
-      queryClient.invalidateQueries({ queryKey: ["contractors-list"] });
-      queryClient.invalidateQueries({ queryKey: ["contractor-profile"] });
-      queryClient.invalidateQueries({ queryKey: ["featured-contractors"] });
-      fetchData();
-
-      window.dispatchEvent(new CustomEvent("screww_data_purged", { detail: { timestamp: nowIso } }));
-    } catch (e: any) {
-      toast.info("Please run clean_launch_data.sql directly in your Supabase SQL editor.", { duration: 8000 });
-    } finally {
-      setIsPurging(false);
-      setShowPurgeConfirm(false);
-    }
-  };
-
-  if (loading) return <Layout><div className="container py-20 text-center">Loading...</div></Layout>;
-  const uPhone = user?.phone || (user?.user_metadata as any)?.phone;
-  const hasAdminAccess = isAuthorizedAdmin(user?.email, role, uPhone);
-
-  if (!hasAdminAccess) {
+  if (adminCheck !== "yes") {
     return (
       <Layout>
         <div className="min-h-[80vh] flex items-center justify-center py-12 px-4 sm:px-6">
@@ -527,76 +427,24 @@ const AdminDashboard = () => {
             </div>
 
             <CardContent className="p-6 sm:p-8">
-              <form onSubmit={handleAdminGateLogin} className="space-y-4">
-                {adminLoginError && (
-                  <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-medium text-red-800 flex items-start gap-2">
-                    <AlertTriangle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
-                    <span>{adminLoginError}</span>
-                  </div>
-                )}
-
-                <div className="space-y-1.5">
-                  <Label htmlFor="admin-phone" className="text-xs font-bold text-neutral-700">
-                    Admin Mobile Number
-                  </Label>
-                  <div className="relative">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-neutral-500">
-                      +91
-                    </span>
-                    <Input
-                      id="admin-phone"
-                      type="tel"
-                      maxLength={10}
-                      value={adminPhoneInput}
-                      onChange={(e) => setAdminPhoneInput(e.target.value.replace(/\D/g, "").slice(0, 10))}
-                      placeholder="8143813994 or 7032964717"
-                      className="pl-11 h-11 text-sm font-medium rounded-xl border-neutral-300 focus-visible:ring-black"
-                      required
-                    />
-                  </div>
-                  <p className="text-[10px] text-neutral-500">
-                    Access restricted strictly to 8143813994 &amp; 7032964717
-                  </p>
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label htmlFor="admin-password" className="text-xs font-bold text-neutral-700">
-                    Admin Password
-                  </Label>
-                  <div className="relative">
-                    <Input
-                      id="admin-password"
-                      type={showAdminPass ? "text" : "password"}
-                      value={adminPassInput}
-                      onChange={(e) => setAdminPassInput(e.target.value)}
-                      placeholder="Enter admin password"
-                      className="pr-10 h-11 text-sm font-medium rounded-xl border-neutral-300 focus-visible:ring-black"
-                      required
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowAdminPass(!showAdminPass)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700 cursor-pointer"
-                    >
-                      {showAdminPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  </div>
+              <div className="space-y-4">
+                <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200 text-xs font-medium text-neutral-700 flex items-start gap-2">
+                  <AlertTriangle className="h-4 w-4 text-neutral-600 shrink-0 mt-0.5" />
+                  <span>
+                    {user
+                      ? "The account you are signed in with does not have admin access."
+                      : "Sign in with an admin account to continue."}
+                  </span>
                 </div>
 
                 <Button
-                  type="submit"
-                  disabled={isAdminSubmitting}
+                  type="button"
+                  onClick={goToAdminSignIn}
                   className="w-full h-11 rounded-xl bg-neutral-950 hover:bg-neutral-800 text-white font-semibold text-sm shadow-md transition-all mt-2 cursor-pointer"
                 >
-                  {isAdminSubmitting ? (
-                    <span className="flex items-center gap-2">
-                      <RefreshCcw className="h-4 w-4 animate-spin" /> Verifying Credentials...
-                    </span>
-                  ) : (
-                    <span className="flex items-center gap-2">
-                      <Unlock className="h-4 w-4" /> Access Admin Portal
-                    </span>
-                  )}
+                  <span className="flex items-center gap-2">
+                    <Unlock className="h-4 w-4" /> {user ? "Switch to an admin account" : "Sign in with an admin account"}
+                  </span>
                 </Button>
 
                 <div className="text-center pt-2">
@@ -608,7 +456,7 @@ const AdminDashboard = () => {
                     Return to Homepage
                   </button>
                 </div>
-              </form>
+              </div>
             </CardContent>
           </Card>
         </div>
@@ -628,15 +476,6 @@ const AdminDashboard = () => {
             <Button 
               variant="outline" 
               size="sm" 
-              className="gap-2 text-destructive border-destructive/30 hover:bg-destructive/10" 
-              onClick={() => setShowPurgeConfirm(true)}
-            >
-              <Trash2 className="h-4 w-4" />
-              Reset Launch Data
-            </Button>
-            <Button 
-              variant="outline" 
-              size="sm" 
               className="gap-2" 
               onClick={fetchData}
               disabled={isFetching}
@@ -649,39 +488,6 @@ const AdminDashboard = () => {
             </Badge>
           </div>
         </div>
-
-        {/* Confirmation Modal for Resetting Launch Data */}
-        <Dialog open={showPurgeConfirm} onOpenChange={setShowPurgeConfirm}>
-          <DialogContent className="max-w-md">
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2 text-destructive">
-                <AlertTriangle className="h-5 w-5" /> Purge All Test Data & Storage for Launch?
-              </DialogTitle>
-              <DialogDescription className="space-y-2 pt-2 text-xs leading-relaxed">
-                <p>
-                  This action will permanently delete all test contractors, test suppliers, test customer reviews, test portfolios, uploaded photos and media from Supabase storage, and non-admin test profiles from the database.
-                </p>
-                <p className="font-semibold text-foreground">
-                  The platform and Supabase storage will start completely fresh and clean for official launch.
-                </p>
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter className="gap-2 sm:gap-0 mt-4">
-              <Button variant="outline" size="sm" onClick={() => setShowPurgeConfirm(false)}>
-                Cancel
-              </Button>
-              <Button
-                variant="destructive"
-                size="sm"
-                onClick={handlePurgeTestData}
-                disabled={isPurging}
-                className="font-bold"
-              >
-                {isPurging ? "Purging data & storage..." : "Yes, Purge Test Data & Storage"}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
 
         {/* Stats */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">

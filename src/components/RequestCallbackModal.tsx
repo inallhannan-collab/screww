@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Phone, PhoneCall, Clock, User, Sparkles, Loader2, AlertCircle, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth, isValidUUID } from "@/hooks/useAuth";
+import { isContractorAccount } from "@/lib/roles";
 import { supabase } from "@/integrations/supabase/client";
 import { createNotification } from "@/services/notificationService";
 import { toSentenceCase, autoCapitalizeFirstLetter } from "@/lib/textFormatters";
@@ -41,14 +42,7 @@ export const RequestCallbackModal: React.FC<RequestCallbackModalProps> = ({
   const [preferredTime, setPreferredTime] = useState(TIME_SLOTS[0]);
   const [notes, setNotes] = useState("");
 
-  const isContractorUser = Boolean(
-    user && (
-      role === "contractor" ||
-      user?.user_metadata?.role === "contractor" ||
-      user?.user_metadata?.account_type === "contractor" ||
-      Boolean(localStorage.getItem(`screww_contractor_profile_${user.id}`))
-    )
-  );
+  const isContractorUser = isContractorAccount(user, role);
 
   // Prepopulate user details when opened
   useEffect(() => {
@@ -230,7 +224,7 @@ export const RequestCallbackModal: React.FC<RequestCallbackModalProps> = ({
           const existing = JSON.parse(localStorage.getItem(key) || "[]");
           const filtered = existing.filter((item: any) => item.id !== requestRecord.id);
           localStorage.setItem(key, JSON.stringify([requestRecord, ...filtered]));
-        } catch (storageErr) {}
+        } catch (storageErr) { /* ignore */ }
       });
 
       // 7. Dispatch events for instant updates across open tabs

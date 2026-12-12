@@ -36,6 +36,7 @@ import Layout from "@/components/Layout";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
+import { deleteMyAccount, downloadMyData, clearLocalAccountData } from "@/services/accountService";
 
 export const DeleteAccount = () => {
   const navigate = useNavigate();
@@ -44,6 +45,7 @@ export const DeleteAccount = () => {
   // Instant deletion state for signed-in user
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
 
   // Manual request form state for signed-out users
   const [phoneOrEmail, setPhoneOrEmail] = useState("");
@@ -59,59 +61,14 @@ export const DeleteAccount = () => {
     try {
       const currentUserId = user.id;
 
-      // 1. Attempt Supabase server-side RPC deletion
-      try {
-        await (supabase as any).rpc("delete_user_account", { target_user_id: currentUserId });
-      } catch (rpcErr) {
-        console.warn("RPC delete_user_account failed or not accessible, proceeding with client cascade:", rpcErr);
-      }
+      // 1. Files, then every row and the login itself (one transaction). Throws on failure,
+      //    so we never tell the user their data is gone when it is not.
+      await deleteMyAccount(currentUserId);
 
-      // 2. Cascade client cleanup across accessible tables
-      try {
-        await (supabase as any).from("notifications").delete().eq("user_id", currentUserId);
-      } catch (e) {}
-      try {
-        await (supabase as any).from("support_tickets").delete().eq("user_id", currentUserId);
-      } catch (e) {}
-      try {
-        await (supabase as any).from("contractor_profiles").delete().eq("user_id", currentUserId);
-      } catch (e) {}
-      try {
-        await (supabase as any).from("supplier_profiles").delete().eq("user_id", currentUserId);
-      } catch (e) {}
-      try {
-        await (supabase as any).from("profiles").delete().eq("id", currentUserId);
-      } catch (e) {}
+      // 2. Local caches on this device
+      clearLocalAccountData(currentUserId);
 
-      // 3. Clear all cached browser local storage
-      const keysToRemove = [
-        "screww_custom_user",
-        "screww_cached_role",
-        "screww_contractor_profile",
-        `screww_contractor_profile_${currentUserId}`,
-        "screww_profile_views",
-        "screww_app_notifications",
-        "screww_support_tickets",
-        "screww_saved_contractors",
-        "screww_contractor_pending_draft",
-        "screww_last_view_logged",
-      ];
-      keysToRemove.forEach((k) => {
-        try {
-          localStorage.removeItem(k);
-        } catch (e) {}
-      });
-
-      try {
-        for (let i = localStorage.length - 1; i >= 0; i--) {
-          const key = localStorage.key(i);
-          if (key && (key.startsWith("screww_notifications") || key.includes(currentUserId))) {
-            localStorage.removeItem(key);
-          }
-        }
-      } catch (e) {}
-
-      // 4. Sign out completely
+      // 3. End the session on this device
       await signOut();
 
       toast.success("Your account and all associated personal data have been permanently erased.");
@@ -119,7 +76,7 @@ export const DeleteAccount = () => {
       navigate("/", { replace: true });
     } catch (err: any) {
       console.error("Account deletion error:", err);
-      toast.error(err?.message || "Failed to delete account. Please submit a manual request below.");
+      toast.error("We could not delete your account; it is still active. Please try again, or send a request below.");
     } finally {
       setIsDeleting(false);
     }
@@ -146,7 +103,7 @@ export const DeleteAccount = () => {
       };
 
       try {
-        await (supabase as any).from("support_tickets").insert(ticketPayload);
+        await supabase.from("support_tickets").insert(ticketPayload);
       } catch (err) {
         console.warn("Could not insert ticket directly, falling back to local acknowledgment:", err);
       }
@@ -322,6 +279,27 @@ export const DeleteAccount = () => {
                 <p className="text-xs sm:text-sm text-amber-900">
                   Because you are already authenticated, you can permanently erase your account and all associated data right now with one click.
                 </p>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isExporting || isDeleting}
+                  onClick={async () => {
+                    setIsExporting(true);
+                    try {
+                      await downloadMyData();
+                      toast.success("Your data was downloaded.");
+                    } catch (e) {
+                      toast.error(e instanceof Error ? e.message : "Could not download your data.");
+                    } finally {
+                      setIsExporting(false);
+                    }
+                  }}
+                  className="w-full sm:w-auto mr-0 sm:mr-3 mb-2 sm:mb-0"
+                >
+                  {isExporting ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <FileText className="h-4 w-4 mr-2" />}
+                  Download a copy of my data
+                </Button>
 
                 <Button
                   onClick={() => setShowConfirmModal(true)}

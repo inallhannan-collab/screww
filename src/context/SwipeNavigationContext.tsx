@@ -10,6 +10,7 @@ import React, {
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
+import { isContractorAccount } from "@/lib/roles";
 
 type SlideDirection = "from-left" | "from-right" | "bounce-left" | "bounce-right" | null;
 
@@ -43,10 +44,7 @@ export const SwipeNavigationProvider = ({ children }: SwipeNavigationProviderPro
   const { user, role } = useAuth();
   const resetTimerRef = useRef<NodeJS.Timeout | null>(null);
 
-  const isContractorUser =
-    role === "contractor" ||
-    user?.user_metadata?.role === "contractor" ||
-    (user?.id ? Boolean(localStorage.getItem(`screww_contractor_profile_${user.id}`)) : false);
+  const isContractorUser = isContractorAccount(user, role);
 
   // Tabs matching the exact sequence in Navbar bottom navigation
   const tabs = useMemo(() => {
@@ -107,7 +105,7 @@ export const SwipeNavigationProvider = ({ children }: SwipeNavigationProviderPro
       if (typeof window !== "undefined" && navigator.vibrate) {
         try {
           navigator.vibrate(10);
-        } catch {}
+        } catch { /* ignore */ }
       }
       if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
       setSlideDirection(dir);
@@ -122,7 +120,7 @@ export const SwipeNavigationProvider = ({ children }: SwipeNavigationProviderPro
     if (typeof window !== "undefined" && navigator.vibrate) {
       try {
         navigator.vibrate(8);
-      } catch {}
+      } catch { /* ignore */ }
     }
     if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
     setSlideDirection(bounce);

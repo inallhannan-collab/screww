@@ -15,6 +15,7 @@ import {
 import {
   getSavedPosts,
   removeSavedPost,
+  syncSavedPosts,
   SavedFeedPost,
   SAVED_POSTS_UPDATED_EVENT,
 } from "@/services/savedPostsService";
@@ -39,6 +40,10 @@ export const SavedPosts: React.FC = () => {
       window.removeEventListener(SAVED_POSTS_UPDATED_EVENT, loadSaved);
       window.removeEventListener("storage", loadSaved);
     };
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (user?.id) void syncSavedPosts(user.id);
   }, [user?.id]);
 
   const handleRemove = (e: React.MouseEvent, postId: string) => {

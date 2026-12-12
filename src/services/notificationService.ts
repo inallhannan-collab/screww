@@ -90,7 +90,7 @@ try {
   if (typeof window !== "undefined" && typeof BroadcastChannel !== "undefined") {
     localBroadcastChannel = new BroadcastChannel(NOTIFICATION_BROADCAST_CHANNEL);
   }
-} catch (e) {}
+} catch (e) { /* ignore */ }
 
 let globalNotificationChannel: any = null;
 const getNotificationChannel = () => {
@@ -111,14 +111,14 @@ const dispatchNotificationEvent = (detail?: any) => {
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("screww:notification_updated", { detail }));
     }
-  } catch (e) {}
+  } catch (e) { /* ignore */ }
 
   // 2. Instant cross-tab broadcast (same machine)
   try {
     if (localBroadcastChannel && detail) {
       localBroadcastChannel.postMessage(detail);
     }
-  } catch (e) {}
+  } catch (e) { /* ignore */ }
 
   // 3. Instant global Supabase Realtime broadcast (across network/internet)
   try {
@@ -130,7 +130,7 @@ const dispatchNotificationEvent = (detail?: any) => {
         payload: detail,
       }).catch(() => {});
     }
-  } catch (e) {}
+  } catch (e) { /* ignore */ }
 };
 
 const getLocalViews = (): ProfileViewRecord[] => {
@@ -180,7 +180,7 @@ const saveReadIdentifier = (...identifiers: (string | undefined | null)[]) => {
       }
     });
     localStorage.setItem(READ_SET_KEY, JSON.stringify(Array.from(set).slice(-500)));
-  } catch {}
+  } catch { /* ignore */ }
 };
 
 /**
@@ -192,9 +192,9 @@ export function stripEmojisAndSymbols(text: string): string {
     // Remove all Unicode emojis and extended pictographs
     .replace(/\p{Extended_Pictographic}/gu, "")
     // Remove Unicode emojis, dingbats, misc symbols, transport, emoticons
-    .replace(/[\u{1F300}-\u{1F9FF}\u{1FA00}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{1F600}-\u{1F64F}\u{1F680}-\u{1F6FF}\u{2B50}\u{200D}\u{FE0F}]/gu, "")
+    .replace(/[\u{1F300}-\u{1F9FF}\u{1FA00}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{1F600}-\u{1F64F}\u{1F680}-\u{1F6FF}\u{2B50}]|\u{200D}|\u{FE0F}/gu, "")
     // Remove tick marks, checks, cross marks and symbol variants
-    .replace(/[✓✔☑️√✗✘✅❌❎➕➖]/g, "")
+    .replace(/[✓✔☑√✗✘✅❌❎➕➖]|️/g, "")
     // Remove corrupted leading question marks like "? " or "?? "
     .replace(/^(\?{1,3}\s*)+/, "")
     // Clean spaces
@@ -242,7 +242,7 @@ export async function createNotification(params: {
         }
       }
     }
-  } catch (e) {}
+  } catch (e) { /* ignore */ }
 
   // If recipient userId is a contractor profile ID, resolve their auth user_id (and vice versa)
   if (params.userId && isValidUUID(params.userId)) {
@@ -254,7 +254,7 @@ export async function createNotification(params: {
         .maybeSingle();
       if (prof?.id && prof.id === params.userId && prof?.user_id) targetIds.add(prof.user_id);
       if (prof?.user_id && prof.user_id === params.userId && prof?.id) targetIds.add(prof.id);
-    } catch (e) {}
+    } catch (e) { /* ignore */ }
   }
 
   const newNotif: AppNotification = {
@@ -293,21 +293,18 @@ export async function createNotification(params: {
     if (uniqueValidIds.length > 0) {
       for (const tId of uniqueValidIds) {
         try {
-          await supabase
-            .from("notifications" as any)
-            .insert({
-              user_id: tId,
-              type: params.type,
-              title: params.title,
-              message: params.message,
-              link: params.link || "",
-              data: {
-                ...(params.data || {}),
-                targets: Array.from(targetIds),
-                target_user_id: tId,
-              },
-              is_read: false,
-            } as any);
+          await insertNotificationRow({
+            target: tId,
+            type: params.type,
+            title: params.title,
+            message: params.message,
+            link: params.link || "",
+            data: {
+              ...(params.data || {}),
+              targets: Array.from(targetIds),
+              target_user_id: tId,
+            },
+          });
         } catch (singleErr) {
           console.warn("Single target notification insert fallback:", singleErr);
         }
@@ -318,6 +315,35 @@ export async function createNotification(params: {
   }
 
   return newNotif;
+}
+
+/**
+ * Writes one notification row through the create_notification() RPC. Direct INSERTs
+ * into notifications are not allowed: the database checks that the sender is related
+ * to the recipient (job interest, project request, business account, self, or admin).
+ * `target` may be a user id or a contractor/supplier profile id.
+ */
+export async function insertNotificationRow(params: {
+  target: string;
+  type: string;
+  title: string;
+  message: string;
+  link?: string;
+  data?: Record<string, unknown>;
+}): Promise<string | null> {
+  const { data, error } = await supabase.rpc("create_notification" as never, {
+    _target: params.target,
+    _type: params.type,
+    _title: params.title,
+    _message: params.message,
+    _link: params.link || "",
+    _data: params.data || {},
+  } as never);
+  if (error) {
+    console.warn("create_notification refused:", error.message);
+    return null;
+  }
+  return (data as string | null) || null;
 }
 
 // In-memory cache for resolved contractor profile IDs
@@ -353,7 +379,7 @@ export const getCachedUserNotifications = (userId?: string): AppNotification[] =
       const parsed = JSON.parse(globalProf);
       if (parsed?.id) targetIds.add(parsed.id);
     }
-  } catch (e) {}
+  } catch (e) { /* ignore */ }
 
   const localNotifs = getLocalNotifications().filter((n) => {
     if (n.type === "job_interest" && n.data?.contractorId && targetIds.has(n.data.contractorId)) {
@@ -444,7 +470,7 @@ export async function fetchUserNotifications(userId: string): Promise<AppNotific
         }
       }
     }
-  } catch (e) {}
+  } catch (e) { /* ignore */ }
 
   // If not found in cache, resolve contractor profile id asynchronously with timeout
   if (targetIds.size === 1 && isValidUUID(userId)) {
@@ -463,7 +489,7 @@ export async function fetchUserNotifications(userId: string): Promise<AppNotific
         contractorProfileIdCache.set(userId, prof.id);
       }
       if (prof?.user_id) targetIds.add(prof.user_id);
-    } catch (e) {}
+    } catch (e) { /* ignore */ }
   }
 
   const idsArray = Array.from(targetIds);
@@ -472,7 +498,7 @@ export async function fetchUserNotifications(userId: string): Promise<AppNotific
   try {
     const { data, error } = await fetchWithTimeout(
       supabase
-        .from("notifications" as any)
+        .from("notifications")
         .select("*")
         .in("user_id", idsArray)
         .order("created_at", { ascending: false }),
@@ -555,7 +581,7 @@ export async function fetchUserNotifications(userId: string): Promise<AppNotific
   // Cache latest merged list to local storage for instant future loads
   try {
     localStorage.setItem(LOCAL_NOTIFICATIONS_KEY, JSON.stringify(cleanList.slice(0, 100)));
-  } catch {}
+  } catch { /* ignore */ }
 
   return cleanList;
 }
@@ -583,7 +609,7 @@ export async function markNotificationAsRead(id: string): Promise<void> {
 
   try {
     await supabase
-      .from("notifications" as any)
+      .from("notifications")
       .update({ is_read: true } as any)
       .eq("id", id);
   } catch (e) {
@@ -607,7 +633,7 @@ export async function markAllNotificationsAsRead(userId: string): Promise<void> 
 
   try {
     await supabase
-      .from("notifications" as any)
+      .from("notifications")
       .update({ is_read: true } as any)
       .eq("user_id", userId);
   } catch (e) {
@@ -626,7 +652,7 @@ export async function deleteNotification(id: string): Promise<void> {
 
   try {
     await supabase
-      .from("notifications" as any)
+      .from("notifications")
       .delete()
       .eq("id", id);
   } catch (e) {
@@ -644,7 +670,7 @@ export async function clearAllNotifications(userId: string): Promise<void> {
 
   try {
     await supabase
-      .from("notifications" as any)
+      .from("notifications")
       .delete()
       .eq("user_id", userId);
   } catch (e) {
@@ -700,7 +726,7 @@ export async function trackProfileView(params: {
 
   try {
     await supabase
-      .from("profile_views" as any)
+      .from("profile_views")
       .insert({
         target_id: params.targetId,
         target_type: params.targetType,
@@ -743,7 +769,7 @@ export async function getProfileAnalytics(targetId: string, targetUserId?: strin
 
   try {
     const { data, error } = await supabase
-      .from("profile_views" as any)
+      .from("profile_views")
       .select("*")
       .or(`target_id.eq.${targetId}${targetUserId ? `,target_user_id.eq.${targetUserId}` : ''}`)
       .order("created_at", { ascending: false })
@@ -764,7 +790,7 @@ export async function getProfileAnalytics(targetId: string, targetUserId?: strin
   localViews.forEach(v => viewMap.set(v.id, v));
   dbViews.forEach(v => viewMap.set(v.id, v));
 
-  let allViews = Array.from(viewMap.values())
+  const allViews = Array.from(viewMap.values())
     .filter(v => v && v.id && !v.id.startsWith("seed_view_"))
     .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 

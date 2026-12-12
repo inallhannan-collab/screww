@@ -3,7 +3,9 @@ import { createPortal } from "react-dom";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { getContractorContact } from "@/lib/privateData";
 import { useAuth, isValidUUID } from "@/hooks/useAuth";
+import { isContractorAccount as isContractorRoleUser } from "@/lib/roles";
 import Layout from "@/components/Layout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -172,14 +174,7 @@ const ContractorProfile = () => {
     }
   }, [id, navigate]);
 
-  const isContractorUser = Boolean(
-    user && (
-      role === "contractor" ||
-      user?.user_metadata?.role === "contractor" ||
-      user?.user_metadata?.account_type === "contractor" ||
-      Boolean(localStorage.getItem(`screww_contractor_profile_${user.id}`))
-    )
-  );
+  const isContractorUser = isContractorRoleUser(user, role);
 
 
   useEffect(() => {
@@ -223,7 +218,7 @@ const ContractorProfile = () => {
       let data: any = null;
 
       // Robust helper to query contractor_profiles with graceful fallback joins
-      const PUBLIC_CONTRACTOR_COLS = "id, user_id, business_name, category, city, address, areas_served, years_experience, is_verified, approval_status, banner_url, pricing_min, pricing_max, bio, reference_contacts, reference_details, trust_score, portfolio_images, created_at, updated_at";
+      const PUBLIC_CONTRACTOR_COLS = "id, user_id, business_name, category, city, address, areas_served, years_experience, is_verified, approval_status, banner_url, pricing_min, pricing_max, bio, reference_contacts, trust_score, portfolio_images, created_at, updated_at";
 
       const fetchSupabaseContractor = async (field: "id" | "user_id", val: string) => {
         try {
@@ -231,27 +226,27 @@ const ContractorProfile = () => {
             .from("contractor_profiles")
             .select(`
               ${PUBLIC_CONTRACTOR_COLS},
-              profiles (*),
+              profiles:public_profiles (*),
               contractor_portfolio (*),
               trust_score_components (*)
             `)
             .eq(field, val)
             .maybeSingle();
           if (full && !errFull) return full;
-        } catch {}
+        } catch { /* ignore */ }
 
         try {
           const { data: withProf, error: errProf } = await supabase
             .from("contractor_profiles")
             .select(`
               ${PUBLIC_CONTRACTOR_COLS},
-              profiles (*),
+              profiles:public_profiles (*),
               contractor_portfolio (*)
             `)
             .eq(field, val)
             .maybeSingle();
           if (withProf && !errProf) return withProf;
-        } catch {}
+        } catch { /* ignore */ }
 
         try {
           const { data: base, error: errBase } = await supabase
@@ -260,7 +255,7 @@ const ContractorProfile = () => {
             .eq(field, val)
             .maybeSingle();
           if (base && !errBase) return base;
-        } catch {}
+        } catch { /* ignore */ }
 
         return null;
       };
@@ -281,7 +276,7 @@ const ContractorProfile = () => {
           if (supabaseUrl && supabaseKey) {
             for (const col of ["id", "user_id"]) {
               const res = await fetch(
-                `${supabaseUrl}/rest/v1/contractor_profiles?select=${PUBLIC_CONTRACTOR_COLS},profiles(*),contractor_portfolio(*)&${col}=eq.${cleanId}`,
+                `${supabaseUrl}/rest/v1/contractor_profiles?select=${PUBLIC_CONTRACTOR_COLS},profiles:public_profiles(*),contractor_portfolio(*)&${col}=eq.${cleanId}`,
                 {
                   headers: {
                     apikey: supabaseKey,
@@ -314,7 +309,7 @@ const ContractorProfile = () => {
             if (prof?.id) {
               data = await fetchSupabaseContractor("user_id", prof.id);
             }
-          } catch {}
+          } catch { /* ignore */ }
         }
       }
 
@@ -340,7 +335,7 @@ const ContractorProfile = () => {
               }
             }
           }
-        } catch {}
+        } catch { /* ignore */ }
       }
 
       // 5. Check localStorage for contractor profile backups
@@ -352,7 +347,7 @@ const ContractorProfile = () => {
             const parsed = JSON.parse(direct);
             if (parsed) data = parsed;
           }
-        } catch {}
+        } catch { /* ignore */ }
 
         // Default or me/contractor fallback
         if (!data && (cleanId === "contractor" || cleanId === "me")) {
@@ -362,7 +357,7 @@ const ContractorProfile = () => {
               const parsed = JSON.parse(def);
               if (parsed) data = parsed;
             }
-          } catch {}
+          } catch { /* ignore */ }
         }
 
         // Scan all contractor profile keys in localStorage
@@ -387,7 +382,7 @@ const ContractorProfile = () => {
                 }
               }
             }
-          } catch {}
+          } catch { /* ignore */ }
         }
       }
 
@@ -403,14 +398,14 @@ const ContractorProfile = () => {
             .from("contractor_profiles")
             .select(`
               *,
-              profiles (*),
+              profiles:public_profiles (*),
               contractor_portfolio (*)
             `)
             .ilike("business_name", `%${cleanId}%`)
             .limit(1)
             .maybeSingle();
           if (byName) data = byName;
-        } catch {}
+        } catch { /* ignore */ }
       }
 
       // 8. If cleanId is 'contractor', 'undefined', or empty, fallback to the first approved contractor in Supabase
@@ -420,14 +415,14 @@ const ContractorProfile = () => {
             .from("contractor_profiles")
             .select(`
               *,
-              profiles (*),
+              profiles:public_profiles (*),
               contractor_portfolio (*)
             `)
             .eq("approval_status", "approved")
             .limit(1)
             .maybeSingle();
           if (firstOne) data = firstOne;
-        } catch {}
+        } catch { /* ignore */ }
       }
 
       if (data) {
@@ -457,18 +452,18 @@ const ContractorProfile = () => {
               }
             }
           }
-        } catch (e) {}
+        } catch (e) { /* ignore */ }
 
         let directProfile: any = null;
         if (data.user_id) {
           try {
             const { data: pRec } = await supabase
-              .from("profiles")
+              .from("public_profiles")
               .select("*")
               .eq("id", data.user_id)
               .maybeSingle();
             if (pRec) directProfile = pRec;
-          } catch (e) { }
+          } catch (e) { /* ignore */ }
         }
 
         const profileObj = directProfile || (Array.isArray(data.profiles) ? data.profiles[0] : data.profiles);
@@ -635,7 +630,7 @@ const ContractorProfile = () => {
       if (isUUID) {
         try {
           const { data: profRec } = await supabase
-            .from("profiles")
+            .from("public_profiles")
             .select("*")
             .eq("id", id)
             .maybeSingle();
@@ -651,7 +646,7 @@ const ContractorProfile = () => {
               pricing_min: 0,
               pricing_max: 0,
               pricing_unit: "sq.ft",
-              areas_served: profRec.location ? [profRec.location] : [],
+              areas_served: [],
               is_verified: false,
               approval_status: "approved",
               trust_score: 85,
@@ -662,14 +657,14 @@ const ContractorProfile = () => {
               projects: []
             };
           }
-        } catch (e) { }
+        } catch (e) { /* ignore */ }
       }
 
       // Final fallback: if any approved contractor exists in Supabase, load them to avoid a broken link
       try {
         const { data: fallbackAny } = await supabase
           .from("contractor_profiles")
-          .select("*, profiles(*), contractor_portfolio(*)")
+          .select("*, profiles:public_profiles(*), contractor_portfolio(*)")
           .eq("approval_status", "approved")
           .limit(1)
           .maybeSingle();
@@ -687,7 +682,7 @@ const ContractorProfile = () => {
             projects: []
           };
         }
-      } catch {}
+      } catch { /* ignore */ }
 
       throw new Error("Contractor profile not found");
     },
@@ -750,13 +745,13 @@ const ContractorProfile = () => {
     return () => window.removeEventListener("screww:availability_updated", handleAvailabilityUpdate);
   }, [contractor]);
 
+  // The saved profile value is the truth; a live update in this tab (the owner toggling) wins until reload.
+  const dbAvailability =
+    typeof contractor?.reference_contacts === "object" && !Array.isArray(contractor?.reference_contacts)
+      ? (contractor?.reference_contacts as { availability_status?: string } | null)?.availability_status
+      : undefined;
   const contractorAvailability: "available" | "busy" =
-    liveAvailability ||
-    (contractor?.id ? (localStorage.getItem(`screww_contractor_availability_${contractor.id}`) as any) : null) ||
-    (contractor?.user_id ? (localStorage.getItem(`screww_contractor_availability_${contractor.user_id}`) as any) : null) ||
-    (typeof contractor?.reference_contacts === "object" && !Array.isArray(contractor?.reference_contacts) ? (contractor?.reference_contacts as any)?.availability_status : null) ||
-    (contractor as any)?.availability_status ||
-    "available";
+    liveAvailability || (dbAvailability === "busy" ? "busy" : "available");
 
   // Load and sync project experiences for this contractor
   const loadProjectExperiences = useCallback(async () => {
@@ -840,7 +835,7 @@ const ContractorProfile = () => {
 
         if (existingViewers.includes(viewerIdentifier)) {
           // Already recorded in database for this contractor
-          try { localStorage.setItem(viewedKey, "true"); } catch { }
+          try { localStorage.setItem(viewedKey, "true"); } catch { /* ignore */ }
           return;
         }
 
@@ -854,13 +849,13 @@ const ContractorProfile = () => {
             .maybeSingle();
 
           if ((existingDbView as any)?.id) {
-            try { localStorage.setItem(viewedKey, "true"); } catch { }
+            try { localStorage.setItem(viewedKey, "true"); } catch { /* ignore */ }
             return;
           }
         }
 
         // Mark as viewed locally
-        try { localStorage.setItem(viewedKey, "true"); } catch { }
+        try { localStorage.setItem(viewedKey, "true"); } catch { /* ignore */ }
 
         // Add to unique viewers list
         const updatedViewers = Array.from(new Set([...existingViewers, viewerIdentifier]));
@@ -887,7 +882,7 @@ const ContractorProfile = () => {
               target_user_id: contractor.user_id || null,
               viewer_id: user?.id || null,
               viewer_name: user?.user_metadata?.full_name || "Anonymous Visitor",
-              viewer_role: user?.user_metadata?.role || "homeowner",
+              viewer_role: role || "homeowner", // the server sets the real value from user_roles
               viewer_location: user?.user_metadata?.city || ""
             } as any);
         } catch (pvErr) {
@@ -965,7 +960,7 @@ const ContractorProfile = () => {
       const { error } = await supabase
         .from("project_requests")
         .insert({
-          contractor_id: id,
+          contractor_id: contractor.id,
           homeowner_id: homeownerId,
           title: `Quote Request for ${contractor.category?.replace("_", " ")}`,
           description: `General quote request for ${contractor.business_name} from ${customerName}`,
@@ -1037,7 +1032,7 @@ const ContractorProfile = () => {
       const { error } = await supabase
         .from("project_requests")
         .insert({
-          contractor_id: id,
+          contractor_id: contractor.id,
           homeowner_id: homeownerId,
           title: "Consultation Call Request",
           description: `Requested a consultation call with ${contractor.business_name} for homeowner ${customerName}`,
@@ -1323,6 +1318,20 @@ const ContractorProfile = () => {
     return "Various Locations";
   }, [contractor?.city, contractor?.areas_served]);
 
+  // Contractor business phone: only via get_contractor_contact() for signed-in users.
+  const [contactPhone, setContactPhone] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setContactPhone(null);
+    if (!user || !contractor?.id) return;
+    getContractorContact(contractor.id).then((p) => {
+      if (!cancelled) setContactPhone(p);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, contractor?.id]);
+
   const displayPhone = useMemo(() => {
     let raw: string | null = null;
 
@@ -1331,11 +1340,12 @@ const ContractorProfile = () => {
       const isSyntheticEmail = Boolean(user?.email && user.email.toLowerCase().endsWith("@screww.in"));
       const userPhone = user?.phone || user?.user_metadata?.phone;
       if (userPhone || isSyntheticEmail) {
-        raw = userPhone || profile?.phone || contractor?.phone || null;
+        raw = userPhone || contactPhone || null;
       }
     } else {
       // Viewing as a homeowner / visitor: strictly show the contractor's contact phone, never the visitor's phone!
-      raw = profile?.phone || contractor?.phone || contractor?.reference_contacts?.phone || null;
+      raw = contactPhone;
+      if (!raw && !user) return "Sign in to see the phone number";
     }
 
     if (!raw) return "Contact via quote or callback";
@@ -1344,7 +1354,7 @@ const ContractorProfile = () => {
       return `+91 ${digits.slice(0, 5)} ${digits.slice(5)}`;
     }
     return raw;
-  }, [profile?.phone, contractor?.phone, contractor?.reference_contacts, isOwnProfile, user?.phone, user?.user_metadata?.phone, user?.email]);
+  }, [contactPhone, isOwnProfile, user, user?.phone, user?.user_metadata?.phone, user?.email]);
 
   const displayAdditionalPhones = useMemo(() => {
     const ref = contractor?.reference_contacts;
@@ -1866,7 +1876,7 @@ const ContractorProfile = () => {
                     </div>
                   )}
 
-                  {displayAdditionalPhones.map((addPhone, i) => (
+                  {displayAdditionalPhones.map((addPhone: string, i: number) => (
                     <div key={addPhone}>
                       <a
                         href={`tel:${addPhone.replace(/\s+/g, "")}`}
@@ -2090,8 +2100,8 @@ const ContractorProfile = () => {
         contractorId={contractor.id}
         contractorName={contractor.business_name}
         contractorUserId={contractor.user_id}
-        contractorEmail={contractor.profiles?.email || profile?.email}
-        contractorPhone={contractor.profiles?.phone || profile?.phone}
+        contractorEmail={undefined}
+        contractorPhone={contactPhone || undefined}
         existingReview={myReview}
         onReviewSubmitted={() => {
           queryClient.invalidateQueries({ queryKey: ["contractor-profile", id] });

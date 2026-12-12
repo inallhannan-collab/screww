@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import Layout from "@/components/Layout";
 import { useAuth } from "@/hooks/useAuth";
+import { isContractorAccount } from "@/lib/roles";
 import { supabase } from "@/integrations/supabase/client";
 import {
   ThumbsUp,
@@ -21,7 +22,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { subscribeToLiveFeedInteractions } from "@/services/feedRealtimeService";
-import { getContractorFollowers } from "@/services/followerService";
+import { getContractorFollowers, getFollowerCount } from "@/services/followerService";
 
 interface RealContractorPost {
   id: string;
@@ -74,14 +75,7 @@ export const FeedAnalytics: React.FC = () => {
 
   // Strict Access Guard: Homeowners and non-contractors cannot access analytics
   useEffect(() => {
-    const userMetaRole = user?.user_metadata?.role;
-    const isContractor = Boolean(
-      user && (
-        role === "contractor" ||
-        userMetaRole === "contractor" ||
-        Boolean(localStorage.getItem(`screww_contractor_profile_${user.id}`))
-      )
-    );
+    const isContractor = isContractorAccount(user, role);
 
     if (!user || !isContractor) {
       navigate("/feed", { replace: true });
@@ -118,7 +112,7 @@ export const FeedAnalytics: React.FC = () => {
           if (parsed.id) contractorId = parsed.id;
           isVerified = Boolean(parsed.is_verified);
         }
-      } catch {}
+      } catch { /* ignore */ }
     }
 
     // Query Supabase contractor_profiles for genuine live data
@@ -127,7 +121,7 @@ export const FeedAnalytics: React.FC = () => {
       try {
         const { data: dbProf } = await (supabase
           .from("contractor_profiles") as any)
-          .select("id, user_id, business_name, category, city, is_verified, posts, portfolio_posts, reference_contacts, profiles(full_name, avatar_url)")
+          .select("id, user_id, business_name, category, city, is_verified, posts, portfolio_posts, reference_contacts, profiles:public_profiles(full_name, avatar_url)")
           .or(`user_id.eq.${user.id},id.eq.${user.id}`)
           .maybeSingle();
 
@@ -173,26 +167,7 @@ export const FeedAnalytics: React.FC = () => {
       const followersList = await getContractorFollowers(contractorId, contractorUserId);
       exactFollowersCount = followersList.length;
     } catch {
-      const fallbackKeys = [
-        "screww_followed_contractors",
-        user?.id ? `screww_followed_contractors_${user.id}` : null,
-      ].filter(Boolean) as string[];
-
-      for (const key of fallbackKeys) {
-        const raw = localStorage.getItem(key);
-        if (raw) {
-          try {
-            const parsed = JSON.parse(raw);
-            if (
-              Array.isArray(parsed) &&
-              ((contractorId && parsed.includes(contractorId)) ||
-                (contractorUserId && parsed.includes(contractorUserId)))
-            ) {
-              exactFollowersCount++;
-            }
-          } catch {}
-        }
-      }
+      exactFollowersCount = await getFollowerCount(contractorId);
     }
 
     // 3. Collect strictly authentic posts belonging to this contractor
@@ -227,7 +202,7 @@ export const FeedAnalytics: React.FC = () => {
         try {
           const c = JSON.parse(storedComments);
           if (Array.isArray(c)) parsedComments = c;
-        } catch {}
+        } catch { /* ignore */ }
       } else if (Array.isArray(p.comments)) {
         parsedComments = p.comments;
       }
@@ -275,7 +250,7 @@ export const FeedAnalytics: React.FC = () => {
             }
           }
         }
-      } catch {}
+      } catch { /* ignore */ }
     }
 
     // Also check global contractor post cache without UI thread blocking loops
@@ -288,7 +263,7 @@ export const FeedAnalytics: React.FC = () => {
             processRawPost(p);
           }
         }
-      } catch {}
+      } catch { /* ignore */ }
     }
 
     setContractorInfo({
@@ -344,8 +319,7 @@ export const FeedAnalytics: React.FC = () => {
       if (
         e.key?.startsWith("screww_feed_likes_count_") ||
         e.key?.startsWith("screww_feed_comments_") ||
-        e.key?.startsWith("screww_contractor_posts_") ||
-        e.key?.startsWith("screww_followed_contractors")
+        e.key?.startsWith("screww_contractor_posts_")
       ) {
         loadStrictRealTimeData();
       }

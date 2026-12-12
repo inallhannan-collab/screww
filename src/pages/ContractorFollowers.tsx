@@ -17,6 +17,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/useAuth";
+import { isContractorAccount } from "@/lib/roles";
 import { supabase } from "@/integrations/supabase/client";
 import { getContractorFollowers, FollowerUser } from "@/services/followerService";
 
@@ -48,16 +49,7 @@ const ContractorFollowers = () => {
   const [currentTime, setCurrentTime] = useState<Date>(new Date());
 
   // Strictly verify contractor role. Homeowners are blocked and redirected to /feed
-  const isContractorUser = useMemo(() => {
-    if (!user) return false;
-    const userMetaRole = user.user_metadata?.role;
-    if (role === "contractor" || userMetaRole === "contractor") {
-      return true;
-    }
-    const localProf = localStorage.getItem(`screww_contractor_profile_${user.id}`);
-    if (localProf) return true;
-    return false;
-  }, [user, role]);
+  const isContractorUser = useMemo(() => isContractorAccount(user, role), [user, role]);
 
   useEffect(() => {
     if (!authLoading && !isContractorUser) {
@@ -104,13 +96,13 @@ const ContractorFollowers = () => {
         if (parsed.id) contractorId = parsed.id;
         isVerified = Boolean(parsed.is_verified);
       }
-    } catch {}
+    } catch { /* ignore */ }
 
     // Query Supabase contractor_profiles
     try {
       const { data: dbProf } = await supabase
         .from("contractor_profiles")
-        .select("id, user_id, business_name, category, city, is_verified, profiles(full_name, avatar_url)")
+        .select("id, user_id, business_name, category, city, is_verified, profiles:public_profiles(full_name, avatar_url)")
         .or(`user_id.eq.${user.id},id.eq.${user.id}`)
         .maybeSingle();
 
@@ -167,21 +159,13 @@ const ContractorFollowers = () => {
       loadFollowersData();
     };
 
-    const onStorageChange = (e: StorageEvent) => {
-      if (
-        e.key?.startsWith("screww_contractor_followers") ||
-        e.key?.startsWith("screww_followed_contractors")
-      ) {
-        loadFollowersData();
-      }
-    };
-
+    // Followers come from the database; refresh when the tab regains focus.
     window.addEventListener("screww_contractor_follow_updated", onFollowsUpdated);
-    window.addEventListener("storage", onStorageChange);
+    window.addEventListener("focus", onFollowsUpdated);
 
     return () => {
       window.removeEventListener("screww_contractor_follow_updated", onFollowsUpdated);
-      window.removeEventListener("storage", onStorageChange);
+      window.removeEventListener("focus", onFollowsUpdated);
     };
   }, [loadFollowersData]);
 

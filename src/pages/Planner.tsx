@@ -55,7 +55,7 @@ const Planner = () => {
           reference_contacts,
           created_at,
           updated_at,
-          profiles (phone, avatar_url, full_name),
+          profiles:public_profiles (avatar_url, full_name),
           contractor_portfolio (image_url),
           contractor_reviews (rating),
           project_requests (id, status)
@@ -141,7 +141,7 @@ const Planner = () => {
         image,
         avatarImage: resolvedAvatar,
         description: (c.bio && !c.bio.includes("providing high-quality construction services")) ? c.bio : "Professional blueprints, 2D/3D floor planning, structural engineering drawings, municipal approvals, and BOQ estimations.",
-        phone: c.profiles?.phone || "Private Contact"
+        phone: "View profile to call"
       };
     })
     .filter(c => {

@@ -280,7 +280,7 @@ const Contractors = () => {
           reference_contacts,
           created_at,
           updated_at,
-          profiles (phone, avatar_url, full_name),
+          profiles:public_profiles (avatar_url, full_name),
           contractor_portfolio (image_url),
           contractor_reviews (rating),
           project_requests (id, status)
@@ -300,8 +300,8 @@ const Contractors = () => {
       if (userIds.length > 0) {
         try {
           const { data: pData } = await supabase
-            .from("profiles")
-            .select("id, phone, avatar_url, full_name")
+            .from("public_profiles")
+            .select("id, avatar_url, full_name")
             .in("id", userIds);
           if (pData) {
             profilesMap = Object.fromEntries(pData.map((p: any) => [p.id, p]));
@@ -358,7 +358,7 @@ const Contractors = () => {
       ? (c.reference_contacts as any)?.specialty_title
       : null;
 
-    let tradeCandidate = (c.category && c.category.toLowerCase() !== "general")
+    const tradeCandidate = (c.category && c.category.toLowerCase() !== "general")
       ? c.category
       : (refSpecialty || c.category || "builder");
 
@@ -411,7 +411,7 @@ const Contractors = () => {
             localBiz = parsed.full_name.trim();
           }
         }
-      } catch (e) {}
+      } catch (e) { /* ignore */ }
     }
 
     const resolvedName = sanitizeContractorName([
@@ -432,7 +432,7 @@ const Contractors = () => {
             localAvatar = parsed.avatar_url;
           }
         }
-      } catch (e) { }
+      } catch (e) { /* ignore */ }
     }
 
     const rawAvatarCandidate =
@@ -449,7 +449,7 @@ const Contractors = () => {
     const refLanguages = (typeof c.reference_contacts === "object" && !Array.isArray(c.reference_contacts))
       ? (c.reference_contacts as any)?.languages
       : [];
-    let localLanguages = null;
+    let localLanguages: unknown = null;
     if (c.user_id) {
       try {
         const localBackup = localStorage.getItem(`screww_contractor_profile_${c.user_id}`);
@@ -459,7 +459,7 @@ const Contractors = () => {
             localLanguages = parsed.languages;
           }
         }
-      } catch (e) { }
+      } catch (e) { /* ignore */ }
     }
     const resolvedLanguages = (Array.isArray(refLanguages) && refLanguages.length > 0)
       ? refLanguages
@@ -470,19 +470,8 @@ const Contractors = () => {
     const refAvailability = (typeof c.reference_contacts === "object" && !Array.isArray(c.reference_contacts))
       ? (c.reference_contacts as any)?.availability_status
       : null;
-    let localAvailability = null;
-    if (c.id) {
-      localAvailability = localStorage.getItem(`screww_contractor_availability_${c.id}`);
-    }
-    if (!localAvailability && c.user_id) {
-      localAvailability = localStorage.getItem(`screww_contractor_availability_${c.user_id}`);
-    }
-    const resolvedAvailability: "available" | "busy" =
-      localAvailability === "available" || localAvailability === "busy"
-        ? localAvailability
-        : refAvailability === "busy"
-        ? "busy"
-        : "available";
+    // Saved profile value only: a cached value on this device may be stale.
+    const resolvedAvailability: "available" | "busy" = refAvailability === "busy" ? "busy" : "available";
 
     return {
       id: c.id,
@@ -506,7 +495,8 @@ const Contractors = () => {
       verified: Boolean(c.is_verified) && c.approval_status === "approved",
       image,
       avatarImage: resolvedAvatar,
-      phone: c.profiles?.phone || "No phone listed"
+      // Phone numbers are shown on the profile page to signed-in users (get_contractor_contact).
+      phone: "View profile to call"
     };
   }) || [];
   }, [dbContractors]);

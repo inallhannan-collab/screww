@@ -30,6 +30,7 @@ import {
   FileText,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { getContractorContact } from "@/lib/privateData";
 import { useAuth, isValidUUID } from "@/hooks/useAuth";
 import { toast } from "sonner";
 import { createNotification } from "@/services/notificationService";
@@ -143,25 +144,9 @@ export default function ContractorResponsesModal({
 
     let isMounted = true;
 
-    // Load locally saved acceptance status
-    try {
-      const localAccepted = JSON.parse(
-        localStorage.getItem(`screww_accepted_contractors_${project.id}`) || "[]"
-      );
-      if (Array.isArray(localAccepted) && localAccepted.length > 0) {
-        setAcceptedContractorIds(new Set(localAccepted));
-      }
-    } catch (e) {}
-
-    // Load locally saved decline status
-    try {
-      const localDeclined = JSON.parse(
-        localStorage.getItem(`screww_declined_contractors_${project.id}`) || "[]"
-      );
-      if (Array.isArray(localDeclined) && localDeclined.length > 0) {
-        setDeclinedContractorIds(new Set(localDeclined));
-      }
-    } catch (e) {}
+    // Accepted / declined state comes from job_interests.status (loaded below), not from this device.
+    setAcceptedContractorIds(new Set());
+    setDeclinedContractorIds(new Set());
 
     const fetchResponses = async () => {
       setLoading(true);
@@ -173,11 +158,17 @@ export default function ContractorResponsesModal({
         try {
           const { data: dbInterests, error } = await supabase
             .from("job_interests")
-            .select("id, contractor_id, message, created_at")
+            .select("id, contractor_id, message, created_at, status")
             .eq("job_id", jobId)
             .order("created_at", { ascending: false });
 
           if (!error && dbInterests) {
+            const accepted = dbInterests.filter((i) => i.status === "accepted").map((i) => i.contractor_id);
+            const declined = dbInterests.filter((i) => i.status === "declined").map((i) => i.contractor_id);
+            if (isMounted) {
+              setAcceptedContractorIds((prev) => new Set([...prev, ...accepted]));
+              setDeclinedContractorIds((prev) => new Set([...prev, ...declined]));
+            }
             dbInterests.forEach((item: any) => {
               if (item.contractor_id) {
                 interestMap.set(item.contractor_id, {
@@ -239,7 +230,7 @@ export default function ContractorResponsesModal({
               }
             });
           }
-        } catch (e) {}
+        } catch (e) { /* ignore */ }
 
         // 4. Fetch locally stored interests for this job
         try {
@@ -255,7 +246,7 @@ export default function ContractorResponsesModal({
               });
             }
           });
-        } catch (e) {}
+        } catch (e) { /* ignore */ }
 
         // 5. Check local notifications (both screww_app_notifications and screww_local_notifications)
         try {
@@ -280,7 +271,7 @@ export default function ContractorResponsesModal({
               }
             }
           });
-        } catch (e) {}
+        } catch (e) { /* ignore */ }
 
         // 6. Scan all localStorage contractor interest lists
         try {
@@ -307,7 +298,7 @@ export default function ContractorResponsesModal({
               }
             }
           }
-        } catch (e) {}
+        } catch (e) { /* ignore */ }
 
         const contractorIds = Array.from(interestMap.keys());
 
@@ -331,15 +322,18 @@ export default function ContractorResponsesModal({
               .select("id, user_id, business_name, category, city, trust_score, years_experience, is_verified, bio, pricing_min, pricing_max")
               .or(`user_id.in.(${validUUIDs.join(",")}),id.in.(${validUUIDs.join(",")})`);
             if (profs) profilesData = profs;
-          } catch (e) {}
+          } catch (e) { /* ignore */ }
 
           try {
             const { data: uProfs } = await supabase
-              .from("profiles")
-              .select("id, full_name, avatar_url, phone, city")
+              .from("public_profiles")
+              .select("id, full_name, avatar_url")
               .in("id", validUUIDs);
-            if (uProfs) userProfilesData = uProfs;
-          } catch (e) {}
+            // Contractor business phones come from get_contractor_contact() (signed-in only).
+            const phones = await Promise.all(validUUIDs.map(async (uid) => [uid, await getContractorContact(uid)] as const));
+            const phoneMap = Object.fromEntries(phones);
+            if (uProfs) userProfilesData = uProfs.map((p: any) => ({ ...p, phone: phoneMap[p.id] || "" }));
+          } catch (e) { /* ignore */ }
         }
 
         // 5. Check if any contractor is already accepted in database project_requests
@@ -352,7 +346,7 @@ export default function ContractorResponsesModal({
               .eq("title", project.title);
 
             if (existingRequests && existingRequests.length > 0) {
-              const acceptedSet = new Set(acceptedContractorIds);
+              const acceptedSet = new Set<string>();
               existingRequests.forEach((req) => {
                 if (
                   req.status === "accepted" ||
@@ -363,9 +357,9 @@ export default function ContractorResponsesModal({
                   acceptedSet.add(req.contractor_id);
                 }
               });
-              if (isMounted) setAcceptedContractorIds(acceptedSet);
+              if (isMounted) setAcceptedContractorIds((prev) => new Set([...prev, ...acceptedSet]));
             }
-          } catch (e) {}
+          } catch (e) { /* ignore */ }
         }
 
         // 6. Merge interest entries with profile details & deduplicate by canonical contractor ID
@@ -381,7 +375,7 @@ export default function ContractorResponsesModal({
           try {
             const raw = localStorage.getItem(`screww_contractor_profile_${cId}`);
             if (raw) localProf = JSON.parse(raw);
-          } catch {}
+          } catch { /* ignore */ }
 
           const canonicalId = prof?.id || prof?.user_id || localProf?.id || cId;
           if (seenContractors.has(canonicalId)) {
@@ -452,6 +446,17 @@ export default function ContractorResponsesModal({
     const targetId = contractor.profileId || contractor.contractorId;
     onClose();
     navigate(`/contractor/${targetId}`);
+  };
+
+  /** Server-side accept/decline of a job interest (only the job owner may do this). */
+  const respondToJobInterest = async (jobId: string | undefined, contractorUserId: string, accept: boolean) => {
+    if (!jobId || !isValidUUID(jobId) || !isValidUUID(contractorUserId)) return;
+    const { error } = await supabase.rpc("respond_to_job_interest" as never, {
+      _job_id: jobId,
+      _contractor_id: contractorUserId,
+      _accept: accept,
+    } as never);
+    if (error) console.warn("Could not update the interest status:", error.message);
   };
 
   // Handle Homeowner clicking "Accept"
@@ -529,18 +534,11 @@ export default function ContractorResponsesModal({
         }
       }
 
-      // 3. Mark contractor as accepted in state and local storage
+      // 3. Mark contractor as accepted in state (saved by respond_to_job_interest below)
       const nextAccepted = new Set(acceptedContractorIds);
       nextAccepted.add(contractor.contractorId);
       if (contractorProfileId) nextAccepted.add(contractorProfileId);
       setAcceptedContractorIds(nextAccepted);
-
-      if (project?.id) {
-        localStorage.setItem(
-          `screww_accepted_contractors_${project.id}`,
-          JSON.stringify(Array.from(nextAccepted))
-        );
-      }
 
       // Resolve contractor auth user_id and profile_id
       let contractorAuthId = contractor.contractorId;
@@ -554,7 +552,10 @@ export default function ContractorResponsesModal({
           if (prof.user_id) contractorAuthId = prof.user_id;
           if (prof.id) contractorProfileId = prof.id;
         }
-      } catch (e) {}
+      } catch (e) { /* ignore */ }
+
+      // Accepting the interest is what shares this project's phone number with the contractor.
+      await respondToJobInterest(project?.id, contractorAuthId, true);
 
       // 4. Notify contractor of contract award
       createNotification({
@@ -614,13 +615,6 @@ export default function ContractorResponsesModal({
     if (contractor.profileId) nextDeclined.add(contractor.profileId);
     setDeclinedContractorIds(nextDeclined);
 
-    if (project?.id) {
-      localStorage.setItem(
-        `screww_declined_contractors_${project.id}`,
-        JSON.stringify(Array.from(nextDeclined))
-      );
-    }
-
     let contractorAuthId = contractor.contractorId;
     let contractorProfileId = contractor.profileId;
     try {
@@ -633,7 +627,9 @@ export default function ContractorResponsesModal({
         if (prof.user_id) contractorAuthId = prof.user_id;
         if (prof.id) contractorProfileId = prof.id;
       }
-    } catch (e) {}
+    } catch (e) { /* ignore */ }
+
+    await respondToJobInterest(project?.id, contractorAuthId, false);
 
     // Dispatch decline notification to contractor
     createNotification({

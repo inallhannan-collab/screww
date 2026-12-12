@@ -9,6 +9,7 @@ import { Star, Loader2, CheckCircle, MessageSquare, LogIn, Edit, AlertCircle } f
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { useAuth, isValidUUID } from "@/hooks/useAuth";
+import { isContractorAccount as isContractorRoleUser } from "@/lib/roles";
 import { createNotification } from "@/services/notificationService";
 import { toSentenceCase, autoCapitalizeFirstLetter } from "@/lib/textFormatters";
 
@@ -50,14 +51,7 @@ const WriteReviewModal = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isContractorAccount, setIsContractorAccount] = useState(false);
 
-  const isContractorUser = Boolean(
-    user && (
-      role === "contractor" ||
-      user?.user_metadata?.role === "contractor" ||
-      user?.user_metadata?.account_type === "contractor" ||
-      Boolean(localStorage.getItem(`screww_contractor_profile_${user.id}`))
-    )
-  );
+  const isContractorUser = isContractorRoleUser(user, role);
 
   const isSelf = Boolean(
     user && (

@@ -1,7 +1,12 @@
 /**
- * Saved Feed Posts Service
- * Allows users to bookmark and save individual feed posts and showcases.
+ * Saved feed posts.
+ *
+ * The database table `saved_items` (item_type = 'post') is the source of truth. Feed posts live inside
+ * contractor profile JSON, so each saved row keeps a small snapshot to render the Saved list.
+ * localStorage caches the signed-in user's list; `syncSavedPosts()` replaces it with the server copy.
  */
+import { supabase } from "@/integrations/supabase/client";
+import type { Json } from "@/integrations/supabase/types";
 
 export interface SavedFeedPost {
   id: string; // Post ID
@@ -22,135 +27,153 @@ export interface SavedFeedPost {
 
 export const SAVED_POSTS_UPDATED_EVENT = "screww_saved_posts_updated";
 
-const getStorageKey = (userId?: string | null): string => {
-  return userId ? `screww_saved_feed_posts_${userId}` : "screww_saved_feed_posts";
-};
+const getStorageKey = (userId?: string | null): string =>
+  userId ? `screww_saved_feed_posts_${userId}` : "screww_saved_feed_posts";
 
-/**
- * Returns all saved feed posts for the specified user or guest
- */
-export function getSavedPosts(userId?: string | null): SavedFeedPost[] {
+const isStoredUrl = (url: unknown): url is string =>
+  typeof url === "string" && url.length > 0 && url.length < 2048 && !url.startsWith("data:");
+
+function readCache(userId?: string | null): SavedFeedPost[] {
   try {
-    const key = getStorageKey(userId);
-    const raw = localStorage.getItem(key);
-    let list: SavedFeedPost[] = [];
-
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) list = parsed;
-      } catch {}
-    }
-
-    // Also check global fallback if user has none
-    if (list.length === 0 && userId) {
-      const globalRaw = localStorage.getItem("screww_saved_feed_posts");
-      if (globalRaw) {
-        try {
-          const parsed = JSON.parse(globalRaw);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            list = parsed;
-            localStorage.setItem(key, JSON.stringify(list));
-          }
-        } catch {}
-      }
-    }
-
-    return list;
-  } catch (err) {
-    console.warn("Could not read saved feed posts:", err);
+    const raw = localStorage.getItem(getStorageKey(userId));
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((p) => p && p.id) : [];
+  } catch {
     return [];
   }
 }
 
-/**
- * Checks whether a specific post ID is currently saved
- */
+function writeCache(userId: string | null | undefined, list: SavedFeedPost[], detail?: Record<string, unknown>): void {
+  try {
+    localStorage.setItem(getStorageKey(userId), JSON.stringify(list));
+  } catch {
+    /* storage full or blocked */
+  }
+  window.dispatchEvent(new CustomEvent(SAVED_POSTS_UPDATED_EVENT, { detail }));
+}
+
+/** The snapshot stored on the server: no inline files, bounded text. */
+export function toSnapshot(p: SavedFeedPost): SavedFeedPost {
+  return {
+    ...p,
+    contractorAvatar: isStoredUrl(p.contractorAvatar) ? p.contractorAvatar : "",
+    content: String(p.content || "").slice(0, 2000),
+    media: (p.media || []).filter((m) => m && isStoredUrl(m.url)).slice(0, 6),
+  };
+}
+
+export function getSavedPosts(userId?: string | null): SavedFeedPost[] {
+  return readCache(userId);
+}
+
 export function isPostSaved(postId: string, userId?: string | null): boolean {
   if (!postId) return false;
-  const list = getSavedPosts(userId);
-  return list.some((p) => String(p.id) === String(postId));
+  return readCache(userId).some((p) => String(p.id) === String(postId));
 }
 
-/**
- * Saves a feed post
- */
+async function persist(userId: string | null | undefined, post: SavedFeedPost, saved: boolean): Promise<void> {
+  if (!userId) return;
+  try {
+    if (saved) {
+      const { error } = await supabase.from("saved_items").upsert(
+        {
+          user_id: userId,
+          item_type: "post",
+          item_id: String(post.id).slice(0, 100),
+          snapshot: toSnapshot(post) as unknown as { [key: string]: Json },
+        },
+        { onConflict: "user_id,item_type,item_id", ignoreDuplicates: true }
+      );
+      if (error) throw error;
+    } else {
+      const { error } = await supabase
+        .from("saved_items")
+        .delete()
+        .eq("user_id", userId)
+        .eq("item_type", "post")
+        .eq("item_id", String(post.id));
+      if (error) throw error;
+    }
+  } catch (err) {
+    console.warn("Could not save post on the server:", err);
+    void syncSavedPosts(userId);
+  }
+}
+
+function fromFeedPost(post: any): SavedFeedPost {
+  return {
+    id: String(post.id),
+    contractorId: post.contractorId || "contractor",
+    contractorUserId: post.contractorUserId || undefined,
+    contractorName: post.contractorName || "Contractor",
+    contractorAvatar: post.contractorAvatar || "",
+    trade: post.trade || "Contractor",
+    location: post.location || post.contractorCity || "India",
+    isVerified: Boolean(post.isVerified),
+    content: post.content || "",
+    media: Array.isArray(post.media) ? post.media : [],
+    createdAt: post.createdAt,
+    savedAt: new Date().toISOString(),
+    likesCount: typeof post.likesCount === "number" ? post.likesCount : 0,
+    commentsCount: typeof post.commentsCount === "number" ? post.commentsCount : 0,
+  };
+}
+
 export function savePost(post: any, userId?: string | null): boolean {
   if (!post || !post.id) return false;
-
-  try {
-    const key = getStorageKey(userId);
-    const list = getSavedPosts(userId);
-
-    const exists = list.some((p) => String(p.id) === String(post.id));
-    if (exists) return true;
-
-    const newSaved: SavedFeedPost = {
-      id: String(post.id),
-      contractorId: post.contractorId || "contractor",
-      contractorUserId: post.contractorUserId || undefined,
-      contractorName: post.contractorName || "Contractor",
-      contractorAvatar: post.contractorAvatar || "",
-      trade: post.trade || "Contractor",
-      location: post.location || post.contractorCity || "India",
-      isVerified: Boolean(post.isVerified),
-      content: post.content || "",
-      media: Array.isArray(post.media) ? post.media : [],
-      createdAt: post.createdAt,
-      savedAt: new Date().toISOString(),
-      likesCount: typeof post.likesCount === "number" ? post.likesCount : 0,
-      commentsCount: typeof post.commentsCount === "number" ? post.commentsCount : 0,
-    };
-
-    const updated = [newSaved, ...list];
-    localStorage.setItem(key, JSON.stringify(updated));
-    localStorage.setItem("screww_saved_feed_posts", JSON.stringify(updated));
-
-    window.dispatchEvent(new CustomEvent(SAVED_POSTS_UPDATED_EVENT, { detail: { postId: post.id, saved: true } }));
-    window.dispatchEvent(new Event("storage"));
-    return true;
-  } catch (err) {
-    console.warn("Could not save feed post:", err);
-    return false;
-  }
+  const list = readCache(userId);
+  if (list.some((p) => String(p.id) === String(post.id))) return true;
+  const entry = fromFeedPost(post);
+  writeCache(userId, [entry, ...list], { postId: post.id, saved: true });
+  void persist(userId, entry, true);
+  return true;
 }
 
-/**
- * Removes a saved feed post
- */
 export function removeSavedPost(postId: string, userId?: string | null): boolean {
   if (!postId) return false;
-
-  try {
-    const key = getStorageKey(userId);
-    const list = getSavedPosts(userId);
-
-    const filtered = list.filter((p) => String(p.id) !== String(postId));
-    localStorage.setItem(key, JSON.stringify(filtered));
-    localStorage.setItem("screww_saved_feed_posts", JSON.stringify(filtered));
-
-    window.dispatchEvent(new CustomEvent(SAVED_POSTS_UPDATED_EVENT, { detail: { postId, saved: false } }));
-    window.dispatchEvent(new Event("storage"));
-    return true;
-  } catch (err) {
-    console.warn("Could not remove saved feed post:", err);
-    return false;
-  }
+  const list = readCache(userId);
+  const removed = list.find((p) => String(p.id) === String(postId));
+  writeCache(
+    userId,
+    list.filter((p) => String(p.id) !== String(postId)),
+    { postId, saved: false }
+  );
+  void persist(userId, removed || fromFeedPost({ id: postId }), false);
+  return true;
 }
 
-/**
- * Toggles saved status of a feed post
- * Returns true if now saved, false if unsaved
- */
+/** Toggles saved status. Returns true if now saved. */
 export function toggleSavePost(post: any, userId?: string | null): boolean {
   if (!post || !post.id) return false;
-
-  const current = isPostSaved(post.id, userId);
-  if (current) {
+  if (isPostSaved(post.id, userId)) {
     removeSavedPost(post.id, userId);
     return false;
-  } else {
-    savePost(post, userId);
-    return true;
   }
+  savePost(post, userId);
+  return true;
+}
+
+/** Replaces the cached list with the server copy. */
+export async function syncSavedPosts(userId: string): Promise<SavedFeedPost[] | null> {
+  const { data, error } = await supabase
+    .from("saved_items")
+    .select("item_id, snapshot, created_at")
+    .eq("user_id", userId)
+    .eq("item_type", "post")
+    .order("created_at", { ascending: false })
+    .limit(2000);
+  if (error || !data) return null;
+  const list: SavedFeedPost[] = data.map((row) => {
+    const snap = (row.snapshot && typeof row.snapshot === "object" ? row.snapshot : {}) as Partial<SavedFeedPost>;
+    return {
+      contractorId: "contractor",
+      contractorName: "Contractor",
+      content: "",
+      ...snap,
+      id: row.item_id,
+      savedAt: row.created_at,
+    };
+  });
+  writeCache(userId, list, { synced: true });
+  return list;
 }

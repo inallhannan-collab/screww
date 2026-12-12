@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { insertNotificationRow } from "@/services/notificationService";
 import { toSentenceCase, toTitleCase } from "@/lib/textFormatters";
 
 export interface SupportTicket {
@@ -22,7 +23,6 @@ export const LOCAL_SUPPORT_TICKETS_KEY = "screww_support_tickets";
 export const SUPPORT_TICKETS_UPDATED_EVENT = "screww_support_tickets_updated";
 
 // Default admin profile UUID in Supabase
-const DEFAULT_ADMIN_UUID = "3aaa9e33-6ed8-4e5e-85ce-1fd049ada31c";
 
 export const isValidUUID = (str?: string | null): boolean => {
   if (!str) return false;
@@ -57,7 +57,7 @@ export async function fetchAllSupportTickets(): Promise<SupportTicket[]> {
 
   // 2. Fetch from Supabase notifications store (reliable across all devices & roles)
   try {
-    const { data: notifData } = await (supabase as any)
+    const { data: notifData } = await supabase
       .from("notifications")
       .select("*")
       .eq("type", "support_ticket")
@@ -106,7 +106,7 @@ export async function fetchAllSupportTickets(): Promise<SupportTicket[]> {
 
   // 3. Fetch from Supabase support_tickets table
   try {
-    const { data: dbTickets } = await (supabase as any)
+    const { data: dbTickets } = await supabase
       .from("support_tickets")
       .select("*")
       .order("created_at", { ascending: false });
@@ -154,7 +154,7 @@ export async function fetchAllSupportTickets(): Promise<SupportTicket[]> {
   // Update local cache
   try {
     localStorage.setItem(LOCAL_SUPPORT_TICKETS_KEY, JSON.stringify(merged));
-  } catch {}
+  } catch { /* ignore */ }
 
   return merged;
 }
@@ -184,7 +184,7 @@ export async function fetchUserSupportTickets(
   // Query notifications store strictly scoped to the user
   if (userId) {
     try {
-      const { data: notifData } = await (supabase as any)
+      const { data: notifData } = await supabase
         .from("notifications")
         .select("*")
         .eq("type", "support_ticket")
@@ -233,7 +233,7 @@ export async function fetchUserSupportTickets(
 
     // Query support_tickets table strictly scoped to user_id
     try {
-      const { data: dbTickets } = await (supabase as any)
+      const { data: dbTickets } = await supabase
         .from("support_tickets")
         .select("*")
         .eq("user_id", userId)
@@ -326,19 +326,19 @@ export async function createSupportTicket(data: {
 
   // 2. Persist to Supabase notifications table (guaranteed cross-device availability for admin portal)
   try {
-    const targetUserId = isValidUUID(data.userId) ? data.userId : DEFAULT_ADMIN_UUID;
-    const { data: notifRes } = await (supabase as any).from("notifications").insert({
-      user_id: targetUserId,
+    if (!isValidUUID(data.userId)) throw new Error("not signed in");
+    const targetUserId = String(data.userId);
+    const notificationId = await insertNotificationRow({
+      target: targetUserId,
       type: "support_ticket",
       title: `Support Ticket #${ticketId}: ${cleanSubject}`,
       message: `${cleanMessage}\n\nCategory: ${newTicket.category} | Submitter: ${cleanName} (${newTicket.user_phone})`,
       link: `/admin`,
-      data: newTicket,
-      is_read: false,
-    }).select();
+      data: newTicket as unknown as Record<string, unknown>,
+    });
 
-    if (notifRes && notifRes[0]?.id) {
-      newTicket.notification_id = notifRes[0].id;
+    if (notificationId) {
+      newTicket.notification_id = notificationId;
     }
   } catch (notifErr) {
     console.warn("Could not write ticket to notifications table:", notifErr);
@@ -359,7 +359,7 @@ export async function createSupportTicket(data: {
     if (isValidUUID(data.userId)) {
       insertPayload.user_id = data.userId;
     }
-    await (supabase as any).from("support_tickets").insert(insertPayload);
+    await supabase.from("support_tickets").insert(insertPayload);
   } catch (dbErr) {
     // Non-blocking fallback
   }
@@ -397,7 +397,7 @@ export async function updateSupportTicket(
         : t
     );
     localStorage.setItem(LOCAL_SUPPORT_TICKETS_KEY, JSON.stringify(updated));
-  } catch (err) {}
+  } catch (err) { /* ignore */ }
 
   // 2. Update Supabase support_tickets table
   try {
@@ -405,29 +405,30 @@ export async function updateSupportTicket(
     if (updates.status) dbPayload.status = updates.status;
     if (updates.adminReply !== undefined) dbPayload.admin_reply = updates.adminReply;
 
-    await (supabase as any)
+    await supabase
       .from("support_tickets")
       .update(dbPayload)
       .eq("ticket_number", ticketId);
-  } catch (dbErr) {}
+  } catch (dbErr) { /* ignore */ }
 
   // 3. Update Supabase notifications table
   try {
-    const { data: rows } = await (supabase as any)
+    const { data: rows } = await supabase
       .from("notifications")
       .select("id, data")
       .eq("type", "support_ticket");
 
     if (Array.isArray(rows)) {
       for (const row of rows) {
-        if (row.data && (row.data.id === ticketId || row.data.ticket_number === ticketId)) {
+        const rd = (row.data ?? {}) as Record<string, any>; // notifications.data is free-form JSON
+        if (rd && (rd.id === ticketId || rd.ticket_number === ticketId)) {
           const updatedData = {
-            ...row.data,
-            status: updates.status || row.data.status,
-            admin_reply: updates.adminReply !== undefined ? updates.adminReply : row.data.admin_reply,
+            ...rd,
+            status: updates.status || rd.status,
+            admin_reply: updates.adminReply !== undefined ? updates.adminReply : rd.admin_reply,
             updated_at: now,
           };
-          await (supabase as any)
+          await supabase
             .from("notifications")
             .update({
               data: updatedData,
@@ -437,7 +438,7 @@ export async function updateSupportTicket(
         }
       }
     }
-  } catch (notifErr) {}
+  } catch (notifErr) { /* ignore */ }
 
   // 4. Dispatch events
   window.dispatchEvent(new Event(SUPPORT_TICKETS_UPDATED_EVENT));
@@ -452,28 +453,29 @@ export async function deleteSupportTicket(ticketId: string): Promise<void> {
   try {
     const all = getLocalSupportTickets();
     localStorage.setItem(LOCAL_SUPPORT_TICKETS_KEY, JSON.stringify(all.filter((t) => t.id !== ticketId)));
-  } catch (err) {}
+  } catch (err) { /* ignore */ }
 
   // 2. Remove from Supabase support_tickets table
   try {
-    await (supabase as any).from("support_tickets").delete().eq("ticket_number", ticketId);
-  } catch (err) {}
+    await supabase.from("support_tickets").delete().eq("ticket_number", ticketId);
+  } catch (err) { /* ignore */ }
 
   // 3. Remove from notifications
   try {
-    const { data: rows } = await (supabase as any)
+    const { data: rows } = await supabase
       .from("notifications")
       .select("id, data")
       .eq("type", "support_ticket");
 
     if (Array.isArray(rows)) {
       for (const row of rows) {
-        if (row.data && (row.data.id === ticketId || row.data.ticket_number === ticketId)) {
-          await (supabase as any).from("notifications").delete().eq("id", row.id);
+        const rd = (row.data ?? {}) as Record<string, any>; // notifications.data is free-form JSON
+        if (rd && (rd.id === ticketId || rd.ticket_number === ticketId)) {
+          await supabase.from("notifications").delete().eq("id", row.id);
         }
       }
     }
-  } catch (err) {}
+  } catch (err) { /* ignore */ }
 
   window.dispatchEvent(new Event(SUPPORT_TICKETS_UPDATED_EVENT));
   window.dispatchEvent(new Event("storage"));

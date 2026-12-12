@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
+import { JOB_POST_COLUMNS, attachJobContacts } from "@/lib/privateData";
 import { useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -36,10 +37,8 @@ import AddProjectModal from "@/components/AddProjectModal";
 import CityAutocomplete from "@/components/CityAutocomplete";
 import SupportModal from "@/components/SupportModal";
 import { validatePasswordStrength } from "@/pages/Auth";
-import { compressImage } from "@/lib/utils";
 import { openWhatsAppChat } from "@/lib/whatsappUtils";
 import { isGenericContractorName, sanitizeContractorName } from "@/lib/contractorUtils";
-import { sendOtp, verifyOtp } from "@/services/otpService";
 import { getDefaultTradeBanner, getDefaultTradeBio, normalizeCategoryToEnum } from "@/lib/tradeBanners";
 import {
   getBriefApprovalState,
@@ -62,190 +61,8 @@ import {
 } from "@/services/contractorExperienceService";
 import { deleteStorageFileByUrl } from "@/lib/storageCleanup";
 
-const CATEGORIES = [
-  { value: "builder", label: "Builder / Construction Firm" },
-  { value: "electrician", label: "Electrician" },
-  { value: "carpenter", label: "Carpenter" },
-  { value: "plumber", label: "Plumber" },
-  { value: "mason", label: "Mason" },
-  { value: "painter", label: "Painter" },
-  { value: "tiler", label: "Tiler & Flooring" },
-  { value: "interior_designer", label: "Interior Designer" },
-  { value: "architect", label: "Architect / Planner" },
-  { value: "other", label: "Other Construction Trade (Custom)" },
-];
-
-interface ProjectRequest {
-  id: string;
-  contractor_id: string;
-  homeowner_id: string;
-  title: string;
-  description: string;
-  status: string;
-  created_at: string;
-  updated_at?: string;
-  price_estimate?: number;
-  start_date?: string | null;
-  end_date?: string | null;
-  city?: string | null;
-  timeline?: string | null;
-  customer_name?: string;
-  customer_phone?: string;
-  customer_email?: string;
-  profiles?: {
-    full_name: string | null;
-    phone: string | null;
-    email: string | null;
-  };
-  [key: string]: any;
-}
-
-
-export function parseProjectRequestDetails(req: any) {
-  if (!req) return null;
-
-  const rawDesc = String(req.description || "");
-  const title = String(req.title || "Project Request").replace(/<!--[\s\S]*?-->/g, "").trim();
-
-  // 1. Extract embedded JSON metadata if present
-  let meta: any = null;
-  const metaMatch = rawDesc.match(/<!--\s*BRIEF_META:\s*({[\s\S]*?})\s*-->/);
-  if (metaMatch) {
-    try {
-      meta = JSON.parse(metaMatch[1]);
-    } catch (e) {
-      console.warn("Failed to parse embedded brief meta", e);
-    }
-  }
-
-  // 2. Strip all HTML comments, internal tags, and approval markers
-  let cleanDesc = rawDesc
-    .replace(/\[APPROVED_BY_CONTRACTOR\]/g, "")
-    .replace(/\[APPROVED_BY_HOMEOWNER\]/g, "")
-    .replace(/\[COMPLETION_REQUESTED:[^\]]*\]/g, "")
-    .replace(/\[COMPLETION_CONFIRMED:[^\]]*\]/g, "")
-    .replace(/\[CONCERN_RAISED:[^\]]*\]/g, "")
-    .replace(/\[AUTO_CONFIRMED\]/g, "")
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .trim();
-
-  // 3. Extract Work/Project Type
-  let projectType = meta?.projectType || meta?.propertyType;
-  if (!projectType) {
-    const typeMatch = cleanDesc.match(/(?:- Type|Type|Project Type|Trade):\s*([^\n•]+)/i);
-    if (typeMatch) projectType = typeMatch[1].trim();
-  }
-  if (!projectType && req.trade_needed) {
-    projectType = req.trade_needed;
-  }
-  if (!projectType) {
-    const cleanedTitle = title.replace(/\s*(?:Brief|Quote Request for)\s*/gi, "").trim();
-    if (cleanedTitle && cleanedTitle !== title) projectType = cleanedTitle;
-  }
-  if (!projectType) projectType = "General Work";
-
-  // 4. Extract Budget
-  let budget = meta?.budgetRange || (req.price_estimate ? `₹${Number(req.price_estimate).toLocaleString('en-IN')}` : null) || req.budget_range;
-  if (!budget) {
-    const budgetMatch = cleanDesc.match(/(?:- Rough Budget|Rough Budget|Estimated Budget|Budget):\s*([^\n•]+)/i);
-    if (budgetMatch) budget = budgetMatch[1].trim();
-  }
-  if (!budget) budget = "Quote Discussion";
-
-  // 5. Extract Timeline
-  let timeline = meta?.startDate || req.timeline || req.urgency;
-  if (!timeline) {
-    const timeMatch = cleanDesc.match(/(?:- Timeline|Timeline|Timeline:):\s*([^\n•]+)/i);
-    if (timeMatch) timeline = timeMatch[1].trim();
-  }
-  if (!timeline) timeline = "Flexible";
-
-  // 6. Extract Location / City / Pincode
-  let location = meta?.fullAddress || (meta?.pincode ? `PIN: ${meta.pincode}` : null);
-  if (!location) {
-    const pinMatch = cleanDesc.match(/(?:- Location Pincode|Location Pincode|PIN|Pincode|City):\s*([^\n•]+)/i);
-    if (pinMatch) location = pinMatch[1].trim();
-  }
-  if (!location && req.city) {
-    location = req.city;
-  }
-  if (!location) location = "Site location on inquiry";
-
-  // 7. Extract Property Type / Area / Layout if available
-  let propertySpecs: string[] = [];
-  if (meta?.propertyType && meta.propertyType !== projectType) propertySpecs.push(meta.propertyType);
-  if (meta?.totalArea) propertySpecs.push(`${meta.totalArea} ${meta.areaUnit || 'Sq Ft'}`);
-  if (meta?.bedrooms) propertySpecs.push(`${meta.bedrooms} BHK`);
-  if (meta?.floors) propertySpecs.push(`${meta.floors} Floors`);
-  const propertyDetails = propertySpecs.length > 0 ? propertySpecs.join(" • ") : null;
-
-  // 8. Extract Notes / Detailed Scope of Work
-  let notes = "";
-  const notesMatch = cleanDesc.match(/(?:- Notes|Notes|Scope):\s*([\s\S]*)/i);
-  if (notesMatch && notesMatch[1].trim()) {
-    notes = notesMatch[1].trim();
-  } else {
-    const lines = cleanDesc.split("\n");
-    const remainingLines = lines.filter(line => {
-      const trimmed = line.trim();
-      if (!trimmed) return false;
-      if (/^PROJECT BRIEF/i.test(trimmed)) return false;
-      if (/^Accepted Contractor Proposal/i.test(trimmed)) return false;
-      if (/^Trade:[^\n]*/i.test(trimmed)) return false;
-      if (/^Budget:[^\n]*/i.test(trimmed)) return false;
-      if (/^City:[^\n]*/i.test(trimmed)) return false;
-      if (/^Scope:/i.test(trimmed)) return false;
-      if (/^(?:•|-)\s*(?:Type|Project Type|Rough Budget|Estimated Budget|Timeline|Location Pincode|Site Location|PIN|Contact Email|Visibility)/i.test(trimmed)) return false;
-      if (/^General quote request for/i.test(trimmed)) return false;
-      return true;
-    });
-    notes = remainingLines.join("\n").trim();
-  }
-
-  // Strip any lingering visibility lines from existing saved records
-  if (notes) {
-    notes = notes
-      .replace(/^[•\-]?\s*Visibility:[^\n]*\n?/gim, "")
-      .replace(/\n[•\-]?\s*Visibility:[^\n]*/gim, "")
-      .trim();
-  }
-
-  if (!notes || notes.length < 3) {
-    if (/quote request/i.test(title) || /quote request/i.test(rawDesc)) {
-      notes = "Direct quote and consultation request submitted by the homeowner for your profile. Please review the project specifications above and connect with the homeowner directly via call or chat.";
-    } else {
-      notes = "Homeowner submitted this inquiry with the specifications listed above. Please contact the client directly to discuss site visit and project scope.";
-    }
-  }
-
-  // Clean title for display
-  const cleanTitle = title
-    .replace(/\[.*?\]/g, "")
-    .replace(/<!--.*?-->/g, "")
-    .trim();
-
-  // 9. Client profile details
-  const clientProfile = Array.isArray(req.profiles) ? req.profiles[0] : req.profiles;
-  const rawPhone = req.customer_phone || clientProfile?.phone || "";
-  const clientPhone = rawPhone.replace(/\D/g, "").slice(-10);
-  const rawEmail = req.customer_email || clientProfile?.email || "";
-  const isSyntheticEmail = Boolean(rawEmail && rawEmail.toLowerCase().endsWith("@screww.in"));
-  const clientEmail = !isSyntheticEmail ? rawEmail : "";
-  const customerName = req.customer_name || clientProfile?.full_name || "Homeowner";
-
-  return {
-    cleanTitle,
-    projectType,
-    budget,
-    timeline,
-    location,
-    propertyDetails,
-    notes,
-    customerName,
-    clientPhone,
-    clientEmail,
-  };
-}
+import { CATEGORIES, parseProjectRequestDetails, type ProjectRequest } from "@/features/contractor-dashboard/requestDetails";
+import { uploadMedia } from "@/lib/mediaUpload";
 
 const ContractorDashboard = () => {
   const { user, role, loading: authLoading, updatePassword, signOut } = useAuth();
@@ -300,9 +117,7 @@ const ContractorDashboard = () => {
         type: "email_change",
       });
       if (error) {
-        await supabase.from("profiles").update({ email: newEmailInput.trim() }).eq("id", user?.id || "");
-        toast.success("Email linked successfully!");
-        setIsAddingEmail(false);
+        toast.error(error.message || "Invalid or expired code. Please try again.");
       } else {
         await supabase.from("profiles").update({ email: newEmailInput.trim() }).eq("id", user?.id || "");
         toast.success("Email verified and updated successfully!");
@@ -315,57 +130,6 @@ const ContractorDashboard = () => {
     }
   };
 
-  const [newPhoneInput, setNewPhoneInput] = useState("");
-  const [isAddingPhone, setIsAddingPhone] = useState(false);
-  const [isPhoneOtpSent, setIsPhoneOtpSent] = useState(false);
-  const [phoneOtpInput, setPhoneOtpInput] = useState("");
-  const [isSendingPhoneOtp, setIsSendingPhoneOtp] = useState(false);
-  const [isVerifyingPhoneOtp, setIsVerifyingPhoneOtp] = useState(false);
-
-  const handleSendPhoneOtp = async () => {
-    const cleanPhone = newPhoneInput.replace(/\D/g, "").slice(-10);
-    if (cleanPhone.length !== 10) {
-      toast.error("Please enter a valid 10-digit mobile number.");
-      return;
-    }
-    setIsSendingPhoneOtp(true);
-    try {
-      const sendRes = await sendOtp(cleanPhone);
-      if (!sendRes.success) {
-        toast.error(sendRes.message);
-      } else {
-        setIsPhoneOtpSent(true);
-        toast.success(`Verification OTP sent to +91 ${cleanPhone}!`);
-      }
-    } catch (e: any) {
-      toast.error("Could not send SMS OTP.");
-    } finally {
-      setIsSendingPhoneOtp(false);
-    }
-  };
-
-  const handleVerifyPhoneOtp = async () => {
-    const cleanPhone = newPhoneInput.replace(/\D/g, "").slice(-10);
-    if (!phoneOtpInput.trim()) {
-      toast.error("Please enter the 6-digit OTP.");
-      return;
-    }
-    setIsVerifyingPhoneOtp(true);
-    try {
-      const res = await verifyOtp(cleanPhone, phoneOtpInput.trim());
-      if (!res.success) {
-        toast.error(res.message);
-        return;
-      }
-      await supabase.from("profiles").update({ phone: cleanPhone }).eq("id", user?.id || "");
-      toast.success("Phone number verified and linked!");
-      setIsAddingPhone(false);
-    } catch (err: any) {
-      toast.error(err.message || "Failed to verify phone OTP.");
-    } finally {
-      setIsVerifyingPhoneOtp(false);
-    }
-  };
   const [requests, setRequests] = useState<ProjectRequest[]>([]);
   const [reviews, setReviews] = useState<any[]>([]);
   const [nearbyJobs, setNearbyJobs] = useState<any[]>([]);
@@ -512,7 +276,7 @@ const ContractorDashboard = () => {
               const uniqueSet = new Set(pvRows.map((r: any) => r.viewer_id || r.viewer_name));
               dbUniqueCount = uniqueSet.size;
             }
-          } catch {}
+          } catch { /* ignore */ }
 
           if (dbUniqueCount > 0) {
             effectiveViews = dbUniqueCount;
@@ -526,18 +290,17 @@ const ContractorDashboard = () => {
         if (contractorInfo.id) localStorage.setItem(`screww_profile_views_${contractorInfo.id}`, String(effectiveViews));
         if (user?.id) localStorage.setItem(`screww_profile_views_${user.id}`, String(effectiveViews));
 
-        // Sync contractor current work availability status (local status takes precedence over stale fetch)
+        // Availability: the saved profile value wins (it may have been changed on another device);
+        // the local copy is only a fast first paint.
         const localStatus = user?.id ? localStorage.getItem(`screww_contractor_availability_${user.id}`) : null;
         const refStatus = typeof contractorInfo.reference_contacts === "object" && !Array.isArray(contractorInfo.reference_contacts)
           ? (contractorInfo.reference_contacts as any)?.availability_status
           : null;
         const resolvedAvailability =
-          (localStatus === "available" || localStatus === "busy")
-            ? localStatus
-            : (refStatus === "available" || refStatus === "busy")
+          (refStatus === "available" || refStatus === "busy")
             ? refStatus
-            : user?.user_metadata?.availability_status === "busy"
-            ? "busy"
+            : (localStatus === "available" || localStatus === "busy")
+            ? localStatus
             : "available";
 
         setAvailabilityStatus(resolvedAvailability as "available" | "busy");
@@ -549,7 +312,7 @@ const ContractorDashboard = () => {
         try {
           const raw = localStorage.getItem(`screww_contractor_profile_${user.id}`);
           if (raw) localBackupData = JSON.parse(raw);
-        } catch (e) { }
+        } catch (e) { /* ignore */ }
 
         const tradeCategory = contractorInfo.category || (contractorInfo as any).trade || "";
 
@@ -666,7 +429,7 @@ const ContractorDashboard = () => {
 
         let jobsQuery = supabase
           .from("job_posts")
-          .select("*")
+          .select(JOB_POST_COLUMNS)
           .eq("status", "open");
 
         if (contractorTrade && contractorTrade !== "other" && contractorTrade !== "general") {
@@ -676,12 +439,12 @@ const ContractorDashboard = () => {
         const [reviewsRes, requestsRes, jobsRes, interestsRes] = await Promise.all([
           supabase
             .from("contractor_reviews")
-            .select("*, profiles(full_name)")
+            .select("*, profiles:public_profiles(full_name)")
             .eq("contractor_id", contractorInfo.id)
             .order("created_at", { ascending: false }),
           supabase
             .from("project_requests")
-            .select("*, profiles(full_name, phone, email)")
+            .select("*, profiles:public_profiles(full_name)")
             .eq("contractor_id", contractorInfo.id)
             .order("created_at", { ascending: false }),
           jobsQuery.order("created_at", { ascending: false }).limit(10),
@@ -702,7 +465,9 @@ const ContractorDashboard = () => {
         }
 
         if (jobsRes.data) {
-          setNearbyJobs(jobsRes.data.filter((j: any) => getProjectVisibility(j) !== "private"));
+          // homeowner_phone is only returned for jobs this contractor has expressed interest in
+          const jobsWithContacts = await attachJobContacts(jobsRes.data as any[]);
+          setNearbyJobs(jobsWithContacts.filter((j: any) => getProjectVisibility(j) !== "private"));
         }
 
         if (interestsRes.data) {
@@ -854,7 +619,7 @@ const ContractorDashboard = () => {
           parsed.availability_status = newStatus;
           localStorage.setItem(`screww_contractor_profile_${user.id}`, JSON.stringify(parsed));
         }
-      } catch (e) {}
+      } catch (e) { /* ignore */ }
     }
 
     let activeContractorId = contractorId;
@@ -1078,40 +843,9 @@ const ContractorDashboard = () => {
     }
   };
 
-  const fileToDataUrl = (file: File): Promise<string> => {
-    return new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result as string);
-      reader.onerror = () => resolve(URL.createObjectURL(file));
-      reader.readAsDataURL(file);
-    });
-  };
-
-  const uploadFile = async (file: File, folder: string) => {
-    if (!user) throw new Error("Not authenticated");
-    try {
-      const ext = file.name.split(".").pop();
-      const fileName = `${Math.random().toString(36).substring(2)}-${Date.now()}.${ext}`;
-      const path = `${user.id}/${folder}/${fileName}`;
-
-      const { data, error } = await supabase.storage
-        .from("contractor-uploads")
-        .upload(path, file);
-
-      if (error) {
-        console.warn("Storage upload rejected, falling back to compressed data URL:", error.message);
-        return await compressImage(file, 1200, 800, 0.76);
-      }
-
-      const { data: urlData } = supabase.storage
-        .from("contractor-uploads")
-        .getPublicUrl(data.path);
-
-      return urlData.publicUrl;
-    } catch (e: any) {
-      console.warn("Storage upload exception, falling back to compressed data URL:", e);
-      return await compressImage(file, 1200, 800, 0.76);
-    }
+  // Compressed, EXIF-free upload into the user's folder. Throws on failure (never stores base64).
+  const uploadFile = async (file: File, folder: "avatar" | "banner" | "portfolio") => {
+    return (await uploadMedia(file, folder)).url;
   };
 
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1167,7 +901,6 @@ const ContractorDashboard = () => {
         // 2b. Call direct RPC function (runs with SECURITY DEFINER to bypass RLS)
         try {
           await (supabase.rpc as any)("save_contractor_profile_direct", {
-            p_user_id: user.id,
             p_avatar_url: publicUrl,
           });
         } catch (rpcErr) {
@@ -1193,17 +926,6 @@ const ContractorDashboard = () => {
         } catch (storageErr) {
           console.warn("Avatar auto-save to localStorage warning:", storageErr);
         }
-
-        try {
-          const customUser = localStorage.getItem("screww_custom_user");
-          if (customUser) {
-            const parsed = JSON.parse(customUser);
-            if (!parsed.user_metadata) parsed.user_metadata = {};
-            parsed.user_metadata.avatar_url = publicUrl;
-            parsed.avatar_url = publicUrl;
-            localStorage.setItem("screww_custom_user", JSON.stringify(parsed));
-          }
-        } catch {}
 
         if (typeof window !== "undefined") {
           window.dispatchEvent(new CustomEvent("screww:avatar_updated", { detail: { avatar_url: publicUrl } }));
@@ -1264,16 +986,15 @@ const ContractorDashboard = () => {
 
         try {
           await (supabase.rpc as any)("save_contractor_profile_direct", {
-            p_user_id: user.id,
             p_avatar_url: null,
           });
-        } catch {}
+        } catch { /* ignore */ }
 
         try {
           await supabase.auth.updateUser({
             data: { avatar_url: null }
           });
-        } catch {}
+        } catch { /* ignore */ }
 
         try {
           const rawLocal = localStorage.getItem(`screww_contractor_profile_${user.id}`);
@@ -1282,14 +1003,7 @@ const ContractorDashboard = () => {
             delete existingLocal.avatar_url;
             localStorage.setItem(`screww_contractor_profile_${user.id}`, JSON.stringify(existingLocal));
           }
-          const customUser = localStorage.getItem("screww_custom_user");
-          if (customUser) {
-            const parsed = JSON.parse(customUser);
-            if (parsed.user_metadata) delete parsed.user_metadata.avatar_url;
-            delete parsed.avatar_url;
-            localStorage.setItem("screww_custom_user", JSON.stringify(parsed));
-          }
-        } catch {}
+        } catch { /* ignore */ }
 
         if (typeof window !== "undefined") {
           window.dispatchEvent(new CustomEvent("screww:avatar_updated", { detail: { avatar_url: null } }));
@@ -1457,7 +1171,6 @@ const ContractorDashboard = () => {
       // Try direct RPC function (runs with SECURITY DEFINER to bypass RLS and persist DB changes for all users)
       try {
         await (supabase.rpc as any)("save_contractor_profile_direct", {
-          p_user_id: user.id,
           p_business_name: profileData.business_name,
           p_category: normalizedCat,
           p_bio: profileData.bio,
@@ -2823,7 +2536,10 @@ const ContractorDashboard = () => {
                   <SelectItem value="pending">Pending</SelectItem>
                   <SelectItem value="accepted">Accepted / Responded</SelectItem>
                   <SelectItem value="in_progress">In Progress</SelectItem>
-                  <SelectItem value="completed">Completed</SelectItem>
+                  {/* Only the client confirms completion (server rule). Own offline projects are the exception. */}
+                  {(editingRequest?.homeowner_id === user?.id || editStatus === "completed") && (
+                    <SelectItem value="completed">Completed</SelectItem>
+                  )}
                   <SelectItem value="rejected">Declined</SelectItem>
                 </SelectContent>
               </Select>

@@ -219,7 +219,7 @@ export async function handleApproveProjectRequest(
             if (prof?.user_id) {
               contractorUserId = prof.user_id;
             }
-          } catch (e) {}
+          } catch (e) { /* ignore */ }
 
           createNotification({
             userId: contractorUserId,
@@ -312,7 +312,7 @@ export async function handleRejectProjectRequest(
           projectTitle = projectTitle || dbReq.title || "Project";
           rawDescription = rawDescription || dbReq.description || "";
         }
-      } catch (e) {}
+      } catch (e) { /* ignore */ }
     }
 
     projectTitle = projectTitle || "Project";
@@ -337,7 +337,7 @@ export async function handleRejectProjectRequest(
           if (prof?.id && prof.id === contractorId) {
             declinerRole = "contractor";
           }
-        } catch (e) {}
+        } catch (e) { /* ignore */ }
       }
     }
 
@@ -369,7 +369,7 @@ export async function handleRejectProjectRequest(
               .or(`id.eq.${contractorId},user_id.eq.${contractorId}`)
               .maybeSingle();
             if (prof?.user_id) contractorUserId = prof.user_id;
-          } catch (e) {}
+          } catch (e) { /* ignore */ }
 
           if (contractorUserId) {
             const reasonMsg = reasonText ? ` Reason: "${reasonText}".` : "";
@@ -513,7 +513,7 @@ export async function handleConfirmProjectCompletion(
 
     // Notify contractor
     try {
-      let contractorId = (req as any).contractor_id;
+      const contractorId = (req as any).contractor_id;
       const projectTitle = (req as any).title || (req as any).project_title || "Project";
       if (contractorId) {
         let contractorUserId = contractorId;
@@ -524,7 +524,7 @@ export async function handleConfirmProjectCompletion(
             .or(`id.eq.${contractorId},user_id.eq.${contractorId}`)
             .maybeSingle();
           if (prof?.user_id) contractorUserId = prof.user_id;
-        } catch {}
+        } catch { /* ignore */ }
 
         createNotification({
           userId: contractorUserId,
@@ -564,7 +564,7 @@ export async function handleRaiseProjectConcern(
     desc = desc.replace(/\[CONCERN_RAISED:[^\]]*\]/g, "").trim();
 
     const timestamp = getNowIST();
-    desc = `${desc}\n[CONCERN_RAISED:${timestamp}:${concernText.replace(/[\[\]]/g, "")}]`;
+    desc = `${desc}\n[CONCERN_RAISED:${timestamp}:${concernText.replace(/[[\]]/g, "")}]`;
 
     const currentStatus = (req.status === "in_progress" || req.status === "accepted") ? req.status : "in_progress";
 
@@ -581,7 +581,7 @@ export async function handleRaiseProjectConcern(
 
     // Notify contractor
     try {
-      let contractorId = (req as any).contractor_id;
+      const contractorId = (req as any).contractor_id;
       const projectTitle = (req as any).title || (req as any).project_title || "Project";
       if (contractorId) {
         let contractorUserId = contractorId;
@@ -592,7 +592,7 @@ export async function handleRaiseProjectConcern(
             .or(`id.eq.${contractorId},user_id.eq.${contractorId}`)
             .maybeSingle();
           if (prof?.user_id) contractorUserId = prof.user_id;
-        } catch {}
+        } catch { /* ignore */ }
 
         createNotification({
           userId: contractorUserId,

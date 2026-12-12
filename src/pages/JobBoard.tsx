@@ -8,7 +8,10 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAuth, isValidUUID } from "@/hooks/useAuth";
+import { isContractorAccount } from "@/lib/roles";
 import { supabase } from "@/integrations/supabase/client";
+import { useOpenJobs } from "@/features/jobs/useOpenJobs";
+import { JOB_POST_COLUMNS, attachJobContacts } from "@/lib/privateData";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { trades, indianCities } from "@/data/seedData";
@@ -17,18 +20,19 @@ import {
   CheckCircle, Flame, Calendar, Phone, User, Send, Briefcase,
   Star, ChevronDown, ChevronUp, ChevronRight, CheckCircle2,
   UploadCloud, ShieldCheck, Headphones, Crosshair, Lock, Globe, FileText, X,
-  ArrowLeft, ArrowRight, Loader2, KeyRound, AlertTriangle, Check, ArrowUpDown,
+  ArrowLeft, ArrowRight, Loader2, AlertTriangle, Check, ArrowUpDown,
   Edit3, Trash2, Plus, Image as ImageIcon, Eye, Mail, ThumbsUp, MessageSquare, ExternalLink, HelpCircle
 } from "lucide-react";
 import ScrewwIcon from "@/components/ScrewwIcon";
-import { sendOtp, verifyOtp } from "@/services/otpService";
+import { normalizeIndianMobile } from "@/lib/passwordPolicy";
+import { uploadMedia } from "@/lib/mediaUpload";
+import { getLikedJobIds, setJobLiked, syncLikedJobs, LIKED_JOBS_UPDATED_EVENT } from "@/services/savedJobsService";
 import Loading from "@/components/Loading";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import SupportModal from "@/components/SupportModal";
 import ProjectBriefDetailModal from "@/components/ProjectBriefDetailModal";
 import { formatProjectBriefDescription, parseJobBrief, formatRelativeTime, getProjectVisibility } from "@/lib/projectBriefParser";
 import { createNotification } from "@/services/notificationService";
-import { compressImage } from "@/lib/utils";
 import { toSentenceCase, toTitleCase, autoCapitalizeFirstLetter } from "@/lib/textFormatters";
 import ContractorResponsesModal from "@/components/ContractorResponsesModal";
 import ListPagination from "@/components/ListPagination";
@@ -84,13 +88,7 @@ const JobBoard = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get("tab");
 
-  const isContractor = Boolean(
-    user && (
-      role === "contractor" ||
-      user?.user_metadata?.role === "contractor" ||
-      Boolean(localStorage.getItem(`screww_contractor_profile_${user.id}`))
-    )
-  );
+  const isContractor = isContractorAccount(user, role);
 
   const [activeTab, setActiveTab] = useState<"post" | "browse" | "my-projects" | null>(() => {
     if (isContractor) return "browse";
@@ -404,92 +402,13 @@ const JobBoard = () => {
   );
   const [allowPhoneCalls, setAllowPhoneCalls] = useState(true);
 
-  // Phone verification status:
-  // True if user logged in with phone number OR verified with OTP
-  const [verifiedPhone, setVerifiedPhone] = useState<string>(
-    accountVerifiedPhone.length === 10 ? accountVerifiedPhone : ""
-  );
-  const [isOtpVerified, setIsOtpVerified] = useState<boolean>(
-    accountVerifiedPhone.length === 10
-  );
-
-  // Inline OTP verification states
-  const [showOtpInput, setShowOtpInput] = useState(false);
-  const [otpCode, setOtpCode] = useState("");
-  const [isSendingOtp, setIsSendingOtp] = useState(false);
-  const [isVerifyingOtp, setIsVerifyingOtp] = useState(false);
-  const [otpTimer, setOtpTimer] = useState(0);
-
-  // Countdown timer for resend OTP
-  useEffect(() => {
-    if (otpTimer > 0) {
-      const interval = setInterval(() => setOtpTimer((t) => t - 1), 1000);
-      return () => clearInterval(interval);
-    }
-  }, [otpTimer]);
+  // Mobile number on the project brief: a format check only. SMS verification
+  // was removed (paid service); contractors see the number only after the
+  // homeowner accepts their interest.
+  const isPhoneValid = Boolean(normalizeIndianMobile(contactPhone));
 
   const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const digitsOnly = e.target.value.replace(/\D/g, "").slice(0, 10);
-    setContactPhone(digitsOnly);
-    // If user typed the exact number that was already verified, maintain verified status
-    if (digitsOnly.length === 10 && digitsOnly === verifiedPhone) {
-      setIsOtpVerified(true);
-      setShowOtpInput(false);
-    } else {
-      setIsOtpVerified(false);
-      setShowOtpInput(false);
-      setOtpCode("");
-    }
-  };
-
-  const handleSendPhoneOtp = async () => {
-    const clean = contactPhone.replace(/\D/g, "").slice(0, 10);
-    if (clean.length !== 10) {
-      toast.error("Please enter a valid 10-digit mobile number first.");
-      return;
-    }
-    setIsSendingOtp(true);
-    try {
-      const res = await sendOtp(clean);
-      if (res.success) {
-        setShowOtpInput(true);
-        setOtpTimer(60);
-        toast.success(`Verification OTP sent to +91 ${clean}`);
-      } else {
-        toast.error(res.message || "Failed to send OTP. Please try again.");
-      }
-    } catch (err: any) {
-      toast.error(err.message || "Error sending OTP.");
-    } finally {
-      setIsSendingOtp(false);
-    }
-  };
-
-  const handleVerifyPhoneOtp = async () => {
-    const clean = contactPhone.replace(/\D/g, "").slice(0, 10);
-    if (otpCode.length !== 6) {
-      toast.error("Please enter the 6-digit OTP.");
-      return;
-    }
-    setIsVerifyingOtp(true);
-    try {
-      const res = await verifyOtp(clean, otpCode);
-      if (res.success) {
-        setIsOtpVerified(true);
-        setVerifiedPhone(clean);
-        setShowOtpInput(false);
-        setOtpCode("");
-        clearFieldError("contactPhone");
-        setCurrentStepError(null);
-        toast.success("Phone number verified successfully with OTP! You can now post your project.");
-      } else {
-        toast.error(res.message || "Invalid OTP. Please check and try again.");
-      }
-    } catch (err: any) {
-      toast.error(err.message || "Verification failed.");
-    } finally {
-      setIsVerifyingOtp(false);
-    }
+    setContactPhone(e.target.value.replace(/\D/g, "").slice(0, 10));
   };
 
   // Populate from authenticated user profile without locking
@@ -504,8 +423,6 @@ const JobBoard = () => {
     const cleanPhone = rawPhone.replace(/\D/g, "").slice(-10);
     if (cleanPhone && !contactPhone) {
       setContactPhone(cleanPhone);
-      setVerifiedPhone(cleanPhone);
-      setIsOtpVerified(true);
     }
     if (rawEmail && !contactEmail) setContactEmail(rawEmail);
 
@@ -524,8 +441,6 @@ const JobBoard = () => {
               const pPhone = profile.phone.replace(/\D/g, "").slice(-10);
               if (pPhone) {
                 setContactPhone(pPhone);
-                setVerifiedPhone(pPhone);
-                setIsOtpVerified(true);
               }
             }
             if (profile.email && !profile.email.endsWith("@screww.in") && !contactEmail) {
@@ -646,7 +561,7 @@ const JobBoard = () => {
             behavior: smooth ? "smooth" : "auto",
             block: "start",
           });
-        } catch {}
+        } catch { /* ignore */ }
       } else {
         window.scrollTo({ top: 0, behavior: smooth ? "smooth" : "auto" });
       }
@@ -773,11 +688,8 @@ const JobBoard = () => {
     if (!contactName.trim()) {
       errors.contactName = "Please enter Your Name *";
     }
-    const cleanPhone = (contactPhone || "").replace(/\D/g, "");
-    if (cleanPhone.length !== 10) {
-      errors.contactPhone = "Please enter a valid 10-digit Mobile Number *";
-    } else if (!isOtpVerified) {
-      errors.contactPhone = "Please verify your mobile number with OTP before posting *";
+    if (!isPhoneValid) {
+      errors.contactPhone = "Please enter a valid 10-digit Indian mobile number *";
     }
 
     if (contactEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail.trim())) {
@@ -922,7 +834,7 @@ const JobBoard = () => {
       if (local) {
         try {
           return JSON.parse(local);
-        } catch (e) {}
+        } catch (e) { /* ignore */ }
       }
       return null;
     },
@@ -960,14 +872,14 @@ const JobBoard = () => {
             .eq("user_id", user.id)
             .maybeSingle();
           if (prof?.id) profileId = prof.id;
-        } catch (e) {}
+        } catch (e) { /* ignore */ }
       }
 
       let dbList: any[] = [];
       try {
         const query = supabase
           .from("project_requests")
-          .select("*, profiles(full_name, phone, email)")
+          .select("*, profiles:public_profiles(full_name)")
           .order("created_at", { ascending: false });
 
         if (profileId) {
@@ -999,7 +911,7 @@ const JobBoard = () => {
               localBriefs.push(...arr);
             }
           }
-        } catch (e) {}
+        } catch (e) { /* ignore */ }
       });
 
       const map = new Map<string, any>();
@@ -1030,7 +942,7 @@ const JobBoard = () => {
             if (Array.isArray(arr)) {
               setMyInterests(new Set(arr));
             }
-          } catch (e) {}
+          } catch (e) { /* ignore */ }
         }
 
         const { data, error } = await supabase
@@ -1052,14 +964,20 @@ const JobBoard = () => {
   }, [user?.id]);
 
   // Track liked project IDs for the user and notify homeowners on like
-  const [likedProjectIds, setLikedProjectIds] = useState<Set<string>>(() => {
-    try {
-      const stored = localStorage.getItem(`screww_liked_projects_${user?.id || 'anon'}`);
-      return stored ? new Set(JSON.parse(stored)) : new Set();
-    } catch {
-      return new Set();
+  const [likedProjectIds, setLikedProjectIds] = useState<Set<string>>(() => getLikedJobIds(user?.id));
+
+  useEffect(() => {
+    if (!user?.id) {
+      setLikedProjectIds(new Set());
+      return;
     }
-  });
+    const uid = user.id;
+    const refresh = () => setLikedProjectIds(getLikedJobIds(uid));
+    refresh();
+    void syncLikedJobs(uid);
+    window.addEventListener(LIKED_JOBS_UPDATED_EVENT, refresh);
+    return () => window.removeEventListener(LIKED_JOBS_UPDATED_EVENT, refresh);
+  }, [user?.id]);
 
   const handleToggleLikeProject = async (job: any, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
@@ -1073,18 +991,13 @@ const JobBoard = () => {
     }
 
     const isLiked = likedProjectIds.has(job.id);
-    const nextSet = new Set(likedProjectIds);
 
     if (isLiked) {
-      nextSet.delete(job.id);
-      setLikedProjectIds(nextSet);
-      localStorage.setItem(`screww_liked_projects_${user.id}`, JSON.stringify(Array.from(nextSet)));
+      setLikedProjectIds(setJobLiked(user.id, String(job.id), false));
       toast.info("Project unliked.");
     } else {
-      nextSet.add(job.id);
-      setLikedProjectIds(nextSet);
-      localStorage.setItem(`screww_liked_projects_${user.id}`, JSON.stringify(Array.from(nextSet)));
-      toast.success("❤️ Liked! Homeowner has received your appreciation.");
+      setLikedProjectIds(setJobLiked(user.id, String(job.id), true));
+      toast.success("👍 Liked! The homeowner has been told.");
 
       // Dispatch notification strictly to the homeowner who posted this project
       let resolvedHomeownerId = job.homeowner_id || (job as any).user_id;
@@ -1100,7 +1013,7 @@ const JobBoard = () => {
           if (dbJob) {
             resolvedHomeownerId = dbJob.homeowner_id;
           }
-        } catch (e) {}
+        } catch (e) { /* ignore */ }
       }
 
       if (resolvedHomeownerId) {
@@ -1148,7 +1061,7 @@ const JobBoard = () => {
 
   // Fetch homeowner's posted projects
   const { data: myPostedProjects = [], isLoading: isLoadingMyProjects } = useQuery({
-    queryKey: ["my-posted-projects", user?.id, verifiedPhone, contactPhone],
+    queryKey: ["my-posted-projects", user?.id],
     enabled: Boolean(user),
     queryFn: async () => {
       const storedIds = getStoredPostedJobIds();
@@ -1156,10 +1069,6 @@ const JobBoard = () => {
 
       if (user?.id && isValidUUID(user.id)) {
         orConditions.push(`homeowner_id.eq.${user.id}`);
-      }
-      const cleanPhone = (verifiedPhone || contactPhone || (user?.user_metadata?.phone || "")).replace(/\D/g, "").slice(-10);
-      if (cleanPhone && cleanPhone.length === 10) {
-        orConditions.push(`homeowner_phone.eq.${cleanPhone}`);
       }
       if (storedIds.length > 0) {
         orConditions.push(`id.in.(${storedIds.join(",")})`);
@@ -1169,9 +1078,9 @@ const JobBoard = () => {
         return [];
       }
 
-      const { data, error } = await supabase
+      const { data: rawData, error } = await supabase
         .from("job_posts")
-        .select("*")
+        .select(JOB_POST_COLUMNS)
         .or(orConditions.join(","))
         .neq("status", "cancelled")
         .neq("status", "removed")
@@ -1181,6 +1090,8 @@ const JobBoard = () => {
         console.warn("Error fetching my posted projects:", error);
         return [];
       }
+      // Owner sees their own contact phone (needed by the edit form).
+      const data = await attachJobContacts((rawData || []) as any[]);
 
       if (data && data.length > 0) {
         data.forEach((p: any) => {
@@ -1324,36 +1235,9 @@ const JobBoard = () => {
         if (!f.type.startsWith("image/")) continue;
         let resolvedUrl: string | null = null;
         try {
-          const cleanName = f.name.replace(/[^a-zA-Z0-9.-]/g, "_");
-          const storagePath = `briefs/${Date.now()}_${Math.random().toString(36).substring(2, 7)}_${cleanName}`;
-          const { data: uploadData, error: uploadErr } = await supabase.storage
-            .from("contractor-uploads")
-            .upload(storagePath, f, { upsert: true });
-
-          if (!uploadErr && uploadData?.path) {
-            const { data: urlData } = supabase.storage
-              .from("contractor-uploads")
-              .getPublicUrl(uploadData.path);
-            if (urlData?.publicUrl) {
-              resolvedUrl = urlData.publicUrl;
-            }
-          }
-        } catch (storageErr) {
-          console.warn("Storage upload error in edit:", storageErr);
-        }
-
-        // Fallback base64
-        if (!resolvedUrl) {
-          try {
-            resolvedUrl = await new Promise<string>((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve(reader.result as string);
-              reader.onerror = reject;
-              reader.readAsDataURL(f);
-            });
-          } catch (e) {
-            console.warn("Base64 conversion failed:", e);
-          }
+          resolvedUrl = (await uploadMedia(f, "brief")).url;
+        } catch (uploadErr) {
+          toast.error(uploadErr instanceof Error ? uploadErr.message : "An image could not be uploaded.");
         }
 
         if (resolvedUrl) {
@@ -1457,7 +1341,7 @@ const JobBoard = () => {
 
       try {
         localStorage.setItem(`screww_project_visibility_${editingProject.id}`, editVisibility);
-      } catch {}
+      } catch { /* ignore */ }
 
       // Invalidate queries so that both homeowner list and contractor Browse Open Projects are refreshed immediately!
       await queryClient.invalidateQueries({ queryKey: ["all-job-posts"] });
@@ -1525,7 +1409,7 @@ const JobBoard = () => {
 
         // 2b. Also query notifications for any contractor interactions with this project
         try {
-          const { data: interestedNotifs } = await (supabase as any)
+          const { data: interestedNotifs } = await supabase
             .from("notifications")
             .select("user_id, data")
             .or(`data->>jobId.eq.${editingProject.id},data->>job_id.eq.${editingProject.id}`);
@@ -1607,7 +1491,7 @@ const JobBoard = () => {
     try {
       try {
         localStorage.setItem(`screww_project_visibility_${project.id}`, nextVis);
-      } catch {}
+      } catch { /* ignore */ }
 
       const parsed = parseJobBrief(project);
       const updatedDesc = formatProjectBriefDescription({
@@ -1661,20 +1545,7 @@ const JobBoard = () => {
   };
 
   // Fetch open projects for browsing
-  const { data: allProjects, isLoading: isLoadingAll } = useQuery({
-    queryKey: ["all-job-posts"],
-    enabled: Boolean(user),
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("job_posts")
-        .select("*")
-        .eq("status", "open")
-        .order("created_at", { ascending: false })
-        .limit(60);
-      if (error) throw error;
-      return data || [];
-    },
-  });
+  const { data: allProjects, isLoading: isLoadingAll } = useOpenJobs(Boolean(user));
 
   // Distinct cities from open public projects for city filter & sorting (strictly Bengaluru, Delhi, Hyderabad)
   const availableCities = useMemo(() => {
@@ -1716,64 +1587,17 @@ const JobBoard = () => {
         }
       }
 
-      // Upload any attached images to Supabase storage with client-side compression & automatic fallback
+      // Upload attached photos/PDFs (compressed in the browser, see src/lib/mediaUpload.ts)
       const uploadedImageUrls: string[] = [];
       if (uploadedFiles.length > 0) {
         for (const item of uploadedFiles) {
           let resolvedUrl: string | null = null;
           if (item.file) {
-            let fileToUpload: File | Blob = item.file;
-            let compressedBase64 = "";
-
-            // Client-side image compression to prevent heavy payload & database bloat
-            if (item.isImage && item.file.type.startsWith("image/")) {
-              try {
-                compressedBase64 = await compressImage(item.file, 1200, 800, 0.76);
-                if (compressedBase64) {
-                  const blobRes = await fetch(compressedBase64);
-                  fileToUpload = await blobRes.blob();
-                }
-              } catch (compErr) {
-                console.warn("Client image compression fallback:", compErr);
-              }
-            }
-
+            // Compressed upload; never stored as base64 (a failed file is skipped, the brief still posts).
             try {
-              const cleanName = item.name.replace(/[^a-zA-Z0-9.-]/g, "_");
-              const storagePath = `briefs/${Date.now()}_${Math.random().toString(36).substring(2, 7)}_${cleanName}`;
-
-              const { data: uploadData, error: uploadErr } = await supabase.storage
-                .from("contractor-uploads")
-                .upload(storagePath, fileToUpload, { upsert: true });
-
-              if (!uploadErr && uploadData?.path) {
-                const { data: urlData } = supabase.storage
-                  .from("contractor-uploads")
-                  .getPublicUrl(uploadData.path);
-                if (urlData?.publicUrl) {
-                  resolvedUrl = urlData.publicUrl;
-                }
-              }
-            } catch (storageErr) {
-              console.warn("Storage upload error, using inline fallback:", storageErr);
-            }
-
-            // Fallback: use compressed base64 DataURL so it is 100% guaranteed to be preserved and lightweight
-            if (!resolvedUrl && item.isImage) {
-              if (compressedBase64) {
-                resolvedUrl = compressedBase64;
-              } else {
-                try {
-                  resolvedUrl = await new Promise<string>((resolve, reject) => {
-                    const reader = new FileReader();
-                    reader.onload = () => resolve(reader.result as string);
-                    reader.onerror = reject;
-                    reader.readAsDataURL(item.file);
-                  });
-                } catch (e) {
-                  console.warn("Base64 conversion failed:", e);
-                }
-              }
+              resolvedUrl = (await uploadMedia(item.file, "brief")).url;
+            } catch (uploadErr) {
+              toast.error(uploadErr instanceof Error ? uploadErr.message : `"${item.name}" could not be uploaded.`);
             }
           }
 
@@ -1820,16 +1644,16 @@ const JobBoard = () => {
         status: "open",
       };
 
-      let insertRes = await supabase.from("job_posts").insert([newPost]).select().single();
+      let insertRes = await supabase.from("job_posts").insert([newPost]).select(JOB_POST_COLUMNS).single();
       if (insertRes.error && insertRes.error.message?.includes("visibility")) {
         const { visibility: _v, ...fallbackPost } = newPost;
-        insertRes = await supabase.from("job_posts").insert([fallbackPost]).select().single();
+        insertRes = await supabase.from("job_posts").insert([fallbackPost]).select(JOB_POST_COLUMNS).single();
       }
       const { data, error } = insertRes;
 
       if (error) {
         if (error.message?.includes("violates row-level security policy")) {
-          throw new Error("Permission error (RLS): Please run the updated SQL in fix_rls_security.sql in your Supabase SQL Editor to allow posting projects.");
+          throw new Error("You need to be signed in to post a project. Please sign in and try again.");
         }
         throw error;
       }
@@ -1838,7 +1662,7 @@ const JobBoard = () => {
         addStoredPostedJobId(data.id);
         try {
           localStorage.setItem(`screww_project_visibility_${data.id}`, projectVisibility);
-        } catch {}
+        } catch { /* ignore */ }
       }
 
       // 1. Notify the homeowner that their project is posted
@@ -1939,10 +1763,6 @@ const JobBoard = () => {
 
     if (!validateStep4()) {
       setCurrentStep(4);
-      const cleanPhone = (contactPhone || "").replace(/\D/g, "");
-      if (cleanPhone.length === 10 && !isOtpVerified && !showOtpInput) {
-        handleSendPhoneOtp();
-      }
       return;
     }
 
@@ -1999,7 +1819,7 @@ const JobBoard = () => {
           const existing = JSON.parse(localStorage.getItem(key) || "[]");
           const filtered = existing.filter((e: any) => e.contractor_id !== user.id);
           localStorage.setItem(key, JSON.stringify(filtered));
-        } catch (e) {}
+        } catch (e) { /* ignore */ }
 
         await supabase
           .from("job_interests")
@@ -2035,7 +1855,7 @@ const JobBoard = () => {
               list.unshift(entry);
             }
             localStorage.setItem(`screww_contractor_interests_details_${user.id}`, JSON.stringify(list));
-          } catch (e) {}
+          } catch (e) { /* ignore */ }
         }
 
         const { error } = await supabase
@@ -2056,7 +1876,7 @@ const JobBoard = () => {
             if (dbJob) {
               resolvedHomeownerId = dbJob.homeowner_id;
             }
-          } catch (e) {}
+          } catch (e) { /* ignore */ }
         }
 
         if (resolvedHomeownerId) {
@@ -2084,11 +1904,11 @@ const JobBoard = () => {
           const filtered = existing.filter((e: any) => e.contractor_id !== user.id);
           filtered.unshift(entry);
           localStorage.setItem(key, JSON.stringify(filtered));
-        } catch (e) {}
+        } catch (e) { /* ignore */ }
 
         try {
           window.dispatchEvent(new CustomEvent("screww:notification_updated"));
-        } catch (e) {}
+        } catch (e) { /* ignore */ }
 
         if (error) {
           console.warn("Error inserting interest in DB:", error);
@@ -2939,7 +2759,9 @@ const JobBoard = () => {
                                 +91 {cleanPhone}
                               </span>
                             ) : (
-                              <span className="text-neutral-500 text-xs sm:text-sm shrink-0 font-medium">In-app chat</span>
+                              <span className="text-neutral-500 text-xs sm:text-sm shrink-0 font-medium">
+                                {hasInterest ? "Number shared once accepted" : "Number shared on acceptance"}
+                              </span>
                             )}
                           </div>
 
@@ -2970,7 +2792,7 @@ const JobBoard = () => {
                                   disabled
                                   className="text-sm sm:text-base h-11 text-neutral-400 border-neutral-200 bg-neutral-50 rounded-xl"
                                 >
-                                  <Phone className="h-4.5 w-4.5 mr-1.5" /> No Phone
+                                  <Phone className="h-4.5 w-4.5 mr-1.5" /> {hasInterest ? "Awaiting reply" : "Call after accept"}
                                 </Button>
                               )}
 
@@ -4278,7 +4100,7 @@ const JobBoard = () => {
                           ref={fileInputRef}
                           type="file"
                           multiple
-                          accept="image/*,.pdf,.doc,.docx"
+                          accept="image/*,application/pdf,.pdf"
                           onChange={handleFileUpload}
                           className="hidden"
                         />
@@ -4426,13 +4248,9 @@ const JobBoard = () => {
                             <Label className="text-sm font-semibold text-gray-800 flex items-center gap-1.5">
                               Mobile Number <span className="text-red-500">*</span>
                             </Label>
-                            {isOtpVerified && contactPhone.length === 10 ? (
-                              <span className="text-xs text-neutral-900 font-bold flex items-center gap-1 bg-neutral-100 px-2.5 py-0.5 rounded border border-neutral-300">
-                                <CheckCircle2 className="h-3.5 w-3.5 text-neutral-900" /> Verified
-                              </span>
-                            ) : contactPhone.length === 10 ? (
+                            {contactPhone.length === 10 && !isPhoneValid ? (
                               <span className="text-xs text-amber-800 font-bold flex items-center gap-1 bg-amber-50 px-2.5 py-0.5 rounded border border-amber-300">
-                                <AlertTriangle className="h-3 w-3 text-amber-600" /> OTP Verification Required
+                                <AlertTriangle className="h-3 w-3 text-amber-600" /> Check the number
                               </span>
                             ) : null}
                           </div>
@@ -4452,24 +4270,6 @@ const JobBoard = () => {
                               required
                               className={`h-11 text-sm rounded-lg w-full sm:w-64 max-w-[280px] font-mono tracking-wide bg-white ${fieldErrors.contactPhone ? "border-red-500 bg-red-50/20 focus-visible:ring-red-400" : "border-gray-300"}`}
                             />
-                            {contactPhone.length === 10 && !isOtpVerified && !showOtpInput && (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                disabled={isSendingOtp}
-                                onClick={handleSendPhoneOtp}
-                                className="h-11 px-3.5 text-sm font-bold text-black border-gray-300 bg-gray-50 hover:bg-gray-100 shrink-0 whitespace-nowrap"
-                              >
-                                {isSendingOtp ? (
-                                  <span className="flex items-center gap-1">
-                                    <Loader2 className="h-3.5 w-3.5 animate-spin" /> Sending...
-                                  </span>
-                                ) : (
-                                  "Verify with OTP"
-                                )}
-                              </Button>
-                            )}
                           </div>
                           {fieldErrors.contactPhone && (
                             <div className="p-2.5 bg-red-50 border border-red-300 rounded-lg text-red-700 text-xs font-bold flex items-center gap-1.5 shadow-2xs mt-1.5 animate-in fade-in">
@@ -4478,68 +4278,10 @@ const JobBoard = () => {
                             </div>
                           )}
 
-                          {/* Inline OTP Verification Box */}
-                          {showOtpInput && !isOtpVerified && (
-                            <div className="p-3.5 bg-gray-50 border border-gray-200 rounded-xl space-y-2.5 mt-2">
-                              <div className="flex items-center justify-between text-xs sm:text-sm">
-                                <span className="font-bold text-gray-900 flex items-center gap-1.5">
-                                  <KeyRound className="h-4 w-4 text-black" />
-                                  Enter 6-digit OTP sent to +91 {contactPhone}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => { setShowOtpInput(false); setOtpCode(""); }}
-                                  className="text-xs text-gray-500 hover:text-gray-700 underline"
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                              <div className="flex items-center gap-2.5 flex-wrap">
-                                <Input
-                                  type="text"
-                                  inputMode="numeric"
-                                  placeholder="6-digit OTP"
-                                  value={otpCode}
-                                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                                  maxLength={6}
-                                  className="h-10 text-sm font-mono tracking-widest bg-white border-gray-300 w-32 text-center font-bold"
-                                />
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  disabled={otpCode.length !== 6 || isVerifyingOtp}
-                                  onClick={handleVerifyPhoneOtp}
-                                  className="h-10 px-4 text-sm font-bold bg-black hover:bg-neutral-800 text-white"
-                                >
-                                  {isVerifyingOtp ? "Verifying..." : "Confirm OTP"}
-                                </Button>
-                                {otpTimer > 0 ? (
-                                  <span className="text-xs text-gray-500">Resend in {otpTimer}s</span>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={handleSendPhoneOtp}
-                                    disabled={isSendingOtp}
-                                    className="text-xs font-semibold text-black hover:underline"
-                                  >
-                                    Resend
-                                  </button>
-                                )}
-                              </div>
-                              <p className="text-xs text-gray-600">
-                                Enter the 6-digit OTP sent to your phone number to verify and complete your project submission.
-                              </p>
-                            </div>
-                          )}
-
                           {/* Status Helper Notes */}
-                          {isOtpVerified && contactPhone.length === 10 ? (
+                          {isPhoneValid ? (
                             <p className="text-xs text-neutral-800 flex items-center gap-1 font-medium">
-                              <CheckCircle2 className="h-3.5 w-3.5 text-neutral-800" /> Genuine number verified with OTP.
-                            </p>
-                          ) : contactPhone.length === 10 ? (
-                            <p className="text-xs text-amber-700 font-medium">
-                              Mobile verification is required. Click "Verify with OTP" or "Post Project" to receive your OTP.
+                              <Lock className="h-3.5 w-3.5 text-neutral-800" /> Shared only with professionals you accept.
                             </p>
                           ) : (
                             <p className="text-xs text-neutral-600 font-medium">

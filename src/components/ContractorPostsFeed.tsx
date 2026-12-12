@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { addPostComment, setPostLiked } from "@/services/feedInteractionsDb";
 import { useAuth } from "@/hooks/useAuth";
 import { createNotification } from "@/services/notificationService";
 import { isGenericContractorName } from "@/lib/contractorUtils";
@@ -41,6 +42,7 @@ import {
   subscribeToLiveFeedInteractions,
 } from "@/services/feedRealtimeService";
 import { RealtimeTimeAgo, formatRealtimeTimeAgo } from "@/lib/timeUtils";
+import { fallbackToOriginal, thumbnailUrl, uploadMedia } from "@/lib/mediaUpload";
 
 export type PostMediaType = "image" | "video" | "document" | "before_after";
 
@@ -183,7 +185,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
                   if (Array.isArray(parsed)) {
                     savedPosts = [...savedPosts, ...parsed];
                   }
-                } catch {}
+                } catch { /* ignore */ }
               }
             }
 
@@ -342,12 +344,13 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
         social_posts: updatedPosts as any,
       };
 
-      const targetUserId = currentDoc?.user_id || contractorId;
+      // Only the profile owner may persist posts (RLS enforces this too; the RPC
+      // always writes the caller's own profile).
+      if (!user?.id || currentDoc?.user_id !== user.id) return;
       let saved = false;
-      if (targetUserId) {
+      {
         try {
           const { error: rpcErr } = await (supabase.rpc as any)("save_contractor_profile_direct", {
-            p_user_id: targetUserId,
             p_reference_contacts: newRef,
           });
           if (!rpcErr) saved = true;
@@ -370,27 +373,15 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
   };
 
   // ── File Upload Helper ──
+  // Compressed upload into the user's folder. Returns "" (after telling the user) on failure;
+  // files are never kept as base64 in the post.
   const handleUploadFile = async (file: File): Promise<string> => {
-    // Try uploading to supabase storage
     try {
-      const ext = file.name.split(".").pop();
-      const path = `posts/${contractorId}/${Date.now()}_${Math.random().toString(36).substring(7)}.${ext}`;
-      const { data, error } = await supabase.storage.from("contractor-uploads").upload(path, file, { upsert: true });
-
-      if (!error && data?.path) {
-        const { data: urlData } = supabase.storage.from("contractor-uploads").getPublicUrl(data.path);
-        if (urlData?.publicUrl) return urlData.publicUrl;
-      }
+      return (await uploadMedia(file, "post")).url;
     } catch (err) {
-      console.warn("Supabase storage upload failed, converting to local base64:", err);
+      toast.error(err instanceof Error ? err.message : "Upload failed. Please try again.");
+      return "";
     }
-
-    // Fallback: Read as base64 Data URL
-    return new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onload = (e) => resolve(e.target?.result as string);
-      reader.readAsDataURL(file);
-    });
   };
 
   // Media (Photo/Video) picker
@@ -402,6 +393,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
     for (const f of files) {
       const isVid = f.type.startsWith("video/");
       const url = await handleUploadFile(f);
+      if (!url) continue;
       newMediaItems.push({
         type: isVid ? "video" : "image",
         url,
@@ -423,6 +415,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
     const newDocs: PostMediaItem[] = [];
     for (const f of files) {
       const url = await handleUploadFile(f);
+      if (!url) continue;
       newDocs.push({
         type: "document",
         url,
@@ -441,7 +434,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     const url = await handleUploadFile(file);
-    setBeforeImage(url);
+    if (url) setBeforeImage(url);
     e.target.value = "";
   };
 
@@ -450,7 +443,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     const url = await handleUploadFile(file);
-    setAfterImage(url);
+    if (url) setAfterImage(url);
     e.target.value = "";
   };
 
@@ -551,6 +544,8 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
     });
     persistPosts(updated);
     window.dispatchEvent(new Event("screww_contractor_posts_updated"));
+    // Persist the like as the current user (feed_post_likes); the post JSON is owner-only.
+    if (user?.id) void setPostLiked(postId, contractorId, justLiked);
 
     // Broadcast live interaction to all open tabs and active users in real-time
     const targetPost = updated.find((p) => p.id === postId);
@@ -607,6 +602,8 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
 
     persistPosts(updated);
     window.dispatchEvent(new Event("screww_contractor_posts_updated"));
+    // Persist the comment as the current user (feed_post_comments).
+    if (user?.id) void addPostComment(postId, contractorId, text, author);
 
     // Broadcast live comment interaction to all open tabs and active users in real-time
     const targetPost = updated.find((p) => p.id === postId);
@@ -735,7 +732,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
                 {pendingMedia.map((m, idx) => (
                   <div key={idx} className="relative group rounded-xl overflow-hidden border border-gray-200 bg-gray-50 max-w-[160px]">
                     {m.type === "image" ? (
-                      <img src={m.url} alt="Upload preview" className="w-28 h-24 object-cover" />
+                      <img src={thumbnailUrl(m.url)} onError={fallbackToOriginal(m.url)} alt="Upload preview" className="w-28 h-24 object-cover" />
                     ) : m.type === "video" ? (
                       <div className="w-28 h-24 bg-black/90 flex flex-col items-center justify-center text-white p-2 text-center">
                         <Film className="h-6 w-6 text-gray-300 mb-1" />
@@ -838,7 +835,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
           <input
             ref={docInputRef}
             type="file"
-            accept=".pdf,.doc,.docx,.xls,.xlsx"
+            accept="application/pdf,.pdf"
             className="hidden"
             onChange={onDocSelected}
           />

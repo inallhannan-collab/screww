@@ -7,6 +7,7 @@ import { StatusBar, Style } from "@capacitor/status-bar";
 import { Network } from "@capacitor/network";
 import { toast } from "sonner";
 import { WifiOff, RefreshCw, CheckCircle2, Bookmark } from "lucide-react";
+import { registerDeepLinks } from "@/lib/nativeAuth";
 
 export const MobileAppBridge: React.FC = () => {
   const navigate = useNavigate();
@@ -42,7 +43,7 @@ export const MobileAppBridge: React.FC = () => {
 
     try {
       sessionStorage.setItem("screww_splash_shown", "true");
-    } catch {}
+    } catch { /* ignore */ }
 
     const timer = setTimeout(async () => {
       setShowSplash(false);
@@ -93,7 +94,7 @@ export const MobileAppBridge: React.FC = () => {
             StatusBar.setStyle({ style: Style.Dark });
             StatusBar.setBackgroundColor({ color: "#121212" });
             StatusBar.setOverlaysWebView({ overlay: false });
-          } catch {}
+          } catch { /* ignore */ }
         }
       } else {
         document.documentElement.classList.remove("dark");
@@ -103,7 +104,7 @@ export const MobileAppBridge: React.FC = () => {
             StatusBar.setStyle({ style: Style.Light });
             StatusBar.setBackgroundColor({ color: "#FFFFFF" });
             StatusBar.setOverlaysWebView({ overlay: false });
-          } catch {}
+          } catch { /* ignore */ }
         }
       }
     };
@@ -131,6 +132,11 @@ export const MobileAppBridge: React.FC = () => {
       }
     };
   }, []);
+
+  // 2b. Deep links: Google sign-in return, email links (App Links), shared profiles and posts
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
+  useEffect(() => registerDeepLinks((path, opts) => navigateRef.current(path, opts)), []);
 
   // 3. Android Hardware & Gesture Back Button Handling
   useEffect(() => {
@@ -204,7 +210,7 @@ export const MobileAppBridge: React.FC = () => {
           window.dispatchEvent(
             new CustomEvent("screww:app-resume", { detail: { reconnected: true, timestamp: Date.now() } })
           );
-        } catch {}
+        } catch { /* ignore */ }
 
         // Single deduplicated toast with 10-second debounce
         const now = Date.now();
@@ -291,7 +297,7 @@ export const MobileAppBridge: React.FC = () => {
               window.dispatchEvent(
                 new CustomEvent("screww:app-resume", { detail: { reconnected: true, timestamp: Date.now() } })
               );
-            } catch {}
+            } catch { /* ignore */ }
             const now = Date.now();
             if (now - lastOnlineToastRef.current > 10000) {
               lastOnlineToastRef.current = now;

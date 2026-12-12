@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { useAuth, isValidUUID } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
+import { deleteMyAccount, clearLocalAccountData } from "@/services/accountService";
 import SupportModal from "@/components/SupportModal";
 import ContractorEditProfileModal from "@/components/ContractorEditProfileModal";
 import { getNowIST } from "@/lib/timeUtils";
@@ -339,7 +340,7 @@ export const Settings: React.FC = () => {
                 const parsed = JSON.parse(raw);
                 resolvedLocation = (Array.isArray(parsed.areas_served) && parsed.areas_served[0]) || parsed.city || parsed.location || "";
               }
-            } catch {}
+            } catch { /* ignore */ }
           }
 
           if (resolvedLocation || initialLocation) {
@@ -423,30 +424,10 @@ export const Settings: React.FC = () => {
             .eq("id", effectiveUserId);
         }
       }
-
-      // 4. Update localStorage and local state
-      try {
-        const stored = localStorage.getItem("screww_custom_user");
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          if (!parsed.user_metadata) parsed.user_metadata = {};
-          parsed.user_metadata.full_name = cleanName;
-          parsed.user_metadata.location = cleanLocation;
-          parsed.user_metadata.city = cleanLocation;
-          parsed.user_metadata.phone = cleanPhone;
-          parsed.full_name = cleanName;
-          parsed.location = cleanLocation;
-          parsed.phone = cleanPhone;
-          if (cleanEmail && !cleanEmail.endsWith("@screww.in")) {
-            parsed.email = cleanEmail;
-            parsed.user_metadata.email = cleanEmail;
-          }
-          localStorage.setItem("screww_custom_user", JSON.stringify(parsed));
-          if (setAuthenticatedUser) {
-            setAuthenticatedUser(parsed, role);
-          }
-        }
-      } catch (e) {}
+      // 4. Update the in-memory user (display only)
+      if (user) {
+        setAuthenticatedUser({ id: user.id, user_metadata: { full_name: cleanName, location: cleanLocation, city: cleanLocation } }, role);
+      }
 
       toast.success("Settings updated successfully!");
     } catch (err: any) {
@@ -469,63 +450,10 @@ export const Settings: React.FC = () => {
     try {
       const currentUserId = user.id;
 
-      // 1. Attempt Supabase RPC deletion (handles server-side cascading deletion)
-      try {
-        await (supabase as any).rpc("delete_user_account", { target_user_id: currentUserId });
-      } catch (rpcErr) {
-        console.warn("RPC delete_user_account returned or not present, proceeding with client cascade:", rpcErr);
-      }
+      // Files, then every row and the login (one transaction). Throws on failure.
+      await deleteMyAccount(currentUserId);
+      clearLocalAccountData(currentUserId);
 
-      // 2. Cascade client cleanup across accessible tables
-      try {
-        await (supabase as any).from("notifications").delete().eq("user_id", currentUserId);
-      } catch (e) {}
-
-      try {
-        await (supabase as any).from("support_tickets").delete().eq("user_id", currentUserId);
-      } catch (e) {}
-
-      try {
-        await (supabase as any).from("contractor_profiles").delete().eq("user_id", currentUserId);
-      } catch (e) {}
-
-      try {
-        await (supabase as any).from("supplier_profiles").delete().eq("user_id", currentUserId);
-      } catch (e) {}
-
-      try {
-        await (supabase as any).from("profiles").delete().eq("id", currentUserId);
-      } catch (e) {}
-
-      // 3. Clear all cached user data in browser localStorage & sessionStorage
-      const keysToRemove = [
-        "screww_custom_user",
-        "screww_cached_role",
-        "screww_contractor_profile",
-        `screww_contractor_profile_${currentUserId}`,
-        "screww_profile_views",
-        "screww_app_notifications",
-        "screww_support_tickets",
-        "screww_saved_contractors",
-        "screww_contractor_pending_draft",
-        "screww_last_view_logged",
-      ];
-      keysToRemove.forEach((k) => {
-        try {
-          localStorage.removeItem(k);
-        } catch (e) {}
-      });
-
-      try {
-        for (let i = localStorage.length - 1; i >= 0; i--) {
-          const key = localStorage.key(i);
-          if (key && (key.startsWith("screww_notifications") || key.includes(currentUserId))) {
-            localStorage.removeItem(key);
-          }
-        }
-      } catch (e) {}
-
-      // 4. Sign out completely
       await signOut();
 
       toast.success("Account and personal data permanently erased (DPDP Act, 2023).", {
@@ -536,7 +464,7 @@ export const Settings: React.FC = () => {
       window.location.href = "/";
     } catch (err: any) {
       console.error("Error during account deletion:", err);
-      toast.error(err?.message || "Failed to complete account deletion. Please try again or contact support.");
+      toast.error("We could not delete your account; it is still active. Please try again or contact support.");
     } finally {
       setIsDeletingAccount(false);
     }

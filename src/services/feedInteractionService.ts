@@ -34,7 +34,7 @@ export async function fetchAllFeedPosts(currentUserId?: string | null): Promise<
         }
       }
     }
-  } catch {}
+  } catch { /* ignore */ }
 
   // 2. Fetch remote posts from Supabase contractor_profiles
   try {
@@ -84,7 +84,7 @@ export async function fetchAllFeedPosts(currentUserId?: string | null): Promise<
           try {
             const isLiked = localStorage.getItem(`screww_feed_like_${p.id}`) === "true";
             if (isLiked && likesCount === 0) likesCount = 1;
-          } catch {}
+          } catch { /* ignore */ }
 
           let comments: FeedComment[] = [];
           if (Array.isArray(p.comments)) {
@@ -116,7 +116,7 @@ export async function fetchAllFeedPosts(currentUserId?: string | null): Promise<
                 comments = Array.from(commentMap.values());
               }
             }
-          } catch {}
+          } catch { /* ignore */ }
 
           postsMap.set(p.id, {
             id: p.id,
@@ -171,15 +171,15 @@ export async function fetchAllFeedPosts(currentUserId?: string | null): Promise<
               }
             }
           }
-        } catch {}
+        } catch { /* ignore */ }
       }
     }
-  } catch {}
+  } catch { /* ignore */ }
 
   const result = Array.from(postsMap.values());
   try {
     localStorage.setItem("screww_feed_cached_posts_v1", JSON.stringify(result));
-  } catch {}
+  } catch { /* ignore */ }
 
   return result;
 }
@@ -205,7 +205,7 @@ export async function getCommentedPosts(userId?: string | null, userName?: strin
   let commentedIds: string[] = [];
   try {
     commentedIds = JSON.parse(localStorage.getItem("screww_commented_post_ids") || "[]");
-  } catch {}
+  } catch { /* ignore */ }
 
   return allPosts.filter((p) => {
     const isMarked =

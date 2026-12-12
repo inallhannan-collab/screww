@@ -1,6 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { isValidUUID } from "@/hooks/useAuth";
-import { compressImage } from "@/lib/utils";
+import { uploadMedia } from "@/lib/mediaUpload";
 
 export interface ProjectExperience {
   id: string;
@@ -251,15 +251,15 @@ export async function fetchContractorProjects(
             break;
           }
         }
-      } catch {}
+      } catch { /* ignore */ }
     }
   }
 
   try {
-    // For public visitors, strictly select safe public columns (NEVER select client_phone!)
-    const selectColumns = isOwner
-      ? "*"
-      : "id, contractor_id, project_title, project_type, description, start_month, start_year, end_month, end_year, is_ongoing, client_name, project_location, project_budget, project_images, created_at, updated_at";
+    // client_phone is not selectable through the API (column privilege). Owners get it
+    // from get_my_experience_client_phones() below.
+    const selectColumns =
+      "id, contractor_id, project_title, project_type, description, start_month, start_year, end_month, end_year, is_ongoing, client_name, project_location, project_budget, project_images, created_at, updated_at";
 
     let query = supabase
       .from("contractor_project_experiences")
@@ -271,7 +271,15 @@ export async function fetchContractorProjects(
       query = query.eq("contractor_id", candidateIds[0]);
     }
 
-    const { data, error } = await query;
+    const { data: rows, error } = await query;
+    let data = rows as unknown as ProjectExperience[] | null;
+    if (isOwner && data && data.length > 0) {
+      const { data: phones } = await supabase.rpc("get_my_experience_client_phones" as never);
+      const phoneById = new Map(
+        ((phones as Array<{ id: string; client_phone: string | null }> | null) || []).map((r) => [r.id, r.client_phone] as const)
+      );
+      data = data.map((d) => ({ ...d, client_phone: phoneById.get(d.id) ?? null }));
+    }
 
     if (error) {
       console.warn("Supabase fetch contractor_project_experiences note:", error.message);
@@ -357,7 +365,8 @@ export async function saveContractorProject(
     const { data, error } = await supabase
       .from("contractor_project_experiences")
       .upsert(recordPayload as any, { onConflict: "id" })
-      .select()
+      // client_phone is write-only through the API; keep the value we just sent.
+      .select("id, contractor_id, project_title, project_type, description, start_month, start_year, end_month, end_year, is_ongoing, client_name, project_location, project_budget, project_images, created_at, updated_at")
       .maybeSingle();
 
     if (error) {
@@ -472,53 +481,15 @@ export async function uploadProjectImages(
       continue;
     }
 
-    // Size limit: 8MB max
-    if (file.size > 8 * 1024 * 1024) {
-      errors.push(`"${file.name}" exceeds the 8MB size limit.`);
+    // Size limit: 25MB before compression (photos end up a few hundred KB)
+    if (file.size > 25 * 1024 * 1024) {
+      errors.push(`"${file.name}" exceeds the 25MB size limit.`);
       continue;
     }
 
     try {
-      // Compress before upload: compressImage returns a base64 Data URL (string)
-      let uploadFile: File | Blob = file;
-      let compressedDataUrl = "";
-      try {
-        compressedDataUrl = await compressImage(file, 1600, 1200, 0.85);
-        if (compressedDataUrl && compressedDataUrl.startsWith("data:")) {
-          const res = await fetch(compressedDataUrl);
-          const blob = await res.blob();
-          uploadFile = new File([blob], file.name, { type: blob.type || file.type });
-        }
-      } catch {
-        uploadFile = file;
-      }
-
-      const cleanFileName = file.name.replace(/[^a-zA-Z0-9.-]/g, "_");
-      const filePath = `projects/${contractorId}/${Date.now()}_${i}_${cleanFileName}`;
-
-      const { data, error } = await supabase.storage
-        .from("contractor-uploads")
-        .upload(filePath, uploadFile, { upsert: true });
-
-      if (error) {
-        console.warn("Storage upload error:", error);
-        // Fallback: use compressed base64 preview URL so contractor never loses their upload
-        if (compressedDataUrl) {
-          urls.push(compressedDataUrl);
-        } else {
-          const reader = new FileReader();
-          const base64Url = await new Promise<string>((resolve) => {
-            reader.onload = () => resolve(reader.result as string);
-            reader.readAsDataURL(file);
-          });
-          urls.push(base64Url);
-        }
-      } else if (data) {
-        const { data: urlData } = supabase.storage
-          .from("contractor-uploads")
-          .getPublicUrl(data.path);
-        urls.push(urlData.publicUrl);
-      }
+      // Compressed, EXIF-free upload into the contractor's own folder. Never stored as base64.
+      urls.push((await uploadMedia(file, "project")).url);
     } catch (err: any) {
       errors.push(`Failed to upload "${file.name}": ${err.message || "Unknown error"}`);
     }

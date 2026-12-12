@@ -24,7 +24,7 @@ import { compressImage } from "@/lib/utils";
 import { getDefaultTradeBanner, getDefaultTradeBio, normalizeCategoryToEnum } from "@/lib/tradeBanners";
 import { isGenericContractorName, sanitizeContractorName } from "@/lib/contractorUtils";
 import { createNotification } from "@/services/notificationService";
-import { sendOtp, verifyOtp } from "@/services/otpService";
+import { normalizeIndianMobile } from "@/lib/passwordPolicy";
 import {
   Wrench, Briefcase, Camera, ArrowRight, ArrowLeft,
   Upload, Plus, X, CheckCircle2, Building2, MapPin, IndianRupee,
@@ -39,6 +39,7 @@ import {
 } from "@/services/contractorExperienceService";
 
 import { POPULAR_LANGUAGES } from "@/data/seedData";
+import { isDataUrl, uploadMedia } from "@/lib/mediaUpload";
 export { POPULAR_LANGUAGES };
 
 const CATEGORIES = [
@@ -93,7 +94,7 @@ const ContractorOnboarding = () => {
       try {
         const saved = localStorage.getItem(`screww_onboarding_projects_${user.id}`);
         if (saved) return JSON.parse(saved);
-      } catch {}
+      } catch { /* ignore */ }
     }
     return [];
   });
@@ -104,7 +105,7 @@ const ContractorOnboarding = () => {
     if (user?.id) {
       try {
         localStorage.setItem(`screww_onboarding_projects_${user.id}`, JSON.stringify(pastProjects));
-      } catch {}
+      } catch { /* ignore */ }
     }
   }, [pastProjects, user?.id]);
 
@@ -121,7 +122,7 @@ const ContractorOnboarding = () => {
       if (!user) {
         try {
           const { data: sessionData } = await supabase.auth.getSession();
-          if (!sessionData?.session && !localStorage.getItem("screww_custom_user")) {
+          if (!sessionData?.session) {
             navigate("/auth");
           }
         } catch {
@@ -247,82 +248,10 @@ const ContractorOnboarding = () => {
     ))
   );
 
-  const [isSendingPhoneOtp, setIsSendingPhoneOtp] = useState<boolean>(false);
-  const [isPhoneOtpSent, setIsPhoneOtpSent] = useState<boolean>(false);
-  const [phoneOtpInput, setPhoneOtpInput] = useState<string>("");
-  const [isVerifyingPhoneOtp, setIsVerifyingPhoneOtp] = useState<boolean>(false);
-  const [isPhoneVerifiedLocally, setIsPhoneVerifiedLocally] = useState<boolean>(false);
+  // SMS verification is gone (not free). An optional phone is saved as entered once it is a valid
+  // Indian mobile number; it is never used for sign-in.
+  const isPhoneVerified = Boolean(isPhoneLocked || normalizeIndianMobile(phone));
 
-  const isPhoneVerified = Boolean(
-    isPhoneLocked ||
-    isPhoneVerifiedLocally ||
-    (verifiedPhone && verifiedPhone.length === 10 && verifiedPhone === phone.replace(/\D/g, "").slice(-10))
-  );
-
-  const handleSendPhoneOtp = async () => {
-    const clean = phone.replace(/\D/g, "").slice(-10);
-    if (clean.length !== 10) {
-      toast.error("Please enter a valid 10-digit phone number first.");
-      return;
-    }
-    setIsSendingPhoneOtp(true);
-    try {
-      const res = await sendOtp(clean);
-      if (res.success) {
-        setIsPhoneOtpSent(true);
-        toast.success(res.message || `OTP sent to +91 ${clean}`);
-      } else {
-        toast.error(res.message || "Failed to send OTP.");
-      }
-    } catch {
-      toast.error("Error sending OTP. Please try again.");
-    } finally {
-      setIsSendingPhoneOtp(false);
-    }
-  };
-
-  const handleVerifyPhoneOtp = async () => {
-    const clean = phone.replace(/\D/g, "").slice(-10);
-    const code = phoneOtpInput.replace(/\D/g, "").slice(0, 6);
-    if (code.length !== 6) {
-      toast.error("Please enter the 6-digit OTP code.");
-      return;
-    }
-    setIsVerifyingPhoneOtp(true);
-    try {
-      const res = await verifyOtp(clean, code);
-      if (res.success) {
-        setIsPhoneVerifiedLocally(true);
-        setVerifiedPhone(clean);
-        if (user?.id) {
-          localStorage.setItem(`screww_verified_phone_${user.id}`, clean);
-        }
-        setIsPhoneOtpSent(false);
-        setPhoneOtpInput("");
-        toast.success("Phone number verified successfully!");
-      } else {
-        toast.error(res.message || "Invalid OTP code. Please check and try again.");
-      }
-    } catch {
-      toast.error("Failed to verify OTP.");
-    } finally {
-      setIsVerifyingPhoneOtp(false);
-    }
-  };
-
-  const [unverifiedPhoneWarningOpen, setUnverifiedPhoneWarningOpen] = useState<boolean>(false);
-
-  const handleProceedWithoutPhone = () => {
-    // Treat unverified number as not given
-    setPhone("");
-    setIsPhoneOtpSent(false);
-    setPhoneOtpInput("");
-    setIsPhoneVerifiedLocally(false);
-    setUnverifiedPhoneWarningOpen(false);
-    // Smoothly advance to step 2
-    setCurrentStep(1);
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  };
 
   const [bio, setBio] = useState("");
   const [languages, setLanguages] = useState<string[]>([]);
@@ -426,7 +355,7 @@ const ContractorOnboarding = () => {
           try {
             const raw = localStorage.getItem(`screww_contractor_profile_${user.id}`);
             if (raw) localBackupData = JSON.parse(raw);
-          } catch (e) {}
+          } catch (e) { /* ignore */ }
 
           const { data: cData } = await supabase
             .from("contractor_profiles")
@@ -639,21 +568,10 @@ const ContractorOnboarding = () => {
     setWorkPosts((prev) => prev.filter((item) => item.id !== id));
   };
 
-  const uploadFile = async (file: File, folder: string): Promise<string> => {
-    try {
-      const ext = file.name.split(".").pop();
-      const path = `${user!.id}/${folder}/${Date.now()}.${ext}`;
-      const { data, error } = await supabase.storage.from("contractor-uploads").upload(path, file, { upsert: true });
-      if (error) {
-        console.warn("Storage upload rejected, falling back to compressed data URL:", error.message);
-        return await compressImage(file, folder === "avatars" ? 400 : 1000, folder === "avatars" ? 400 : 700, 0.8);
-      }
-      const { data: urlData } = supabase.storage.from("contractor-uploads").getPublicUrl(data.path);
-      return urlData.publicUrl;
-    } catch (e) {
-      console.warn("Storage upload exception, falling back to compressed data URL:", e);
-      return await compressImage(file, folder === "avatars" ? 400 : 1000, folder === "avatars" ? 400 : 700, 0.8);
-    }
+  // Throws on failure: previews are data URLs, and those must never reach the database.
+  const uploadFile = async (file: File, folder: "avatars" | "banners" | "posts"): Promise<string> => {
+    const kind = folder === "avatars" ? "avatar" : folder === "banners" ? "banner" : "post";
+    return (await uploadMedia(file, kind)).url;
   };
 
   const handleComplete = async () => {
@@ -664,7 +582,8 @@ const ContractorOnboarding = () => {
       const businessRegUrl = "";
 
       // Upload custom banner if provided
-      let finalBannerUrl = selectedBannerUrl || "/screww-default-banner.svg";
+      let finalBannerUrl =
+        selectedBannerUrl && !isDataUrl(selectedBannerUrl) ? selectedBannerUrl : "/screww-default-banner.svg";
       if (customBannerFile) {
         finalBannerUrl = await uploadFile(customBannerFile, "banners");
       }
@@ -676,7 +595,8 @@ const ContractorOnboarding = () => {
         !avatarPreview.includes("contr_1") &&
         !avatarPreview.includes("hero-clean-bg") &&
         !avatarPreview.includes("/posts/") &&
-        !avatarPreview.includes("/portfolio/")
+        !avatarPreview.includes("/portfolio/") &&
+        !isDataUrl(avatarPreview)
       ) ? avatarPreview : "";
       if (avatarFile) {
         finalAvatarUrl = await uploadFile(avatarFile, "avatars");
@@ -711,13 +631,13 @@ const ContractorOnboarding = () => {
 
       for (let i = 0; i < workPosts.length; i++) {
         const item = workPosts[i];
-        let mediaUrl = item.previewUrl;
+        let mediaUrl = isDataUrl(item.previewUrl) ? "" : item.previewUrl;
         if (item.file) {
           try {
-            const uploaded = await uploadFile(item.file, "posts");
-            if (uploaded) mediaUrl = uploaded;
+            mediaUrl = await uploadFile(item.file, "posts");
           } catch (e) {
-            console.warn("Work post media upload fallback:", e);
+            console.warn("Work post upload failed:", e);
+            toast.error(e instanceof Error ? e.message : "A work photo could not be uploaded.");
           }
         }
         if (mediaUrl) {
@@ -772,14 +692,24 @@ const ContractorOnboarding = () => {
         pricing_min: resolvedMin,
         pricing_max: resolvedMax,
         bio: bio.trim(),
-        govt_id_url: govtIdUrl,
-        business_registration_url: businessRegUrl,
         reference_contacts: referenceData as any,
-        verification_level: govtIdUrl ? 2 : 1,
-        is_verified: false,
         onboarding_completed: true,
-        approval_status: 'approved',
+        // verification_level / is_verified / approval_status are set by admins only.
       };
+
+      // Identity documents are private (owner + admins): stored in contractor_kyc, never on the public profile.
+      if (govtIdUrl || businessRegUrl) {
+        const { error: kycError } = await supabase.from("contractor_kyc").upsert(
+          {
+            user_id: user.id,
+            ...(govtIdUrl ? { govt_id_url: govtIdUrl } : {}),
+            ...(businessRegUrl ? { business_registration_url: businessRegUrl } : {}),
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "user_id" }
+        );
+        if (kycError) console.warn("Could not save verification documents:", kycError.message);
+      }
 
       let contractorProfileId = user.id;
 
@@ -846,7 +776,7 @@ const ContractorOnboarding = () => {
         }
         try {
           localStorage.removeItem(`screww_onboarding_projects_${user.id}`);
-        } catch {}
+        } catch { /* ignore */ }
       }
 
       // Save social posts locally for instant feed rendering
@@ -882,7 +812,6 @@ const ContractorOnboarding = () => {
       // Try direct RPC function (runs with SECURITY DEFINER to bypass RLS and persist DB changes for all users)
       try {
         await (supabase.rpc as any)("save_contractor_profile_direct", {
-          p_user_id: user.id,
           p_business_name: finalContractorName,
           p_category: normalizedCategory,
           p_bio: bio,
@@ -1050,9 +979,9 @@ const ContractorOnboarding = () => {
         return;
       }
 
-      // If email signup user typed a 10-digit phone number but hasn't verified OTP, show warning
-      if (!isPhoneSignup && phone.replace(/\D/g, "").length > 0 && !isPhoneVerified) {
-        setUnverifiedPhoneWarningOpen(true);
+      if (!isPhoneSignup && phone.replace(/\D/g, "").length > 0 && !normalizeIndianMobile(phone)) {
+        setFormErrors((prev) => ({ ...prev, phone: "Enter a valid 10-digit mobile number, or leave it empty." }));
+        document.getElementById("phone")?.focus();
         return;
       }
     } else if (currentStep === 1) {
@@ -1507,27 +1436,13 @@ const ContractorOnboarding = () => {
                           </p>
                         </div>
 
-                        {/* Phone / WhatsApp for Email Signups (Optional with OTP verification) */}
+                        {/* Phone / WhatsApp for Email Signups (optional, format-checked only) */}
                         <div className="space-y-2">
                           <div className="flex items-center justify-between">
                             <Label htmlFor="phone" className={`flex items-center gap-1.5 text-xs font-semibold ${formErrors.phone ? "text-red-600 font-bold" : "text-gray-700"}`}>
                               Phone / WhatsApp Number (10 digits)
                               <span className="text-xs text-muted-foreground font-normal">(Optional)</span>
                             </Label>
-                            {isPhoneVerified ? (
-                              <span className="text-[10px] text-neutral-900 font-bold flex items-center gap-1 bg-neutral-100 px-2.5 py-0.5 rounded-full border border-neutral-300 shadow-2xs">
-                                <CheckCircle2 className="h-3 w-3 text-neutral-900" /> Phone Verified
-                              </span>
-                            ) : phone.replace(/\D/g, "").length === 10 ? (
-                              <button
-                                type="button"
-                                onClick={handleSendPhoneOtp}
-                                disabled={isSendingPhoneOtp}
-                                className="text-xs text-neutral-900 hover:text-black font-bold underline cursor-pointer flex items-center gap-1"
-                              >
-                                {isSendingPhoneOtp ? "Sending OTP..." : isPhoneOtpSent ? "Resend OTP" : "Verify with OTP"}
-                              </button>
-                            ) : null}
                           </div>
                           <div className="flex gap-2">
                             <span className={`h-11 px-3 bg-gray-100 border rounded-lg flex items-center text-xs font-semibold select-none ${
@@ -1549,9 +1464,6 @@ const ContractorOnboarding = () => {
                                 onChange={(e) => {
                                   const val = e.target.value.replace(/\D/g, "").slice(0, 10);
                                   setPhone(val);
-                                  if (val !== verifiedPhone) {
-                                    setIsPhoneVerifiedLocally(false);
-                                  }
                                   if (formErrors.phone) clearError("phone");
                                 }}
                               />
@@ -1560,45 +1472,6 @@ const ContractorOnboarding = () => {
                               )}
                             </div>
                           </div>
-
-                          {/* Inline OTP Verification Box */}
-                          {isPhoneOtpSent && !isPhoneVerified && (
-                            <div className="p-3 bg-neutral-100/70 rounded-xl border border-neutral-200 space-y-2 animate-in fade-in">
-                              <p className="text-xs text-neutral-700 font-medium">
-                                Enter the 6-digit verification code sent to +91 {phone}:
-                              </p>
-                              <div className="flex items-center gap-2">
-                                <Input
-                                  type="text"
-                                  inputMode="numeric"
-                                  maxLength={6}
-                                  placeholder="6-digit OTP"
-                                  value={phoneOtpInput}
-                                  onChange={(e) => setPhoneOtpInput(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                                  className="w-36 h-10 font-mono tracking-widest text-center text-sm font-bold bg-white"
-                                />
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  onClick={handleVerifyPhoneOtp}
-                                  disabled={isVerifyingPhoneOtp || phoneOtpInput.replace(/\D/g, "").length !== 6}
-                                  className="bg-black hover:bg-neutral-800 text-white font-bold h-10 px-4 rounded-lg cursor-pointer"
-                                >
-                                  {isVerifyingPhoneOtp ? "Verifying..." : "Confirm OTP"}
-                                </Button>
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="sm"
-                                  onClick={handleSendPhoneOtp}
-                                  disabled={isSendingPhoneOtp}
-                                  className="text-xs text-neutral-600 hover:text-black h-10 cursor-pointer"
-                                >
-                                  Resend
-                                </Button>
-                              </div>
-                            </div>
-                          )}
 
                           {formErrors.phone && (
                             <p className="text-xs text-red-500 font-semibold flex items-center gap-1.5 mt-1 animate-in fade-in">
@@ -2511,44 +2384,6 @@ const ContractorOnboarding = () => {
         </div>
       </div>
 
-      {/* Unverified Phone Warning Modal */}
-      <Dialog open={unverifiedPhoneWarningOpen} onOpenChange={setUnverifiedPhoneWarningOpen}>
-        <DialogContent className="sm:max-w-md bg-white p-6 rounded-2xl border shadow-xl">
-          <DialogHeader>
-            <div className="w-10 h-10 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center mb-2">
-              <AlertTriangle className="w-5 h-5" />
-            </div>
-            <DialogTitle className="text-base font-bold text-gray-900">
-              Phone Number Not Verified
-            </DialogTitle>
-            <DialogDescription className="text-xs text-gray-600 mt-2 leading-relaxed">
-              The phone number <strong>+91 {phone}</strong> has not been verified with OTP. If you continue without verifying, this number will <strong>not be saved or displayed</strong> on your public contractor card or profile page. Clients will only be able to contact you via your verified email.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="mt-5 flex flex-col sm:flex-row items-center justify-end gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                setUnverifiedPhoneWarningOpen(false);
-                if (!isPhoneOtpSent) {
-                  handleSendPhoneOtp();
-                }
-              }}
-              className="w-full sm:w-auto text-xs font-semibold h-9 rounded-xl cursor-pointer"
-            >
-              Verify OTP Now
-            </Button>
-            <Button
-              type="button"
-              onClick={handleProceedWithoutPhone}
-              className="w-full sm:w-auto bg-black hover:bg-neutral-800 text-white font-bold text-xs h-9 rounded-xl cursor-pointer"
-            >
-              Continue Without Phone
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       {/* Image Crop Modal for Contractor DP */}
       <ImageCropModal

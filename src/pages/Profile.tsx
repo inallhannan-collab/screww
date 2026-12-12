@@ -20,7 +20,8 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { useAuth, checkIsAdmin } from "@/hooks/useAuth";
+import { useAuth } from "@/hooks/useAuth";
+import { isContractorAccount } from "@/lib/roles";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import ScrewwIcon from "@/components/ScrewwIcon";
@@ -144,10 +145,7 @@ const ProfilePage: React.FC = () => {
     };
   }, [user?.id]);
 
-  const isContractorUser =
-    role === "contractor" ||
-    user?.user_metadata?.role === "contractor" ||
-    (user?.id ? Boolean(localStorage.getItem(`screww_contractor_profile_${user.id}`)) : false);
+  const isContractorUser = isContractorAccount(user, role);
 
   const isSyntheticEmail = Boolean(user?.email && user.email.endsWith("@screww.in"));
   const rawPhone = user?.user_metadata?.phone || (user as any)?.phone || (isSyntheticEmail ? user?.email?.split("@")[0] : "");
@@ -194,7 +192,7 @@ const ProfilePage: React.FC = () => {
             return;
           }
         }
-      } catch {}
+      } catch { /* ignore */ }
 
       // 2. Try contractor_profiles.areas_served from Supabase
       try {
@@ -211,7 +209,7 @@ const ProfilePage: React.FC = () => {
             return;
           }
         }
-      } catch {}
+      } catch { /* ignore */ }
 
       // 3. Fallback: profiles.location
       try {
@@ -225,7 +223,7 @@ const ProfilePage: React.FC = () => {
           setLocation(profileRec.location);
           return;
         }
-      } catch {}
+      } catch { /* ignore */ }
 
       // 4. Final fallback: user_metadata
       const metaLoc = user.user_metadata?.location || user.user_metadata?.city || "";
@@ -247,7 +245,7 @@ const ProfilePage: React.FC = () => {
         );
         setMyTickets(userTickets);
       }
-    } catch {}
+    } catch { /* ignore */ }
   }, [user]);
 
   const handleSavePersonalInfo = async (e: React.FormEvent) => {
@@ -288,18 +286,7 @@ const ProfilePage: React.FC = () => {
             .eq("user_id", user.id);
         }
       }
-
-      const stored = localStorage.getItem("screww_custom_user");
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        parsed.user_metadata = {
-          ...parsed.user_metadata,
-          full_name: cleanName,
-          location: cleanLocation,
-        };
-        localStorage.setItem("screww_custom_user", JSON.stringify(parsed));
-        setAuthenticatedUser(parsed, role);
-      }
+      if (user) setAuthenticatedUser({ id: user.id, user_metadata: { full_name: cleanName, location: cleanLocation } }, role);
 
       toast.success("Profile updated successfully!");
       setSearchParams({});
@@ -343,7 +330,7 @@ const ProfilePage: React.FC = () => {
 
       // Also try to insert in Supabase support_tickets if table exists
       try {
-        await (supabase as any).from("support_tickets").insert({
+        await supabase.from("support_tickets").insert({
           user_id: user?.id,
           user_name: newTicket.user_name,
           user_email: newTicket.user_email,
@@ -353,7 +340,7 @@ const ProfilePage: React.FC = () => {
           message: newTicket.message,
           status: "open",
         });
-      } catch {}
+      } catch { /* ignore */ }
 
       setMyTickets((prev) => [newTicket, ...prev]);
       toast.success(`Support request submitted! Ref #${newTicket.id}`);
@@ -418,7 +405,7 @@ const ProfilePage: React.FC = () => {
                         Contractor
                       </span>
                     )}
-                    {(role === "admin" || checkIsAdmin(user?.email, user?.phone || (user?.user_metadata as any)?.phone)) && (
+                    {role === "admin" && (
                       <span className="text-xs font-bold uppercase px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-200 shrink-0">
                         Admin
                       </span>
@@ -551,7 +538,7 @@ const ProfilePage: React.FC = () => {
                 )}
 
                 {/* Admin Specific Title */}
-                {(role === "admin" || checkIsAdmin(user?.email, user?.phone || (user?.user_metadata as any)?.phone)) && (
+                {role === "admin" && (
                   <button
                     type="button"
                     onClick={() => navigate("/admin")}

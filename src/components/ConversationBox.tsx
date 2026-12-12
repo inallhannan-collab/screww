@@ -139,7 +139,7 @@ export default function ConversationBox({
             return;
           }
         }
-      } catch (e) {}
+      } catch (e) { /* ignore */ }
     }
 
     // Also scan all localStorage keys matching screww_chat_${projectId} to catch any contractor or homeowner ID variant
@@ -157,7 +157,7 @@ export default function ConversationBox({
           }
         }
       }
-    } catch (e) {}
+    } catch (e) { /* ignore */ }
 
     // Default starter message if empty
     if (isViewerContractor) {
@@ -273,7 +273,7 @@ export default function ConversationBox({
     keysToSave.forEach((k) => {
       try {
         localStorage.setItem(k, JSON.stringify(updated));
-      } catch (e) {}
+      } catch (e) { /* ignore */ }
     });
 
     // Update contractor inquiries index
@@ -311,9 +311,9 @@ export default function ConversationBox({
             list.unshift(inquiryEntry);
           }
           localStorage.setItem(key, JSON.stringify(list));
-        } catch (e) {}
+        } catch (e) { /* ignore */ }
       });
-    } catch (e) {}
+    } catch (e) { /* ignore */ }
 
     // Dispatch in-app notification to the counterpart
     try {
@@ -358,7 +358,7 @@ export default function ConversationBox({
           },
         })
       );
-    } catch (e) {}
+    } catch (e) { /* ignore */ }
   };
 
   const handleQuickPrompt = (prompt: string) => {
