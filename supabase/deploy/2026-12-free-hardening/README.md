@@ -23,7 +23,7 @@ the remote migration history ends at `20261203000000`.
 4. Migrations:
    ```bash
    npx supabase link --project-ref fulsknlolavjzutgafpr
-   npx supabase db push --dry-run   # must list these six (plus 20261203000000_admins_update_notifications
+   npx supabase db push --dry-run   # must list these seven (plus 20261203000000_admins_update_notifications
    #                                   if that one was never applied; anything older means step 1 is missing):
    #   20261210100000_free_auth
    #   20261210200000_rls_tightening
@@ -31,6 +31,7 @@ the remote migration history ends at `20261203000000`.
    #   20261210400000_integrity_and_maintenance
    #   20261210500000_user_state
    #   20261210600000_app_platform
+   #   20261212000000_bug_reports
    npx supabase db push
    ```
 5. Deploy the frontend from this branch (Netlify), then turn on captcha (A7 step 4).
@@ -45,6 +46,7 @@ the remote migration history ends at `20261203000000`.
 | storage_limits | Base64 images inside rows are refused; old builds that fall back to base64 get an error instead. |
 | integrity_and_maintenance | Values outside the new ranges are refused; daily write limits apply. |
 | user_state, app_platform | Nothing breaks; old builds simply do not use the new tables. |
+| bug_reports | Nothing breaks. Old builds' bug reports that reach `support_tickets` show in the admin Bugs tab; a new ticket always starts open. |
 
 ## Rollback
 

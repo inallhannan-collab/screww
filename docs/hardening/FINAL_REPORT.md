@@ -40,7 +40,17 @@ production, no history was rewritten, and nothing was pushed.
 
 New migrations (all idempotent, applied in order by `supabase db push`):
 `20261210100000_free_auth`, `…200000_rls_tightening`, `…300000_storage_limits`,
-`…400000_integrity_and_maintenance`, `…500000_user_state`, `…600000_app_platform`.
+`…400000_integrity_and_maintenance`, `…500000_user_state`, `…600000_app_platform`, and
+`20261212000000_bug_reports` (added later: bug reports from Settings now reach the admin Bugs tab; see below).
+
+## Later fix: bug reports did not reach the admin
+
+Settings saved a bug report in the reporter's browser and in a notification addressed to the reporter, and ignored
+every database error, so admins rarely saw it. Reports are now `support_tickets` rows with category "Bug Report"
+(`src/services/bugReportService.ts`), which admins already read and manage. The Bugs tab reads them, plus old
+`bug_report` notifications; the Support tab leaves them out. A failed save now shows an error, a new ticket always
+starts open without an admin reply, and short fields have length limits. Tests: `tests/security/bug-reports.test.ts`
+(5); the full suite is 132 / 132.
 
 ## Verification (local, at the end)
 

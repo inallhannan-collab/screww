@@ -29,7 +29,6 @@ import {
 } from "@/services/supportTicketService";
 import {
   fetchAllBugReports,
-  getAllBugReports,
   updateBugReport,
   deleteBugReport,
   BugReport,
@@ -162,7 +161,7 @@ const AdminDashboard = () => {
   };
 
   // Bug Reports State & Handlers
-  const [bugReports, setBugReports] = useState<BugReport[]>(() => getAllBugReports());
+  const [bugReports, setBugReports] = useState<BugReport[]>([]);
   const [bugStatusFilter, setBugStatusFilter] = useState<string>("all");
   const [bugSeverityFilter, setBugSeverityFilter] = useState<string>("all");
   const [bugSearchTerm, setBugSearchTerm] = useState<string>("");
@@ -178,6 +177,7 @@ const AdminDashboard = () => {
       setBugReports(bugs);
     } catch (err) {
       console.warn("Could not load support tickets or bug reports from Supabase:", err);
+      toast.error(err instanceof Error ? err.message : "Could not load support tickets or bug reports");
     }
   };
 
@@ -199,10 +199,13 @@ const AdminDashboard = () => {
   }, []);
 
   const handleUpdateBugStatus = async (bugId: string, status: BugReport["status"]) => {
-    await updateBugReport(bugId, { status });
-    toast.success(`Bug report ${bugId} updated to ${status}`);
-    const refreshed = await fetchAllBugReports();
-    setBugReports(refreshed);
+    try {
+      await updateBugReport(bugId, { status });
+      toast.success(`Bug report ${bugId} updated to ${status}`);
+      setBugReports(await fetchAllBugReports());
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not update the bug report");
+    }
   };
 
   const handleSaveBugNote = async (bugId: string) => {
@@ -211,18 +214,24 @@ const AdminDashboard = () => {
       toast.error("Please enter a note or reply before saving");
       return;
     }
-    await updateBugReport(bugId, { admin_notes: note });
-    toast.success("Admin reply saved to bug report");
-    const refreshed = await fetchAllBugReports();
-    setBugReports(refreshed);
+    try {
+      await updateBugReport(bugId, { admin_notes: note });
+      toast.success("Admin reply saved to bug report");
+      setBugReports(await fetchAllBugReports());
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not save the reply");
+    }
   };
 
   const handleDeleteBugReport = async (bugId: string) => {
     if (window.confirm(`Are you sure you want to delete bug report ${bugId}?`)) {
-      await deleteBugReport(bugId);
-      toast.success("Bug report deleted");
-      const refreshed = await fetchAllBugReports();
-      setBugReports(refreshed);
+      try {
+        await deleteBugReport(bugId);
+        toast.success("Bug report deleted");
+        setBugReports(await fetchAllBugReports());
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Could not delete the bug report");
+      }
     }
   };
 
@@ -1151,9 +1160,13 @@ const AdminDashboard = () => {
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => {
-                      setBugReports(getAllBugReports());
-                      toast.success("Bug reports refreshed");
+                    onClick={async () => {
+                      try {
+                        setBugReports(await fetchAllBugReports());
+                        toast.success("Bug reports refreshed");
+                      } catch (err) {
+                        toast.error(err instanceof Error ? err.message : "Could not refresh bug reports");
+                      }
                     }}
                     className="text-xs h-8"
                   >

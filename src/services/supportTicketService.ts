@@ -24,6 +24,9 @@ export const SUPPORT_TICKETS_UPDATED_EVENT = "screww_support_tickets_updated";
 
 // Default admin profile UUID in Supabase
 
+const isBugReportCategory = (category?: string | null): boolean =>
+  (category || "").trim().toLowerCase() === "bug report";
+
 export const isValidUUID = (str?: string | null): boolean => {
   if (!str) return false;
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
@@ -147,9 +150,10 @@ export async function fetchAllSupportTickets(): Promise<SupportTicket[]> {
     console.warn("Could not query support_tickets table:", err);
   }
 
-  const merged = Array.from(ticketMap.values()).sort(
-    (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-  );
+  // Bug reports (category "Bug Report") are listed in the admin Bugs tab, not here.
+  const merged = Array.from(ticketMap.values())
+    .filter((t) => !isBugReportCategory(t.category))
+    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
   // Update local cache
   try {
@@ -351,6 +355,7 @@ export async function createSupportTicket(data: {
       category: newTicket.category,
       subject: cleanSubject,
       message: cleanMessage,
+      user_name: newTicket.user_name.slice(0, 120),
       user_email: newTicket.user_email,
       user_phone: newTicket.user_phone,
       status: "open",

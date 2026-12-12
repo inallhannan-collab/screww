@@ -76,6 +76,7 @@ export function clearLocalAccountData(uid: string): void {
       "screww_profile_views",
       "screww_app_notifications",
       "screww_support_tickets",
+      "screww_bug_reports",
       "screww_saved_contractors",
       "screww_saved_feed_posts",
       "screww_contractor_pending_draft",

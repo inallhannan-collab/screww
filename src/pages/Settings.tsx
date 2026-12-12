@@ -47,7 +47,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
-import { createBugReport, getUserBugReports, BUG_REPORTS_UPDATED_EVENT, BugReport } from "@/services/bugReportService";
+import { createBugReport, fetchMyBugReports, BUG_REPORTS_UPDATED_EVENT, BugReport } from "@/services/bugReportService";
 
 const POPULAR_CITIES = [
   "Bengaluru",
@@ -83,17 +83,21 @@ export const Settings: React.FC = () => {
   const [myBugs, setMyBugs] = useState<BugReport[]>([]);
 
   useEffect(() => {
+    let active = true;
     const loadBugs = () => {
-      setMyBugs(getUserBugReports(user?.id, user?.email));
+      fetchMyBugReports(user?.id)
+        .then((list) => {
+          if (active) setMyBugs(list);
+        })
+        .catch((err) => console.warn(err instanceof Error ? err.message : err));
     };
     loadBugs();
     window.addEventListener(BUG_REPORTS_UPDATED_EVENT, loadBugs);
-    window.addEventListener("storage", loadBugs);
     return () => {
+      active = false;
       window.removeEventListener(BUG_REPORTS_UPDATED_EVENT, loadBugs);
-      window.removeEventListener("storage", loadBugs);
     };
-  }, [user]);
+  }, [user?.id]);
 
   const handleBugSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -113,7 +117,6 @@ export const Settings: React.FC = () => {
         userName: bugName.trim() || user?.user_metadata?.full_name || "User",
         userEmail: bugContact.includes("@") ? bugContact.trim() : (user?.email && !user.email.endsWith("@screww.in") ? user.email : "Not provided"),
         userPhone: !bugContact.includes("@") ? bugContact.trim() : (user?.user_metadata?.phone || "Not provided"),
-        userRole: role || "user",
         pageUrl: window.location.pathname,
         featureArea: bugFeatureArea,
         title: bugTitle,
@@ -121,12 +124,12 @@ export const Settings: React.FC = () => {
         severity: bugSeverity,
       });
 
-      toast.success("Bug report submitted! Our admin team has been notified.");
+      toast.success("Bug report submitted. Our team will look into it.");
       setBugTitle("");
       setBugDescription("");
-      setMyBugs(getUserBugReports(user?.id, user?.email));
+      setMyBugs(await fetchMyBugReports(user?.id));
     } catch (err) {
-      toast.error("Could not submit bug report. Please try again.");
+      toast.error(err instanceof Error ? err.message : "Could not submit bug report. Please try again.");
     } finally {
       setIsSubmittingBug(false);
     }

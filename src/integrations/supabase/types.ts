@@ -559,14 +559,14 @@ isOneToOne: true
                   ]
                 },"support_tickets": {
                   Row: {
-                    "admin_reply": string | null,"category": string | null,"created_at": string,"id": string,"message": string,"priority": string | null,"status": string,"subject": string,"ticket_number": string | null,"updated_at": string,"user_email": string | null,"user_id": string | null,"user_phone": string | null
+                    "admin_reply": string | null,"category": string | null,"created_at": string,"feature_area": string | null,"id": string,"message": string,"page_url": string | null,"priority": string | null,"status": string,"subject": string,"ticket_number": string | null,"updated_at": string,"user_email": string | null,"user_id": string | null,"user_name": string | null,"user_phone": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "admin_reply"?: string | null,"category"?: string | null,"created_at"?: string,"id"?: string,"message"?: string,"priority"?: string | null,"status"?: string,"subject"?: string,"ticket_number"?: string | null,"updated_at"?: string,"user_email"?: string | null,"user_id"?: string | null,"user_phone"?: string | null
+                    "admin_reply"?: string | null,"category"?: string | null,"created_at"?: string,"feature_area"?: string | null,"id"?: string,"message"?: string,"page_url"?: string | null,"priority"?: string | null,"status"?: string,"subject"?: string,"ticket_number"?: string | null,"updated_at"?: string,"user_email"?: string | null,"user_id"?: string | null,"user_name"?: string | null,"user_phone"?: string | null
                   }
                   Update: {
-                    "admin_reply"?: string | null,"category"?: string | null,"created_at"?: string,"id"?: string,"message"?: string,"priority"?: string | null,"status"?: string,"subject"?: string,"ticket_number"?: string | null,"updated_at"?: string,"user_email"?: string | null,"user_id"?: string | null,"user_phone"?: string | null
+                    "admin_reply"?: string | null,"category"?: string | null,"created_at"?: string,"feature_area"?: string | null,"id"?: string,"message"?: string,"page_url"?: string | null,"priority"?: string | null,"status"?: string,"subject"?: string,"ticket_number"?: string | null,"updated_at"?: string,"user_email"?: string | null,"user_id"?: string | null,"user_name"?: string | null,"user_phone"?: string | null
                   }
                   Relationships: [
                     
