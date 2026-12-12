@@ -25,6 +25,7 @@ dist-ssr
 *.tsbuildinfo
 *.timestamp-*.mjs
 supabase/.temp/
+supabase/.branches/
 
 # Android Gradle build outputs
 android/.gradle/
@@ -38,3 +39,21 @@ release-builds/
 *.apk
 *.jks
 *.keystore
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+
+# Large media / design files (kept outside the repo)
+*.mp4
+!public/**/*.mp4
+Screww designs/
+screww_photo_only_no_text*/
+test-data/
+SCREWW LOGO .png
+supabase/live_schema.sql
+
+# Netlify CLI (site link and local state)
+.netlify

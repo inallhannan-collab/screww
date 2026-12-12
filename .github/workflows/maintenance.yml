@@ -1,0 +1,93 @@
+name: Maintenance
+
+# Free GitHub Actions minutes only. Needs these repository secrets (Settings → Secrets → Actions):
+#   SUPABASE_URL               https://<project-ref>.supabase.co
+#   SUPABASE_SERVICE_ROLE_KEY  for the storage report/cleanup only
+#   SUPABASE_DB_URL            Session pooler connection string (Dashboard → Connect), for backups
+#   BACKUP_PASSPHRASE          long random text; backups are encrypted with it (keep a copy offline)
+
+on:
+  schedule:
+    - cron: "40 21 * * *"   # 03:10 IST daily: keep-alive + backup
+    - cron: "0 22 * * 0"    # Sunday 03:30 IST: storage report
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "What to run"
+        type: choice
+        options: [keepalive, backup, storage-report, storage-cleanup]
+        default: backup
+
+permissions:
+  contents: read
+
+jobs:
+  keepalive:
+    # Free projects pause after a week without activity. The health check queries the database.
+    if: github.event_name == 'schedule' || inputs.task == 'keepalive'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping health endpoint
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+        run: |
+          code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 "$SUPABASE_URL/functions/v1/health")
+          echo "health: $code"
+          test "$code" = "200"
+
+  backup:
+    if: (github.event_name == 'schedule' && github.event.schedule == '40 21 * * *') || inputs.task == 'backup'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Dump roles, schema and data (Supabase CLI, pg_dump in Docker)
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          mkdir -p backup
+          supabase db dump --db-url "$SUPABASE_DB_URL" -f backup/roles.sql --role-only
+          supabase db dump --db-url "$SUPABASE_DB_URL" -f backup/schema.sql
+          supabase db dump --db-url "$SUPABASE_DB_URL" -f backup/data.sql --use-copy --data-only
+          ls -la backup
+      - name: Encrypt
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          test -n "$BACKUP_PASSPHRASE"
+          stamp=$(date -u +%Y%m%d-%H%M)
+          tar -czf "screww-db-$stamp.tar.gz" backup
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$BACKUP_PASSPHRASE" \
+              --symmetric --cipher-algo AES256 -o "screww-db-$stamp.tar.gz.gpg" "screww-db-$stamp.tar.gz"
+          rm -rf backup "screww-db-$stamp.tar.gz"
+          echo "FILE=screww-db-$stamp.tar.gz.gpg" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.FILE }}
+          path: ${{ env.FILE }}
+          retention-days: 14
+
+  storage:
+    if: (github.event_name == 'schedule' && github.event.schedule == '0 22 * * 0') || inputs.task == 'storage-report' || inputs.task == 'storage-cleanup'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Unreferenced files (report; deletes only when started by hand with storage-cleanup)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          if [ "${{ inputs.task }}" = "storage-cleanup" ]; then
+            node scripts/storage/cleanup-orphans.mjs --apply
+          else
+            node scripts/storage/cleanup-orphans.mjs
+          fi

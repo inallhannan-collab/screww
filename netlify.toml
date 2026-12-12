@@ -1,12 +1,19 @@
+# Netlify build settings live here, so the UI fields can stay empty. Environment variables are set in the
+# Netlify UI (see docs/hardening/NETLIFY.md); the build stops if the Supabase ones are missing.
 [build]
   publish = "dist"
   command = "npm run build"
-  functions = "netlify/functions"
 
-[[redirects]]
-  from = "/api/send-sms-otp"
-  to = "/.netlify/functions/send-sms-otp"
-  status = 200
+[build.environment]
+  # Same as CI (.github/workflows/ci.yml).
+  NODE_VERSION = "22"
+
+# Android App Links verification file must be served as JSON, not the SPA.
+[[headers]]
+  for = "/.well-known/assetlinks.json"
+  [headers.values]
+    Content-Type = "application/json"
+    Access-Control-Allow-Origin = "*"
 
 [[redirects]]
   from = "/*"
@@ -33,3 +40,15 @@
   for = "/assets/*"
   [headers.values]
     Cache-Control = "public, max-age=31536000, immutable"
+
+# Security headers for every response
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Content-Security-Policy = "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.supabase.co https://images.unsplash.com https://lh3.googleusercontent.com; media-src 'self' data: blob: https://*.supabase.co; font-src 'self' data:; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://api.postalpincode.in; frame-src https://challenges.cloudflare.com; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+    X-Frame-Options = "DENY"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
+    Strict-Transport-Security = "max-age=31536000; includeSubDomains"
+    Cross-Origin-Opener-Policy = "same-origin"

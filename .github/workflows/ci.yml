@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  push:
+    branches: [main, hardening]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Lint, typecheck, unit tests, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+        env:
+          VITE_SUPABASE_URL: https://example.supabase.co
+          VITE_SUPABASE_PUBLISHABLE_KEY: ci-placeholder
+      - name: No secrets in the browser bundle
+        run: |
+          if grep -rlE "service_role|SERVICE_ROLE_KEY|sb_secret_|TURNSTILE_SECRET|FAST2SMS|AUTH_SECRET|BEGIN (RSA |EC )?PRIVATE KEY" dist/; then
+            echo "Secret-looking strings found in dist/"; exit 1
+          fi
+
+  secrets:
+    name: Secret scan (gitleaks, free)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      # Scans the checked-out files (not history: commit 3d4603a holds the old keys, which are revoked).
+      # Values are redacted in the log.
+      - run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.1 dir /repo --redact --no-banner
+
+  android:
+    name: Android debug build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: npm ci
+      - run: npm run build
+        env:
+          VITE_SUPABASE_URL: https://example.supabase.co
+          VITE_SUPABASE_PUBLISHABLE_KEY: ci-placeholder
+      - run: npx cap sync android
+      - name: assembleDebug
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+      - name: Release build refuses to run without signing details
+        working-directory: android
+        run: |
+          if ./gradlew assembleRelease --no-daemon -q > release.log 2>&1; then
+            echo "assembleRelease succeeded without signing details"; exit 1
+          fi
+          grep -q "Release signing is not configured" release.log
+
+  edge-functions:
+    name: Edge Functions (Deno check)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: deno check supabase/functions/*/index.ts
+
+  security:
+    name: RLS, storage & auth tests (local Supabase)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Mailpit (emailed codes) and the edge runtime (phone-login) are used by the auth tests.
+      - name: Start local Supabase (applies supabase/migrations)
+        run: npx supabase start -x studio,imgproxy,vector,logflare,supavisor,realtime
+      - name: RLS, storage and auth attack tests
+        run: bash scripts/test-security-local.sh
+      - name: Schema matches the generated types
+        run: |
+          npx supabase gen types typescript --local --schema public > /tmp/types.ts
+          diff -u src/integrations/supabase/types.ts /tmp/types.ts || (echo "Run: npx supabase gen types typescript --local --schema public > src/integrations/supabase/types.ts" && exit 1)
+      - if: always()
+        run: npx supabase stop --no-backup
