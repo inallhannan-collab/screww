@@ -141,8 +141,46 @@ User Action (Like / Comment / Quote / Lead)
 
 ---
 
-## 5. Security & Row Level Security (RLS) Posture
+## 5. Security Model (updated 2026-12, see `docs/security/`)
 
-- **Principle of Least Privilege**: Anonymous users are limited to reading verified contractor profiles, public feed posts, and approved supplier catalogs.
-- **Data Isolation**: Homeowner phone numbers and private addresses in `job_posts` are restricted. The "Stay Anonymous" chat toggle ensures contractors only see client contact details once formal project terms are agreed upon.
-- **Admin Defense**: Sensitive moderation routes and suspicious activity logs (`suspicious_activity_log`) require `public.has_role(auth.uid(), 'admin')` evaluated via a `SECURITY DEFINER` function with strict `search_path = public`.
+### 5.1 Identity
+- The **Supabase session is the only identity.** No client-built users. `localStorage` never holds identity or roles.
+- Roles come from `user_roles` only. `handle_new_user()` accepts `homeowner | contractor | supplier` from signup
+  metadata and never `admin`. Admins are granted by another admin (or SQL), and checked with
+  `public.has_role(auth.uid(), 'admin')` / `rpc('is_admin')`.
+- Phone sign-up, OTP login, password reset and phone-verification run in **Netlify functions**
+  (`netlify/functions/auth-*`, service role): server-generated OTP stored as an HMAC, 10-minute TTL, 5 attempts,
+  single use, rate-limited per phone and IP. The browser gets a one-time `token_hash` and exchanges it for a session.
+  `docs/security/02-auth.md` has the full flow and env vars.
+
+### 5.2 Database access (RLS)
+- Every table has RLS. Writes are owner-only (`… = auth.uid()`) plus admins.
+- Privileged columns (`is_verified`, `trust_score`, `verification_level`, `approval_status`, `is_blocked`,
+  `is_suspicious`) can only be changed by admins or server code (`guard_privileged_columns` trigger).
+- Personal data:
+  - `profiles`: owner and admins only. Other users read `public_profiles` (id, name, avatar).
+  - KYC: `contractor_kyc`, owner and admins only.
+  - Column-protected: `job_posts.homeowner_phone`, `contractor_project_experiences.client_phone`,
+    `supplier_profiles.verification_docs_url`. They are read through ownership-checked RPCs
+    (`get_job_contact(s)`, `get_contractor_contact`, `get_my_*`).
+- Notifications are created only through `create_notification()`, which checks that sender and recipient are related.
+- `SECURITY DEFINER` functions use `SET search_path = ''`, are revoked from `PUBLIC`, and are granted only to
+  the role that needs them.
+- Proof: `npm run test:security` (86 attack tests against a local Supabase, run in CI).
+
+### 5.3 Storage
+- `contractor-uploads` (public media): writes only to `<auth.uid()>/…`, no anonymous writes, MIME and size limits.
+- `kyc-docs` (**private**): identity and verification documents, owner and admins only, short-lived signed URLs.
+  The DB stores paths.
+
+### 5.4 Web
+- Security headers and CSP in `netlify.toml` (no inline scripts). `?redirect=` targets are validated by
+  `src/lib/safeRedirect.ts`.
+
+### 5.5 Rules for new code
+1. New table → `ENABLE ROW LEVEL SECURITY` and explicit policies in the same migration.
+2. New function → `SET search_path = ''`, `REVOKE ALL … FROM PUBLIC, anon, authenticated`, then `GRANT EXECUTE`
+   to the one role that needs it (the baseline's default privileges already withhold EXECUTE).
+3. Never trust ids from the client: use `auth.uid()` in SQL and `requireUser()` in functions.
+4. Never put secrets or fallbacks in code. Functions fail closed when env vars are missing.
+5. Never deduplicate or bulk-mark notifications by `postId` (AGENTS.md §1).

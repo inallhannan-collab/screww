@@ -46,7 +46,7 @@ Stores role bindings for authenticated Supabase users.
 - *Constraints*: `UNIQUE (user_id, role)`.
 
 #### `profiles`
-Central user profile record automatically created on registration via trigger.
+Central user profile record automatically created on registration via trigger. **Readable only by the owner and admins**. Everyone else uses the `public_profiles` view (`id, full_name, avatar_url, created_at`).
 - `id` (UUID, PK, FK -> `auth.users(id)` ON DELETE CASCADE): User ID.
 - `full_name` (TEXT, NOT NULL, Default: `''`): Display name.
 - `phone` (TEXT, Default: `''`): Verified phone number.
@@ -77,9 +77,9 @@ Specialized business details, accreditation, and metrics for contractors.
 - `bio` (TEXT, Default: `''`): Professional overview and specializations.
 - `banner_url` (TEXT, Default: `''`): Public profile hero image.
 - `portfolio_images` (TEXT[], Default: `'{}'`): Showcase images.
-- `aadhar_number` (TEXT): Encrypted/hashed government identification reference.
-- `govt_id_url` / `business_registration_url` (TEXT): Verification document storage URLs.
-- `reference_contacts` (JSONB, Default: `'[]'`): Client and supplier references.
+- `reference_contacts` (JSONB): **Public** display data (feed posts `social_posts`, pricing, specialty). A trigger
+  moves private keys (`phone`, `additional_phones`, `email`, Aadhaar, references) into `contractor_kyc`.
+- *(Aadhaar, ID and registration documents and reference details moved to `contractor_kyc` in December 2026.)*
 - `verification_level` (INTEGER, Default: `1`): Trust level (1 = Phone/Email, 2 = ID Verified, 3 = On-Site Inspected).
 - `trust_score` (NUMERIC, Default: `0`): Aggregated algorithmic trust score (0–100).
 - `is_verified` (BOOLEAN, Default: `false`): Verified badge display flag.
@@ -114,7 +114,8 @@ Detailed breakdown of contractor reputation score components.
 Open construction and renovation requests created by homeowners.
 - `id` (UUID, PK, Default: `gen_random_uuid()`)
 - `homeowner_id` (UUID, FK -> `profiles(id)`): Post creator.
-- `homeowner_name` / `homeowner_phone` (TEXT): Encrypted contact details.
+- `homeowner_name` (TEXT): display name shown on the post.
+- `homeowner_phone` (TEXT, plain text, opt-in): **not selectable through the API** (column grant). Returned only by `get_job_contact(s)` to the owner, admins, and contractors who expressed interest.
 - `title` (TEXT, NOT NULL): Headline requirements.
 - `description` (TEXT): Full project brief.
 - `trade_needed` (TEXT, NOT NULL): Multi-select trade tags.
@@ -188,7 +189,7 @@ Purchase inquiries, quote requests, and verified reviews for material vendors.
 ### 2.5 Real-Time Notifications
 
 #### `notifications`
-Dispatches real-time alerts across browser tabs and devices.
+Dispatches real-time alerts across browser tabs and devices. Rows are created only by `create_notification(_target, _type, _title, _message, _link, _data)`, which checks the sender is related to the recipient. Users read, update and delete only their own.
 - `id` (UUID, PK, Default: `gen_random_uuid()`)
 - `user_id` (UUID, FK -> `auth.users(id)` ON DELETE CASCADE)
 - `type` (TEXT): Notification category (`lead_received`, `contract_awarded`, `comment`, `like`, `approval_needed`).
@@ -201,66 +202,44 @@ Dispatches real-time alerts across browser tabs and devices.
 
 ---
 
-## 3. Database Functions & Automated Triggers
+### 2.6 Security tables (December 2026)
 
-### 3.1 Automated Profile Creation (`handle_new_user`)
-```sql
-CREATE OR REPLACE FUNCTION public.handle_new_user()
-RETURNS TRIGGER
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = public
-AS $$
-BEGIN
-  INSERT INTO public.profiles (id, email, full_name)
-  VALUES (
-    NEW.id, 
-    NEW.email, 
-    COALESCE(NEW.raw_user_meta_data->>'full_name', '')
-  );
-  RETURN NEW;
-END;
-$$;
+| Table | Purpose | Access |
+|---|---|---|
+| `contractor_kyc` | Aadhaar, ID / registration document paths (`kyc-docs` bucket), reference details, private phones | owner + admins |
+| `verified_phones` | phones proven by OTP (login lookup trusts only these and `<phone>@screww.in`) | owner reads; server writes |
+| `auth_otp_challenges`, `auth_rate_events` | hashed OTPs, rate-limit counters | server only |
+| `feed_post_likes`, `feed_post_comments` | one row per like / comment | public read, author writes |
 
-DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
-CREATE TRIGGER on_auth_user_created
-  AFTER INSERT ON auth.users
-  FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
-```
+## 3. Database Functions & Triggers
 
-### 3.2 Role Security Definer (`has_role`)
-```sql
-CREATE OR REPLACE FUNCTION public.has_role(_user_id UUID, _role app_role)
-RETURNS BOOLEAN
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public
-AS $$
-  SELECT EXISTS (
-    SELECT 1 FROM public.user_roles WHERE user_id = _user_id AND role = _role
-  )
-$$;
-```
+The definitions live in `supabase/migrations/20261202000000_baseline.sql`.
 
----
+| Function | Kind | Callable by | Notes |
+|---|---|---|---|
+| `handle_new_user()` | trigger on `auth.users` | — | creates profile, role (never admin), contractor profile |
+| `has_role(uuid, app_role)` | SECURITY DEFINER | anon, authenticated (used inside policies) | read-only |
+| `is_admin()` | SECURITY DEFINER | authenticated | uses `auth.uid()` |
+| `guard_privileged_columns()` | trigger (invoker) | — | admin-only columns |
+| `contractor_profiles_extract_private()` | trigger | — | strips private keys from `reference_contacts` |
+| `save_contractor_profile_direct(...)` | SECURITY DEFINER | authenticated | always the caller's own profile |
+| `delete_user_account(uuid)` | SECURITY DEFINER | authenticated | self or admin |
+| `create_notification(...)` | SECURITY DEFINER | authenticated | relationship-checked |
+| `get_contractor_contact`, `get_job_contact(s)`, `get_my_experience_client_phones`, `get_my_supplier_docs_url` | SECURITY DEFINER | authenticated | ownership/relationship-checked |
+| `feed_post_stats(text[])` | invoker | anon, authenticated | counts |
+| `auth_otp_create`, `auth_otp_consume`, `auth_rate_limit_hit`, `auth_find_accounts_by_phone` | SECURITY DEFINER | **service_role only** | used by Netlify auth functions |
 
-## 4. SQL Migration Scripts Catalog & Execution Order
+Removed for security: `purge_test_launch_data`, `reset_user_password_by_identifier`, `record_otp_verification`,
+`verify_otp_code`, the `otp_verifications` table.
 
-When initializing a fresh staging or production Supabase environment, execute migration scripts in this order:
+## 4. Migrations
 
-1. **`setup_database.sql`**:
-   - Creates `app_role` and `contractor_category` enums.
-   - Creates core tables: `user_roles`, `profiles`, `contractor_profiles`, `contractor_portfolio`, `trust_score_components`, `project_requests`.
-   - Initializes `contractor-uploads` storage bucket and security policies.
-2. **`create_otp_table.sql`**:
-   - Configures phone verification and SMS token caching tables.
-3. **`add_supplier_schema.sql`**:
-   - Appends `'supplier'` to `app_role`.
-   - Provisions `supplier_profiles`, `supplier_products`, and `supplier_orders`.
-4. **`fix_admin_bug.sql` & `fix_relationship.sql`**:
-   - Fixes foreign key references between `project_requests`, `contractor_profiles`, and `profiles`.
-5. **`fix_contractor_persistence_and_profiles.sql`**:
-   - Adds `banner_url`, `portfolio_images`, `city`, `aadhar_number` to `contractor_profiles`.
-   - Enhances RLS policies to allow smooth onboarding and avatar syncing.
-6. **`fix_rls_security.sql` & `fix_job_interests_rls.sql`**:
-   - Secures contractor lead submissions and prevents unauthorized profile overwrites.
-7. **`fix_supplier_visibility.sql` & `fix_visibility.sql`**:
-   - Ensures verified suppliers and active listings appear correctly in public search queries.
-8. **`clean_launch_data.sql` (Optional)**:
-   - Purges test seed data before entering production.
+- **Source of truth:** `supabase/migrations/`. A new environment runs `npx supabase start` / `supabase db push`,
+  which applies `20261202000000_baseline.sql` and every later migration.
+- **Every schema change is a new timestamped file** in that folder. Never paste SQL into the dashboard.
+- Regenerate types after a change: `npx supabase gen types typescript --local --schema public > src/integrations/supabase/types.ts` (CI fails if they drift).
+- Upgrading the existing production database once: `supabase/deploy/2026-12-security-hardening/README.md`.
+- `supabase/archive/` holds the old migrations and root SQL scripts **for history only. Do not run them.**
+  Several of them re-open critical holes (for example `fix_rls_security.sql` and
+  `fix_contractor_persistence_and_profiles.sql` grant anonymous write access).
+- `supabase/manual/` holds hand-run scripts (dangerous purge, emergency rollbacks).
