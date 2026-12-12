@@ -1,1 +1,169 @@
+# Local development / CI configuration for the Supabase CLI.
+# This file configures the LOCAL stack only (`npx supabase start`). The hosted project is configured in
+# the dashboard: see docs/hardening/MANUAL_STEPS.md. Never put secrets here; use env(...) substitution.
+#
+# Ports: Windows reserves 54271-54370 (Hyper-V), so the CLI defaults (5432x) cannot bind there.
+# All local ports live in 55320-55329 instead.
 project_id = "exxhpzetfluoacelslig"
+
+[api]
+enabled = true
+port = 55321
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+# Hard cap on rows per request (protects egress on the free plan). Lists must paginate.
+max_rows = 500
+
+[db]
+port = 55322
+shadow_port = 55320
+health_timeout = "3m"
+major_version = 17
+
+[db.pooler]
+enabled = false
+port = 55329
+
+[db.migrations]
+enabled = true
+
+[db.seed]
+enabled = false
+
+[realtime]
+enabled = true
+
+[studio]
+enabled = true
+port = 55323
+api_url = "http://127.0.0.1"
+
+# Local mail catcher: every auth email (OTP, reset, confirmation) appears at http://127.0.0.1:55324
+[local_smtp]
+enabled = true
+port = 55324
+
+[storage]
+enabled = true
+file_size_limit = "10MiB"
+
+[auth]
+enabled = true
+site_url = "http://localhost:8080"
+additional_redirect_urls = [
+  "http://localhost:8080/auth/callback",
+  "http://localhost:8080/auth/confirm",
+  "http://127.0.0.1:8080/auth/callback",
+  "https://localhost/auth/callback",
+  "in.screww.app://auth/callback",
+]
+jwt_expiry = 3600
+enable_refresh_token_rotation = true
+refresh_token_reuse_interval = 10
+enable_signup = true
+enable_anonymous_sign_ins = false
+enable_manual_linking = false
+minimum_password_length = 8
+password_requirements = "letters_digits"
+
+[auth.rate_limit]
+email_sent = 30
+sms_sent = 0
+anonymous_users = 0
+token_refresh = 150
+sign_in_sign_ups = 30
+token_verifications = 30
+web3 = 0
+
+# Cloudflare Turnstile. Disabled locally so the automated tests can sign up users;
+# enable it in the hosted dashboard (Auth -> Attack Protection). To try it locally:
+#   enabled = true, secret = "env(SUPABASE_AUTH_CAPTCHA_SECRET)"
+[auth.captcha]
+enabled = false
+provider = "turnstile"
+secret = "env(SUPABASE_AUTH_CAPTCHA_SECRET)"
+
+[auth.email]
+enable_signup = true
+# Legacy phone accounts use undeliverable <phone>@screww.in addresses. With double confirmation
+# they could never move to a real email, so only the NEW address must confirm (by 6-digit code).
+double_confirm_changes = false
+enable_confirmations = true
+secure_password_change = false
+max_frequency = "60s"
+otp_length = 6
+otp_expiry = 600
+
+[auth.email.template.confirmation]
+subject = "Your Screww verification code"
+content_path = "./supabase/templates/confirmation.html"
+
+[auth.email.template.magic_link]
+subject = "Your Screww sign-in code"
+content_path = "./supabase/templates/magic_link.html"
+
+[auth.email.template.recovery]
+subject = "Reset your Screww password"
+content_path = "./supabase/templates/recovery.html"
+
+[auth.email.template.email_change]
+subject = "Confirm your new Screww email"
+content_path = "./supabase/templates/email_change.html"
+
+[auth.email.notification.password_changed]
+enabled = true
+subject = "Your Screww password was changed"
+content_path = "./supabase/templates/password_changed_notification.html"
+
+[auth.sms]
+enable_signup = false
+# Must stay true even though phone sign-up is off: with SMS auto-confirm on, Supabase answers
+# "User already registered" to a sign-up for an existing EMAIL, which reveals who has an account.
+enable_confirmations = true
+template = "Your code is {{ .Code }}"
+max_frequency = "60s"
+
+[auth.mfa]
+max_enrolled_factors = 10
+
+[auth.mfa.totp]
+enroll_enabled = false
+verify_enabled = false
+
+[auth.mfa.phone]
+enroll_enabled = false
+verify_enabled = false
+
+# Google sign-in. Locally it stays off unless you export the two env vars below.
+[auth.external.google]
+enabled = false
+client_id = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID)"
+secret = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET)"
+redirect_uri = ""
+skip_nonce_check = true
+
+[edge_runtime]
+enabled = true
+policy = "per_worker"
+inspector_port = 8083
+deno_version = 2
+
+# Local/CI only: lets phone-login run without a Turnstile secret. Never set this in the hosted project.
+[edge_runtime.secrets]
+ALLOW_NO_CAPTCHA = "true"
+
+[analytics]
+enabled = false
+port = 55327
+backend = "postgres"
+
+[functions.phone-login]
+verify_jwt = false
+
+[functions.health]
+verify_jwt = false
+
+# Called only by the notify_push database trigger; authenticated with the x-push-secret header.
+[functions.send-push]
+verify_jwt = false
+
