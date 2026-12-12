@@ -68,6 +68,8 @@ jobs:
           VITE_SUPABASE_URL: https://example.supabase.co
           VITE_SUPABASE_PUBLISHABLE_KEY: ci-placeholder
       - run: npx cap sync android
+      # Commits made on Windows can drop the executable bit (exit code 126).
+      - run: chmod +x android/gradlew
       - name: assembleDebug
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon
