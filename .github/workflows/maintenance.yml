@@ -41,7 +41,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: supabase/setup-cli@v1
+      - uses: supabase/setup-cli@v3
         with:
           version: latest
       - name: Dump roles, schema and data (Supabase CLI, pg_dump in Docker)
@@ -64,7 +64,7 @@ jobs:
               --symmetric --cipher-algo AES256 -o "screww-db-$stamp.tar.gz.gpg" "screww-db-$stamp.tar.gz"
           rm -rf backup "screww-db-$stamp.tar.gz"
           echo "FILE=screww-db-$stamp.tar.gz.gpg" >> "$GITHUB_ENV"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.FILE }}
           path: ${{ env.FILE }}
@@ -75,8 +75,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
