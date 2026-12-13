@@ -112,7 +112,7 @@ npx supabase functions delete send-email-otp
 ```
 
 ### A10. Database and frontend (same maintenance window)
-The migration drops the SMS/OTP functions that the old Netlify functions call, so old builds lose SMS login the moment it runs. If the December deploy (`supabase/deploy/2026-12-security-hardening/README.md`) has **not** been applied yet, apply it first, including its `migration repair` step.
+The migration drops the SMS/OTP functions that the old Netlify functions call, so old builds lose SMS login the moment it runs. Production has **not** had the December deploy yet (its migration history is empty). First do section 1 of `supabase/deploy/2026-12-free-hardening/README.md`: the emergency file, the six December files, `01_bridge_to_baseline.sql`, then `migration repair` of `20261202000000` only.
 ```bash
 npx supabase db push --dry-run         # review the list: only migrations newer than 20261202000000
 npx supabase db push

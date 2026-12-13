@@ -9,11 +9,25 @@ Nothing here was run against production by the developer; you run it.
 contractor's project history through a view (`docs/hardening/03-rls.md`). Safe with the current frontend.
 Paste into SQL Editor, run, and check that the last query shows `false | false`.
 
-## 1. Prerequisite: the earlier December deploy
+## 1. Prerequisite: bring production level with the baseline
 
-If `supabase/deploy/2026-12-security-hardening/README.md` has not been applied (including its
-`migration repair` step that marks `20261202000000_baseline` as applied), do that first. `db push` below assumes
-the remote migration history ends at `20261203000000`.
+Checked on 13 December 2026 against a schema dump of production: the remote migration history is **empty**
+(production was built in the SQL editor) and none of the December hardening is applied. The sequence below
+was rehearsed on a local copy of that schema: every step succeeded, all security tests passed on the
+result, and the result matches a fresh build from `supabase/migrations/` except for two harmless extras
+(`supplier_materials.category`, and the `rls_auto_enable()` event-trigger function).
+
+In the SQL Editor, paste each file and run it, in this order. If a file stops with an error, stop there.
+1. `00_emergency_experiences_view.sql` (this folder), if it has not been run yet.
+2. The six files in `supabase/deploy/2026-12-security-hardening/`, in filename order. Skip that README's
+   step 7 (turning off sign-ups): sign-up now goes through Supabase Auth.
+3. `01_bridge_to_baseline.sql` (this folder): adds the one column production never got
+   (`job_posts.visibility`). Without it `db push` stops half-way, at `integrity_and_maintenance`.
+4. Record the baseline as applied (it changes only the migration history, no tables):
+   ```bash
+   npx supabase migration repair --status applied 20261202000000
+   ```
+   Do not mark anything else. The older migrations are in `supabase/archive/` and are not pushed.
 
 ## 2. One maintenance window: database, Edge Functions and frontend together
 
@@ -23,8 +37,9 @@ the remote migration history ends at `20261203000000`.
 4. Migrations:
    ```bash
    npx supabase link --project-ref fulsknlolavjzutgafpr
-   npx supabase db push --dry-run   # must list these seven (plus 20261203000000_admins_update_notifications
-   #                                   if that one was never applied; anything older means step 1 is missing):
+   npx supabase db push --dry-run   # must list exactly these eight; 20261202000000_baseline in the list
+   #                                   means step 1.4 is missing:
+   #   20261203000000_admins_update_notifications
    #   20261210100000_free_auth
    #   20261210200000_rls_tightening
    #   20261210300000_storage_limits
