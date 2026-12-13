@@ -3,6 +3,9 @@
 [build]
   publish = "dist"
   command = "npm run build"
+  # Skip deploy previews of Dependabot pull requests (CI still tests them). Exit 0 = skip the build.
+  # Production and branch deploys always build: the first test fails outside deploy previews.
+  ignore = "[ \"$CONTEXT\" = \"deploy-preview\" ] && git log -1 --format=%an | grep -qi dependabot"
 
 [build.environment]
   # Same as CI (.github/workflows/ci.yml).

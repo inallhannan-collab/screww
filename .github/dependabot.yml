@@ -1,5 +1,11 @@
 # Free dependency updates. Minor and patch bumps are grouped into one weekly PR per ecosystem;
 # major versions come as separate PRs so they can be tested on their own.
+#
+# Capacitor and the Android build tools are excluded from major updates: all @capacitor/* packages
+# must move to a new major together, with changes to the native project (npx cap migrate), and
+# Gradle / the Android Gradle Plugin majors must match what that Capacitor version supports.
+# A single-package bump such as @capacitor/status-bar 9 next to @capacitor/core 8 cannot install
+# (npm ERESOLVE). Do those upgrades by hand, on a branch.
 version: 2
 updates:
   - package-ecosystem: npm
@@ -8,7 +14,14 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    ignore:
+      - dependency-name: "@capacitor/*"
+        update-types: ["version-update:semver-major"]
     groups:
+      # Listed first: a dependency joins the first group it matches.
+      capacitor:
+        patterns: ["@capacitor/*"]
+        update-types: [minor, patch]
       minor-and-patch:
         update-types: [minor, patch]
 
@@ -17,6 +30,9 @@ updates:
     schedule:
       interval: monthly
     open-pull-requests-limit: 3
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       android:
         update-types: [minor, patch]
