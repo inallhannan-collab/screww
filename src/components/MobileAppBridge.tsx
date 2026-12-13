@@ -133,7 +133,7 @@ export const MobileAppBridge: React.FC = () => {
     };
   }, []);
 
-  // 2b. Deep links: Google sign-in return, email links (App Links), shared profiles and posts
+  // 2b. Deep links (App Links): shared profiles, posts and projects
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
   useEffect(() => registerDeepLinks((path, opts) => navigateRef.current(path, opts)), []);

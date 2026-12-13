@@ -1,8 +1,8 @@
 /**
  * Cloudflare Turnstile (free CAPTCHA). Supabase Auth verifies the token server-side when captcha
- * protection is enabled in the dashboard (Auth -> Attack Protection), and the phone-login Edge
- * Function verifies it itself. Without VITE_TURNSTILE_SITE_KEY (local dev) nothing is rendered and
- * calls go out without a token.
+ * protection is enabled in the dashboard (Auth -> Attack Protection). It is what stops bots from
+ * using the sign-up and forgot-password screens to send SMS. Without VITE_TURNSTILE_SITE_KEY (local
+ * dev) nothing is rendered and calls go out without a token.
  *
  * Tokens are single use: call reset() after every request that consumed one.
  */

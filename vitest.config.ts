@@ -14,7 +14,6 @@ export default defineConfig({
     env: {
       VITE_SUPABASE_URL: "https://unit-test.supabase.invalid",
       VITE_SUPABASE_PUBLISHABLE_KEY: "unit-test-placeholder",
-      VITE_SITE_URL: "https://screww.in",
       VITE_TURNSTILE_SITE_KEY: "",
     },
   },

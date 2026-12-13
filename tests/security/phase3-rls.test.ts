@@ -29,7 +29,7 @@ describe.skipIf(!enabled)("phase 3 — data exposure & RLS", () => {
 
     it("a user can read their own profile", async () => {
       const { data } = await alice.client.from("profiles").select("id, email, phone").eq("id", alice.id).single();
-      expect(data?.email).toBe(alice.email);
+      expect(data?.phone).toBe(alice.phone);
     });
 
     it("public_profiles exposes names/avatars only", async () => {

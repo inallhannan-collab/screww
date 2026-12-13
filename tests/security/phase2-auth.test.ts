@@ -1,56 +1,84 @@
 /**
- * Phase 2: free authentication on Supabase Auth (no SMS, no custom OTP tables).
- * Runs against the LOCAL Supabase stack: GoTrue sends real emails to Mailpit and the
- * `phone-login` Edge Function is served by the local edge runtime.
+ * Phase 2: mobile number authentication on Supabase Auth's phone provider.
+ * Runs against the LOCAL Supabase stack (supabase/config.toml):
+ *   - reserved test numbers +91 90000 00001…09 always get the code 123456 and never reach the hook,
+ *   - any other number goes through the Send SMS hook (Edge Function `send-sms`), which has no
+ *     Fast2SMS key locally and therefore refuses to send.
  *
  *   bash scripts/test-security-local.sh tests/security/phase2-auth.test.ts
  */
 import { describe, it, expect, beforeAll } from "vitest";
-import { randomUUID } from "node:crypto";
-import { anon, service, createUser, enabled, testPhone, ANON } from "./helpers";
+import { createHmac, randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { anon, service, createUser, enabled, testPhone } from "./helpers";
 
 const FUNCTIONS = process.env.SUPABASE_TEST_FUNCTIONS_URL || "";
-const MAILPIT = (process.env.SUPABASE_TEST_MAILPIT_URL || "").replace(/\/+$/, "");
-const ready = enabled && Boolean(FUNCTIONS && MAILPIT);
+const ready = enabled && Boolean(FUNCTIONS);
 
-const uniqueEmail = (tag: string) => `${tag}-${randomUUID().slice(0, 8)}@example.com`;
+const CONFIG = readFileSync(resolve(__dirname, "../../supabase/config.toml"), "utf8");
+const PROJECT_ID = /^project_id = "([^"]+)"/m.exec(CONFIG)?.[1] ?? "";
+/** Local-only hook secret from config.toml (the hosted project has its own). */
+const HOOK_SECRET = /^secrets = "(v1,whsec_[^"]+)"/m.exec(CONFIG)?.[1] ?? "";
+
+const TEST_CODE = "123456";
 const strongPassword = () => `Pw-${randomUUID().slice(0, 10)}9`;
 
-/** Waits for the newest email to `to` and returns the 6-digit code in it. */
-async function codeFor(to: string, after = 0): Promise<string> {
-  for (let i = 0; i < 40; i += 1) {
-    const res = await fetch(`${MAILPIT}/api/v1/search?query=${encodeURIComponent(`to:"${to}"`)}`);
-    const body = (await res.json()) as { messages?: Array<{ ID: string; Created: string }> };
-    const latest = (body.messages || [])
-      .filter((m) => Date.parse(m.Created) >= after)
-      .sort((a, b) => Date.parse(b.Created) - Date.parse(a.Created))[0];
-    if (latest) {
-      const msg = (await (await fetch(`${MAILPIT}/api/v1/message/${latest.ID}`)).json()) as { HTML?: string; Text?: string };
-      const html = msg.HTML || msg.Text || "";
-      const m = html.match(/>\s*(\d{6})\s*</) || html.match(/\b(\d{6})\b/);
-      if (m) return m[1];
-    }
-    await new Promise((r) => setTimeout(r, 250));
+/** Reserved test number n (1-9), with any account that holds it removed first. */
+async function freshTestNumber(n: number): Promise<string> {
+  const stored = `9190000000${String(n).padStart(2, "0")}`; // 919000000001 … 919000000009
+  await deleteUsersWithPhone(stored);
+  return `+${stored}`;
+}
+
+async function deleteUsersWithPhone(stored: string) {
+  const { data, error } = await service().auth.admin.listUsers({ perPage: 1000 });
+  if (error) throw error;
+  for (const u of data.users.filter((x) => x.phone === stored)) {
+    await service().auth.admin.deleteUser(u.id);
   }
-  throw new Error(`no email with a code for ${to}`);
 }
 
-async function phoneLogin(body: Record<string, unknown>, headers: Record<string, string> = {}) {
-  const res = await fetch(`${FUNCTIONS}/phone-login`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", apikey: ANON, Authorization: `Bearer ${ANON}`, ...headers },
-    body: JSON.stringify({ captcha_token: null, ...body }),
+/** Creates a verified phone account directly (as an earlier sign-up would have). */
+async function phoneAccount(e164: string, password: string) {
+  const { data, error } = await service().auth.admin.createUser({
+    phone: e164.replace(/^\+/, ""),
+    password,
+    phone_confirm: true,
+    user_metadata: { full_name: "Phone Test" },
   });
-  return { status: res.status, json: (await res.json().catch(() => ({}))) as Record<string, unknown> };
+  if (error || !data.user) throw error || new Error("createUser failed");
+  return data.user.id;
 }
 
-describe.skipIf(!ready)("phase 2 — free auth (Supabase Auth + phone-login)", () => {
-  beforeAll(async () => {
-    // Earlier runs within 15 minutes would otherwise trip the sign-in limits.
-    await service().from("auth_rate_events").delete().like("bucket", "login:%");
+/** Calls the send-sms hook the way Supabase Auth does (Standard Webhooks signature). */
+async function callHook(body: unknown, { sign = true, method = "POST" } = {}) {
+  const payload = JSON.stringify(body);
+  const id = `msg_${randomUUID()}`;
+  const ts = Math.floor(Date.now() / 1000).toString();
+  const key = Buffer.from(HOOK_SECRET.replace(/^v1,whsec_/, ""), "base64");
+  const sig = createHmac("sha256", key).update(`${id}.${ts}.${payload}`).digest("base64");
+  const res = await fetch(`${FUNCTIONS}/send-sms`, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      "webhook-id": id,
+      "webhook-timestamp": ts,
+      "webhook-signature": sign ? `v1,${sig}` : "v1,bm90LWEtc2lnbmF0dXJl",
+    },
+    body: method === "POST" ? payload : undefined,
+  });
+  return { status: res.status, json: (await res.json().catch(() => ({}))) as { error?: { http_code?: number; message?: string } } };
+}
+
+describe.skipIf(!ready)("phase 2 — mobile number auth (Supabase phone provider + send-sms hook)", () => {
+  beforeAll(() => {
+    expect(PROJECT_ID).not.toBe("");
+    expect(HOOK_SECRET).not.toBe("");
   });
 
-  describe("old SMS/OTP surface is gone", () => {
+  describe("old OTP and lookup surface is gone", () => {
     it.each([
       ["auth_otp_create", { _phone: "9876543210", _purpose: "login", _code_hash: "x" }],
       ["auth_otp_consume", { _phone: "9876543210", _purpose: "login", _code_hash: "x" }],
@@ -58,17 +86,17 @@ describe.skipIf(!ready)("phase 2 — free auth (Supabase Auth + phone-login)", (
       ["record_otp_verification", { _phone: "9876543210" }],
       ["reset_user_password_by_identifier", { _identifier: "9876543210", _new_password: "x" }],
       ["purge_test_launch_data", {}],
+      ["auth_find_accounts_by_phone", { _phone: "9876543210" }],
     ])("%s cannot be called", async (fn, args) => {
       const { error } = await anon().rpc(fn as never, args as never);
       expect(error).not.toBeNull();
     });
 
-    it("phone -> account lookup and the rate limiter are server-only", async () => {
+    it("the SMS rate limiter is server-only", async () => {
       const user = await createUser();
       for (const client of [anon(), user.client]) {
-        expect((await client.rpc("auth_find_accounts_by_phone" as never, { _phone: user.phone } as never)).error).not.toBeNull();
         expect(
-          (await client.rpc("auth_rate_limit_hit" as never, { _bucket: "x", _window_seconds: 60, _max: 1 } as never)).error,
+          (await client.rpc("auth_rate_limit_hit" as never, { _bucket: "sms:all", _window_seconds: 60, _max: 1 } as never)).error,
         ).not.toBeNull();
         expect((await client.from("auth_rate_events" as never).select("*")).error).not.toBeNull();
       }
@@ -76,52 +104,48 @@ describe.skipIf(!ready)("phase 2 — free auth (Supabase Auth + phone-login)", (
 
     it("users cannot add a verified phone for themselves", async () => {
       const user = await createUser();
-      const { error } = await user.client
-        .from("verified_phones")
-        .insert({ user_id: user.id, phone: testPhone(), kind: "primary" });
+      const { error } = await user.client.from("verified_phones").insert({ user_id: user.id, phone: testPhone(), kind: "primary" });
       expect(error).not.toBeNull();
     });
   });
 
-  describe("email sign-up", () => {
-    it("never grants admin from sign-up metadata, and needs the emailed code", async () => {
-      const email = uniqueEmail("signup");
+  describe("sign-up", () => {
+    it("needs the SMS code, and never grants admin from sign-up metadata", async () => {
+      const phone = await freshTestNumber(1);
       const password = strongPassword();
-      const started = Date.now() - 1000;
       const client = anon();
       const { data, error } = await client.auth.signUp({
-        email,
+        phone,
         password,
         options: { data: { full_name: "Mallory", role: "admin", avatar_url: "http://evil.example/x.png" } },
       });
       expect(error).toBeNull();
-      expect(data.session).toBeNull(); // confirmation required
+      expect(data.session).toBeNull(); // the number must be verified first
 
-      // Not confirmed yet: password sign-in is refused.
-      const early = await anon().auth.signInWithPassword({ email, password });
-      expect(early.error).not.toBeNull();
+      // Not verified yet: password sign-in is refused.
+      const early = await anon().auth.signInWithPassword({ phone, password });
+      expect(early.error?.code).toBe("phone_not_confirmed");
 
-      const code = await codeFor(email, started);
-      const verified = await client.auth.verifyOtp({ email, token: code, type: "signup" });
+      expect((await client.auth.verifyOtp({ phone, token: "000000", type: "sms" })).error).not.toBeNull();
+      const verified = await client.auth.verifyOtp({ phone, token: TEST_CODE, type: "sms" });
       expect(verified.error).toBeNull();
       expect(verified.data.session).not.toBeNull();
 
       const uid = verified.data.user!.id;
       const { data: roles } = await service().from("user_roles").select("role").eq("user_id", uid);
       expect((roles || []).map((r) => r.role)).toEqual(["homeowner"]);
-      const { data: profile } = await service().from("profiles").select("email, full_name, avatar_url").eq("id", uid).single();
-      expect(profile?.email).toBe(email);
+      const { data: profile } = await service().from("profiles").select("phone, full_name, avatar_url").eq("id", uid).single();
+      expect(profile?.phone).toBe(phone.slice(-10));
+      expect(profile?.full_name).toBe("Mallory");
       expect(profile?.avatar_url || "").toBe(""); // http:// avatars are dropped
       expect((await client.rpc("is_admin" as never)).data).toBe(false);
     });
 
     it("creates a contractor profile for professional sign-ups", async () => {
-      const email = uniqueEmail("pro");
-      const { data } = await anon().auth.signUp({
-        email,
-        password: strongPassword(),
-        options: { data: { full_name: "Ravi Builders", role: "contractor" } },
-      });
+      const phone = await freshTestNumber(2);
+      const client = anon();
+      await client.auth.signUp({ phone, password: strongPassword(), options: { data: { full_name: "Ravi Builders", role: "contractor" } } });
+      const { data } = await client.auth.verifyOtp({ phone, token: TEST_CODE, type: "sms" });
       const uid = data.user!.id;
       const { data: roles } = await service().from("user_roles").select("role").eq("user_id", uid);
       expect((roles || []).map((r) => r.role)).toEqual(["contractor"]);
@@ -129,144 +153,129 @@ describe.skipIf(!ready)("phase 2 — free auth (Supabase Auth + phone-login)", (
       expect(cp?.length).toBe(1);
     });
 
-    it("does not reveal whether an email is already registered", async () => {
-      const email = uniqueEmail("dupe");
-      await service().auth.admin.createUser({ email, password: strongPassword(), email_confirm: true });
-      const { data, error } = await anon().auth.signUp({ email, password: strongPassword() });
+    it("does not reveal or take over a registered number", async () => {
+      const phone = await freshTestNumber(4);
+      const password = strongPassword();
+      await phoneAccount(phone, password);
+      const { data, error } = await anon().auth.signUp({ phone, password: strongPassword() });
       expect(error).toBeNull();
       expect(data.session).toBeNull();
-    });
-  });
-
-  describe("email codes", () => {
-    it("signs an existing user in with a 6-digit code", async () => {
-      const email = uniqueEmail("otp");
-      await service().auth.admin.createUser({ email, password: strongPassword(), email_confirm: true });
-      const started = Date.now() - 1000;
-      const client = anon();
-      expect((await client.auth.signInWithOtp({ email, options: { shouldCreateUser: false } })).error).toBeNull();
-      const code = await codeFor(email, started);
-
-      const wrong = await anon().auth.verifyOtp({ email, token: code === "000000" ? "111111" : "000000", type: "email" });
-      expect(wrong.error).not.toBeNull();
-
-      const ok = await client.auth.verifyOtp({ email, token: code, type: "email" });
-      expect(ok.error).toBeNull();
-      expect(ok.data.session).not.toBeNull();
-
-      // Codes are single-use.
-      const again = await anon().auth.verifyOtp({ email, token: code, type: "email" });
-      expect(again.error).not.toBeNull();
-    });
-
-    it("never creates an account from a sign-in code request", async () => {
-      const email = uniqueEmail("ghost");
-      const { error } = await anon().auth.signInWithOtp({ email, options: { shouldCreateUser: false } });
-      expect(error).not.toBeNull();
-      const { data } = await service().from("profiles").select("id").eq("email", email);
-      expect(data?.length ?? 0).toBe(0);
-    });
-
-    it("resets a password with the emailed code", async () => {
-      const email = uniqueEmail("reset");
-      const oldPassword = strongPassword();
-      await service().auth.admin.createUser({ email, password: oldPassword, email_confirm: true });
-      const started = Date.now() - 1000;
-      const client = anon();
-      expect((await client.auth.resetPasswordForEmail(email)).error).toBeNull();
-      const code = await codeFor(email, started);
-      expect((await client.auth.verifyOtp({ email, token: code, type: "recovery" })).error).toBeNull();
-
-      const newPassword = strongPassword();
-      expect((await client.auth.updateUser({ password: newPassword })).error).toBeNull();
-      expect((await anon().auth.signInWithPassword({ email, password: oldPassword })).error).not.toBeNull();
-      expect((await anon().auth.signInWithPassword({ email, password: newPassword })).error).toBeNull();
+      // The owner's password still works.
+      expect((await anon().auth.signInWithPassword({ phone, password })).error).toBeNull();
     });
 
     it("rejects weak passwords", async () => {
-      const { error } = await anon().auth.signUp({ email: uniqueEmail("weak"), password: "abcdefgh" });
+      const phone = await freshTestNumber(5);
+      const { error } = await anon().auth.signUp({ phone, password: "abcdefgh" });
       expect(error).not.toBeNull();
     });
   });
 
-  describe("legacy phone-only accounts", () => {
-    it("move to a real email after confirming a code sent to the new address", async () => {
-      const user = await createUser(); // <phone>@screww.in, like the old SMS sign-up
-      const newEmail = uniqueEmail("moved");
-      const started = Date.now() - 1000;
-      expect((await user.client.auth.updateUser({ email: newEmail })).error).toBeNull();
-      const code = await codeFor(newEmail, started);
-      expect((await user.client.auth.verifyOtp({ email: newEmail, token: code, type: "email_change" })).error).toBeNull();
+  describe("mobile + password sign-in", () => {
+    it("signs in and gives one answer for a wrong password and an unknown number", async () => {
+      const phone = await freshTestNumber(3);
+      const unknown = await freshTestNumber(6);
+      const password = strongPassword();
+      const uid = await phoneAccount(phone, password);
 
-      const { data: refreshed } = await user.client.auth.refreshSession();
-      expect(refreshed.user?.email).toBe(newEmail);
-      const { data: profile } = await service().from("profiles").select("email").eq("id", user.id).single();
-      expect(profile?.email).toBe(newEmail); // trigger keeps profiles.email in step
+      const ok = await anon().auth.signInWithPassword({ phone, password });
+      expect(ok.error).toBeNull();
+      expect(ok.data.user?.id).toBe(uid);
 
-      // The old phone keeps working with the same password.
-      const res = await phoneLogin({ phone: user.phone, password: user.password });
-      expect(res.status).toBe(200);
-    });
-  });
-
-  describe("phone + password (Edge Function)", () => {
-    it("signs in a phone that was verified in the past and returns a working session", async () => {
-      const user = await createUser();
-      const res = await phoneLogin({ phone: `+91 ${user.phone}`, password: user.password });
-      expect(res.status).toBe(200);
-      expect(typeof res.json.access_token).toBe("string");
-      expect(typeof res.json.refresh_token).toBe("string");
-      expect(Object.keys(res.json).sort()).toEqual(["access_token", "refresh_token"]); // no email or user data leaks
-
-      const client = anon();
-      await client.auth.setSession({ access_token: res.json.access_token as string, refresh_token: res.json.refresh_token as string });
-      const { data } = await client.auth.getUser();
-      expect(data.user?.id).toBe(user.id);
-    });
-
-    it("gives the same answer for a wrong password and an unknown number", async () => {
-      const user = await createUser();
-      const wrong = await phoneLogin({ phone: user.phone, password: "not-the-password-1" });
-      const unknown = await phoneLogin({ phone: testPhone(), password: "not-the-password-1" });
-      expect(wrong.status).toBe(401);
-      expect(unknown.status).toBe(401);
-      expect(wrong.json).toEqual(unknown.json);
+      const wrong = await anon().auth.signInWithPassword({ phone, password: "not-the-password-1" });
+      const none = await anon().auth.signInWithPassword({ phone: unknown, password: "not-the-password-1" });
+      expect(wrong.error?.code).toBe("invalid_credentials");
+      expect(none.error?.code).toBe("invalid_credentials");
+      expect(wrong.error?.message).toBe(none.error?.message);
     });
 
     it("does not let a phone typed into a profile become a login", async () => {
-      const email = uniqueEmail("victim");
+      const email = `victim-${randomUUID().slice(0, 8)}@example.com`;
       const password = strongPassword();
       const phone = testPhone();
-      const { data } = await service().auth.admin.createUser({
-        email,
-        password,
-        email_confirm: true,
-        user_metadata: { phone },
-      });
+      const { data } = await service().auth.admin.createUser({ email, password, email_confirm: true, user_metadata: { phone } });
       await service().from("profiles").update({ phone }).eq("id", data.user!.id);
-      const res = await phoneLogin({ phone, password });
+      const res = await anon().auth.signInWithPassword({ phone: `+91${phone}`, password });
+      expect(res.error).not.toBeNull();
+    });
+  });
+
+  describe("forgot password", () => {
+    it("resets the password with an SMS code", async () => {
+      const phone = await freshTestNumber(3);
+      const oldPassword = strongPassword();
+      await phoneAccount(phone, oldPassword);
+
+      const client = anon();
+      expect((await client.auth.signInWithOtp({ phone, options: { shouldCreateUser: false } })).error).toBeNull();
+      // A second request inside 60 seconds is refused (Supabase's per-number limit).
+      const again = await anon().auth.signInWithOtp({ phone, options: { shouldCreateUser: false } });
+      expect(again.error?.code).toBe("over_sms_send_rate_limit");
+
+      expect((await client.auth.verifyOtp({ phone, token: TEST_CODE, type: "sms" })).error).toBeNull();
+      const newPassword = strongPassword();
+      expect((await client.auth.updateUser({ password: newPassword })).error).toBeNull();
+      expect((await anon().auth.signInWithPassword({ phone, password: oldPassword })).error).not.toBeNull();
+      expect((await anon().auth.signInWithPassword({ phone, password: newPassword })).error).toBeNull();
+    });
+
+    it("never creates an account from a code request", async () => {
+      const phone = await freshTestNumber(6);
+      const { error } = await anon().auth.signInWithOtp({ phone, options: { shouldCreateUser: false } });
+      expect(error).not.toBeNull(); // the app shows "if an account exists…" either way
+      const { data } = await service().auth.admin.listUsers({ perPage: 1000 });
+      expect(data.users.some((u) => u.phone === phone.slice(1))).toBe(false);
+    });
+  });
+
+  describe("legacy accounts (old <phone>@screww.in sign-up)", () => {
+    it("get their verified number as the sign-in phone, keeping their password", async () => {
+      // Exactly what the old SMS sign-up stored: an undeliverable email plus a verified_phones row.
+      const user = { phone: testPhone(), password: strongPassword() };
+      const { data: created, error: createErr } = await service().auth.admin.createUser({
+        email: `${user.phone}@screww.in`,
+        password: user.password,
+        email_confirm: true,
+        user_metadata: { full_name: "Legacy User", phone: user.phone },
+      });
+      expect(createErr).toBeNull();
+      const legacyId = created.user!.id;
+      expect((await service().from("verified_phones").upsert({ user_id: legacyId, phone: user.phone, kind: "primary" })).error).toBeNull();
+      // Re-apply the (idempotent) phone_auth migration, as `db push` does in production.
+      const sql = readFileSync(resolve(__dirname, "../../supabase/migrations/20261214000000_phone_auth.sql"), "utf8");
+      execFileSync(
+        "docker",
+        ["exec", "-i", `supabase_db_${PROJECT_ID}`, "psql", "-U", "postgres", "-d", "postgres", "-q", "-v", "ON_ERROR_STOP=1"],
+        { input: sql, stdio: ["pipe", "ignore", "pipe"] },
+      );
+
+      const res = await anon().auth.signInWithPassword({ phone: `+91${user.phone}`, password: user.password });
+      expect(res.error).toBeNull();
+      expect(res.data.user?.id).toBe(legacyId);
+      expect(res.data.user?.phone).toBe(`91${user.phone}`);
+    });
+  });
+
+  describe("send-sms hook", () => {
+    it("refuses requests that are not signed by Supabase Auth", async () => {
+      const res = await callHook({ user: { phone: "+919876543210" }, sms: { otp: "123456" } }, { sign: false });
       expect(res.status).toBe(401);
+      expect((await callHook({}, { method: "GET" })).status).toBe(405);
     });
 
-    it("rejects malformed input and foreign web origins", async () => {
-      // Malformed input gets the same generic answer as a wrong password.
-      expect((await phoneLogin({ phone: "12345", password: "x" })).status).toBe(401);
-      expect((await phoneLogin({ phone: "9876543210" })).status).toBe(401);
-      expect((await phoneLogin({ phone: "9876543210", password: "x" }, { Origin: "https://evil.example" })).status).toBe(403);
-      const get = await fetch(`${FUNCTIONS}/phone-login`, { headers: { apikey: ANON, Authorization: `Bearer ${ANON}` } });
-      expect(get.status).toBe(405);
+    it("refuses non-Indian numbers with a message the app can show", async () => {
+      const res = await callHook({ user: { phone: "+14155550123" }, sms: { otp: "123456" } });
+      expect(res.status).toBe(200); // hook errors are reported in the body
+      expect(res.json.error?.http_code).toBe(400);
+      expect(res.json.error?.message).toMatch(/Indian mobile number/);
     });
 
-    it("rate-limits guessing on one number", async () => {
-      const user = await createUser();
-      const statuses: number[] = [];
-      for (let i = 0; i < 11; i += 1) {
-        statuses.push((await phoneLogin({ phone: user.phone, password: `guess-${i}-abc1` })).status);
-      }
-      expect(statuses.slice(0, 10).every((s) => s === 401)).toBe(true);
-      expect(statuses[10]).toBe(429);
-      // Even the right password is refused while the number is locked.
-      expect((await phoneLogin({ phone: user.phone, password: user.password })).status).toBe(429);
+    it("sends nothing without a Fast2SMS key, and sign-up then leaves no account behind", async () => {
+      const phone = `+91${testPhone()}`;
+      const { error } = await anon().auth.signUp({ phone, password: strongPassword() });
+      expect(error?.message).toBe("SMS sending is not configured.");
+      const { data } = await service().auth.admin.listUsers({ perPage: 1000 });
+      expect(data.users.some((u) => u.phone === phone.slice(1))).toBe(false);
     });
   });
 });

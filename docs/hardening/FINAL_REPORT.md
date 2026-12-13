@@ -1,5 +1,7 @@
 # SCREWW free-tier hardening: final report (December 2026)
 
+> **Update, 14 December 2026: sign-in is by mobile number again.** You chose SMS through Fast2SMS for the prototype, paid per SMS from the Fast2SMS wallet. Email codes, Google and the `phone-login` function are removed. Sign-up, sign-in and forgot password now use Supabase's phone provider with a Send SMS hook. See `02-auth.md` (design) and `PHONE_AUTH.md` (go-live steps). The sign-in parts of this report below describe the email period.
+
 All work is on branch `hardening`, **uncommitted** in the working tree, as asked. No SQL was run against
 production, no history was rewritten, and nothing was pushed.
 

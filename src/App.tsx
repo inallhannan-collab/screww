@@ -56,8 +56,6 @@ const CommentedPosts = lazy(() => import("./pages/CommentedPosts.tsx"));
 const SavedPosts = lazy(() => import("./pages/SavedPosts.tsx"));
 const Notifications = lazy(() => import("./pages/Notifications.tsx"));
 const NotFound = lazy(() => import("./pages/NotFound.tsx"));
-const AuthCallback = lazy(() => import("./pages/AuthCallback.tsx"));
-const AuthConfirm = lazy(() => import("./pages/AuthConfirm.tsx"));
 
 const PageLoadingFallback = () => (
   <div className="min-h-screen flex items-center justify-center bg-white text-slate-500 font-medium">
@@ -130,27 +128,6 @@ const RoutePreserver = () => {
       localStorage.removeItem("screww_has_skipped_onboarding");
     } catch { /* ignore */ }
   }, []);
-
-  return null;
-};
-
-/**
- * Old-style recovery links (implicit flow, #type=recovery) still land on arbitrary pages: send them to
- * the reset screen. The current links go to /auth/confirm, which verifies the token itself, and the
- * in-app reset (email code) stays inside the sign-in flow, so neither is redirected here.
- */
-const AuthRecoveryRedirector = () => {
-  const navigate = useNavigate();
-  const location = useLocation();
-
-  useEffect(() => {
-    if (location.pathname.startsWith("/auth")) return;
-    const hash = window.location.hash || "";
-    const search = window.location.search || "";
-    const isRecovery =
-      hash.includes("type=recovery") || search.includes("mode=reset-password") || search.includes("step=reset-password");
-    if (isRecovery) navigate("/auth?mode=reset-password", { replace: true });
-  }, [location.pathname, navigate]);
 
   return null;
 };
@@ -330,7 +307,6 @@ const App = () => {
             <AuthProvider>
               <SwipeNavigationProvider>
                 <PullToRefresh />
-                <AuthRecoveryRedirector />
                 <UserStateSync />
                 <NativeAppServices />
                 <OnboardingRouteGuard />
@@ -360,8 +336,9 @@ const App = () => {
                     <Route path="/how-it-works" element={<HowItWorks />} />
                     <Route path="/how-screww-works" element={<Navigate to="/how-it-works" replace />} />
                     <Route path="/auth" element={<Auth />} />
-                    <Route path="/auth/callback" element={<AuthCallback />} />
-                    <Route path="/auth/confirm" element={<AuthConfirm />} />
+                    {/* Old Google / email-link addresses: sign-in is by mobile number now. */}
+                    <Route path="/auth/callback" element={<Navigate to="/auth" replace />} />
+                    <Route path="/auth/confirm" element={<Navigate to="/auth" replace />} />
                     <Route path="/onboarding" element={<ContractorOnboarding />} />
                     <Route path="/admin" element={<AdminDashboard />} />
                     <Route path="/dashboard" element={<ContractorDashboard />} />

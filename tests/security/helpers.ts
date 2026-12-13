@@ -21,30 +21,27 @@ export function testPhone(): string {
 
 export interface TestUser {
   id: string;
+  /** 10-digit mobile number (Supabase Auth stores it as 91 + these digits). */
   phone: string;
-  email: string;
   password: string;
   client: SupabaseClient;
 }
 
-/** Creates a confirmed user through the admin API (as the signup function does) and signs in. */
+/** Creates a verified phone account (as sign-up + SMS code does) and signs in with mobile + password. */
 export async function createUser(role: "homeowner" | "contractor" = "homeowner"): Promise<TestUser> {
   const phone = testPhone();
-  const email = `${phone}@screww.in`;
   const password = `Test-${randomUUID().slice(0, 8)}A1`;
   const { data, error } = await service().auth.admin.createUser({
-    email,
+    phone: `91${phone}`,
     password,
-    email_confirm: true,
-    user_metadata: { full_name: `Test ${role} ${phone}`, phone, role },
+    phone_confirm: true,
+    user_metadata: { full_name: `Test ${role} ${phone}`, role },
   });
   if (error || !data.user) throw error || new Error("createUser failed");
-  // same as netlify/functions/auth-complete-signup
-  await service().from("verified_phones").upsert({ user_id: data.user.id, phone, kind: "primary" });
   const client = anon();
-  const { error: signInErr } = await client.auth.signInWithPassword({ email, password });
+  const { error: signInErr } = await client.auth.signInWithPassword({ phone: `+91${phone}`, password });
   if (signInErr) throw signInErr;
-  return { id: data.user.id, phone, email, password, client };
+  return { id: data.user.id, phone, password, client };
 }
 
 export async function makeAdmin(user: TestUser) {

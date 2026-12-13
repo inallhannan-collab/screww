@@ -70,64 +70,10 @@ const ContractorDashboard = () => {
   const queryClient = useQueryClient();
 
   const [showSignOutConfirm, setShowSignOutConfirm] = useState(false);
-  const [newEmailInput, setNewEmailInput] = useState("");
-  const [isAddingEmail, setIsAddingEmail] = useState(false);
-  const [isEmailOtpSent, setIsEmailOtpSent] = useState(false);
-  const [emailOtpInput, setEmailOtpInput] = useState("");
-  const [isSendingEmailOtp, setIsSendingEmailOtp] = useState(false);
-  const [isVerifyingEmailOtp, setIsVerifyingEmailOtp] = useState(false);
-
   const handleConfirmSignOut = async () => {
     setShowSignOutConfirm(false);
     await signOut();
     navigate("/");
-  };
-
-  const handleSendEmailOtp = async () => {
-    if (!newEmailInput.trim() || !newEmailInput.includes("@")) {
-      toast.error("Please enter a valid email address.");
-      return;
-    }
-    setIsSendingEmailOtp(true);
-    try {
-      const { error } = await supabase.auth.updateUser({ email: newEmailInput.trim() });
-      if (error) {
-        toast.error(error.message || "Failed to send OTP to email.");
-      } else {
-        setIsEmailOtpSent(true);
-        toast.success(`Verification link / code sent to ${newEmailInput}! Please check your inbox.`);
-      }
-    } catch (err: any) {
-      toast.error(err.message || "Could not send OTP.");
-    } finally {
-      setIsSendingEmailOtp(false);
-    }
-  };
-
-  const handleVerifyEmailOtp = async () => {
-    if (!emailOtpInput.trim()) {
-      toast.error("Please enter the verification code.");
-      return;
-    }
-    setIsVerifyingEmailOtp(true);
-    try {
-      const { error } = await supabase.auth.verifyOtp({
-        email: newEmailInput.trim(),
-        token: emailOtpInput.trim(),
-        type: "email_change",
-      });
-      if (error) {
-        toast.error(error.message || "Invalid or expired code. Please try again.");
-      } else {
-        await supabase.from("profiles").update({ email: newEmailInput.trim() }).eq("id", user?.id || "");
-        toast.success("Email verified and updated successfully!");
-        setIsAddingEmail(false);
-      }
-    } catch (err: any) {
-      toast.error(err.message || "Verification failed. Please try again.");
-    } finally {
-      setIsVerifyingEmailOtp(false);
-    }
   };
 
   const [requests, setRequests] = useState<ProjectRequest[]>([]);

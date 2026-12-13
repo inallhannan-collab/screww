@@ -33,16 +33,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- Google sign-in returns here from the system browser (PKCE code, see src/lib/nativeAuth.ts) -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="in.screww.app" android:host="auth" android:path="/callback" />
-            </intent-filter>
-
             <!--
-              Verified App Links: email buttons and shared links open in the app.
+              Verified App Links: shared profile / post / project links open in the app.
               Needs https://screww.in/.well-known/assetlinks.json with the app signing certificate
               fingerprint (docs/hardening/07-android.md). Without it Android opens the browser instead.
             -->
@@ -53,8 +45,6 @@
                 <data android:scheme="https" />
                 <data android:host="screww.in" />
                 <data android:host="www.screww.in" />
-                <data android:pathPrefix="/auth/confirm" />
-                <data android:pathPrefix="/auth/callback" />
                 <data android:pathPrefix="/contractor" />
                 <data android:pathPrefix="/feed" />
                 <data android:pathPrefix="/post" />

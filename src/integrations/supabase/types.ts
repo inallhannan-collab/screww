@@ -656,11 +656,6 @@ isOneToOne: true
             "_drop_all_policies":
 { Args: { "_schema": string,"_table": string }; Returns: undefined
                            },
-"auth_find_accounts_by_phone":
-{ Args: { "_phone": string }; Returns: {
-              "email": string,"match": string,"user_id": string
-            }[]
-                           },
 "auth_rate_limit_hit":
 { Args: { "_bucket": string,"_max": number,"_window_seconds": number }; Returns: boolean
                            },

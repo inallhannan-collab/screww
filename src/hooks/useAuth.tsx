@@ -2,9 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, Re
 import { type AuthUser as User, type AuthSession as Session } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { stopPush } from "@/lib/push";
-import { signInWithIdentifier, toAuthError } from "@/services/authApi";
+import { signInWithPhonePassword, toAuthError } from "@/services/authApi";
 import { setSignedInHint } from "@/lib/authState";
-import { AddEmailGate } from "@/features/auth/AddEmailGate";
 
 import { AuthModal } from "@/components/AuthModal";
 
@@ -41,9 +40,9 @@ interface AuthContextType {
   session: Session | null;
   role: UserRole;
   loading: boolean;
-  /** Email or mobile number + password (+ Turnstile token when captcha is enabled). */
+  /** Mobile number + password (+ Turnstile token when captcha is enabled). */
   signIn: (
-    identifier: string,
+    phone: string,
     password: string,
     captchaToken?: string
   ) => Promise<{ error: { message: string } | null; role?: UserRole }>;
@@ -150,9 +149,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     };
   }, [resolveRole]);
 
-  const signIn: AuthContextType["signIn"] = async (identifier, password, captchaToken) => {
+  const signIn: AuthContextType["signIn"] = async (phone, password, captchaToken) => {
     try {
-      await signInWithIdentifier(identifier, password, captchaToken);
+      await signInWithPhonePassword(phone, password, captchaToken);
       const { data } = await supabase.auth.getUser();
       if (!data.user) return { error: { message: "Could not sign in. Please try again." } };
       const r = await resolveRole(data.user.id);
@@ -266,7 +265,6 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       }}
     >
       {children}
-      <AddEmailGate />
       <AuthModal
         isOpen={authModalConfig.isOpen}
         onClose={closeAuthModal}

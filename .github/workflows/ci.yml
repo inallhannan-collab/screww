@@ -104,7 +104,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      # Mailpit (emailed codes) and the edge runtime (phone-login) are used by the auth tests.
+      # The auth tests use the edge runtime (send-sms hook); test numbers get a fixed code, no SMS is sent.
       - name: Start local Supabase (applies supabase/migrations)
         run: npx supabase start -x studio,imgproxy,vector,logflare,supavisor,realtime
       - name: RLS, storage and auth attack tests

@@ -1,177 +1,173 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // vi.mock is hoisted above imports, so the mocks it uses must be hoisted too.
-const { auth, native } = vi.hoisted(() => ({
+const { auth } = vi.hoisted(() => ({
   auth: {
     signInWithPassword: vi.fn(),
-    setSession: vi.fn(),
     signUp: vi.fn(),
     resend: vi.fn(),
     signInWithOtp: vi.fn(),
     verifyOtp: vi.fn(),
-    resetPasswordForEmail: vi.fn(),
     updateUser: vi.fn(),
-    refreshSession: vi.fn(),
-    signInWithOAuth: vi.fn(),
   },
-  native: { value: false },
 }));
 
-vi.mock("@/integrations/supabase/client", () => ({
-  supabase: { auth },
-  SUPABASE_ANON_KEY: "anon-test-key",
-  SUPABASE_FUNCTIONS_URL: "https://project.example/functions/v1",
-}));
-vi.mock("@capacitor/core", () => ({ Capacitor: { isNativePlatform: () => native.value } }));
+vi.mock("@/integrations/supabase/client", () => ({ supabase: { auth } }));
 
 import {
   AuthApiError,
-  confirmEmailChange,
-  emailRedirectUrl,
-  isLegacyPhoneEmail,
   requestPasswordReset,
-  sendSignInCode,
-  signInWithIdentifier,
-  signUpWithEmail,
-  startEmailChange,
+  resendSignupCode,
+  setNewPassword,
+  signInWithPhonePassword,
+  signUpWithPhone,
   toAuthError,
-  verifyEmailCode,
+  toE164,
+  verifyPhoneCode,
 } from "@/services/authApi";
-
-const fetchMock = vi.fn();
-const respond = (status: number, body: unknown) =>
-  Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.stubGlobal("fetch", fetchMock);
-  native.value = false;
 });
 
-describe("authApi", () => {
-  it("recognises legacy phone-only addresses", () => {
-    expect(isLegacyPhoneEmail("9876543210@screww.in")).toBe(true);
-    expect(isLegacyPhoneEmail("someone@screww.in")).toBe(false);
-    expect(isLegacyPhoneEmail("9876543210@gmail.com")).toBe(false);
-    expect(isLegacyPhoneEmail(null)).toBe(false);
+describe("toE164", () => {
+  it("accepts the ways people type an Indian mobile number", () => {
+    expect(toE164("9876543210")).toBe("+919876543210");
+    expect(toE164("+91 98765 43210")).toBe("+919876543210");
+    expect(toE164("091-98765-43210")).toBe("+919876543210");
   });
-
-  it("sends email links to this origin on the web and to the https site in the app", () => {
-    expect(emailRedirectUrl()).toBe(`${window.location.origin}/auth/confirm`);
-    native.value = true;
-    expect(emailRedirectUrl()).toMatch(/^https:\/\/[^/]+\/auth\/confirm$/);
+  it("rejects anything that is not a 10-digit mobile number starting 6-9", () => {
+    expect(toE164("12345")).toBeNull();
+    expect(toE164("5123456789")).toBeNull();
+    expect(toE164("")).toBeNull();
   });
+});
 
-  it("signs in with email + password and passes the captcha token", async () => {
-    auth.signInWithPassword.mockResolvedValue({ data: {}, error: null });
-    await signInWithIdentifier("  User@Example.COM ", "pw12345678", "cap");
+describe("signInWithPhonePassword", () => {
+  it("signs in with the E.164 number, password and captcha token", async () => {
+    auth.signInWithPassword.mockResolvedValue({ data: { session: {} }, error: null });
+    await signInWithPhonePassword("98765 43210", "pw12345678", "cap");
     expect(auth.signInWithPassword).toHaveBeenCalledWith({
-      email: "user@example.com",
+      phone: "+919876543210",
       password: "pw12345678",
       options: { captchaToken: "cap" },
     });
-    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("maps wrong-password errors to a safe message", async () => {
-    auth.signInWithPassword.mockResolvedValue({ data: {}, error: { message: "Invalid login credentials", status: 400 } });
-    await expect(signInWithIdentifier("a@b.co", "x")).rejects.toMatchObject({
-      code: "invalid_credentials",
-      message: "Incorrect email or password.",
+  it("refuses an invalid number before calling Supabase", async () => {
+    await expect(signInWithPhonePassword("12345", "pw")).rejects.toMatchObject({ code: "invalid_phone" });
+    expect(auth.signInWithPassword).not.toHaveBeenCalled();
+  });
+
+  it("gives one message for a wrong password and an unknown number", async () => {
+    auth.signInWithPassword.mockResolvedValue({
+      data: {},
+      error: { message: "Invalid login credentials", code: "invalid_credentials", status: 400 },
     });
-  });
-
-  it("signs in with phone + password through the Edge Function, then stores the session", async () => {
-    fetchMock.mockReturnValue(respond(200, { access_token: "at", refresh_token: "rt" }));
-    auth.setSession.mockResolvedValue({ data: {}, error: null });
-
-    await signInWithIdentifier("+91 98765 43210", "pw12345678", "cap");
-
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe("https://project.example/functions/v1/phone-login");
-    expect(init.method).toBe("POST");
-    expect(init.headers.apikey).toBe("anon-test-key");
-    expect(JSON.parse(init.body)).toEqual({ phone: "9876543210", password: "pw12345678", captcha_token: "cap" });
-    expect(auth.setSession).toHaveBeenCalledWith({ access_token: "at", refresh_token: "rt" });
-  });
-
-  it("rejects invalid phone numbers before calling the server", async () => {
-    await expect(signInWithIdentifier("12345", "pw")).rejects.toBeInstanceOf(AuthApiError);
-    await expect(signInWithIdentifier("5123456789", "pw")).rejects.toBeInstanceOf(AuthApiError); // must start 6-9
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("surfaces the generic phone-login failure without a session", async () => {
-    fetchMock.mockReturnValue(respond(401, { error: "Incorrect mobile number or password.", code: "invalid_credentials" }));
-    await expect(signInWithIdentifier("9876543210", "wrong")).rejects.toMatchObject({
-      status: 401,
+    await expect(signInWithPhonePassword("9876543210", "wrong")).rejects.toMatchObject({
+      code: "invalid_credentials",
       message: "Incorrect mobile number or password.",
     });
-    expect(auth.setSession).not.toHaveBeenCalled();
   });
 
-  it("signs up with only whitelisted metadata and never trusts a role from elsewhere", async () => {
-    auth.signUp.mockResolvedValue({ data: { session: null, user: { id: "u" } }, error: null });
-    const res = await signUpWithEmail({
-      email: "new@example.com",
+  it("flags a number whose sign-up was never verified", async () => {
+    auth.signInWithPassword.mockResolvedValue({ data: {}, error: { message: "Phone not confirmed", code: "phone_not_confirmed", status: 400 } });
+    await expect(signInWithPhonePassword("9876543210", "pw12345678")).rejects.toMatchObject({ code: "phone_not_confirmed" });
+  });
+});
+
+describe("signUpWithPhone", () => {
+  it("creates the account by SMS with only the allowed metadata", async () => {
+    auth.signUp.mockResolvedValue({ data: { user: {}, session: null }, error: null });
+    const res = await signUpWithPhone({
+      phone: "9876543210",
       password: "abcd1234",
       fullName: "  Ravi Kumar ",
       role: "contractor",
-      phone: "09876543210",
       captchaToken: "cap",
     });
-    expect(res).toEqual({ signedIn: false });
+    expect(res).toEqual({ phone: "+919876543210", signedIn: false });
     const arg = auth.signUp.mock.calls[0][0];
-    expect(arg.email).toBe("new@example.com");
-    expect(arg.options.captchaToken).toBe("cap");
-    expect(arg.options.emailRedirectTo).toMatch(/\/auth\/confirm$/);
-    expect(arg.options.data).toEqual({ full_name: "Ravi Kumar", role: "contractor", phone: "9876543210" });
+    expect(arg.phone).toBe("+919876543210");
+    expect(arg.email).toBeUndefined();
+    expect(arg.options).toMatchObject({ channel: "sms", captchaToken: "cap" });
+    expect(arg.options.data).toEqual({ full_name: "Ravi Kumar", role: "contractor" });
   });
 
-  it("refuses to sign up with a synthetic phone address", async () => {
-    await expect(
-      signUpWithEmail({ email: "9876543210@screww.in", password: "abcd1234", fullName: "X", role: "homeowner" }),
-    ).rejects.toMatchObject({ code: "invalid_email" });
+  it("refuses an invalid number", async () => {
+    await expect(signUpWithPhone({ phone: "98765", password: "abcd1234", fullName: "X", role: "homeowner" })).rejects.toBeInstanceOf(AuthApiError);
     expect(auth.signUp).not.toHaveBeenCalled();
   });
 
-  it("never creates accounts from the sign-in code and hides unknown addresses", async () => {
-    auth.signInWithOtp.mockResolvedValue({ data: {}, error: { message: "Signups not allowed for otp", status: 422 } });
-    await expect(sendSignInCode("nobody@example.com")).resolves.toBeUndefined();
-    expect(auth.signInWithOtp.mock.calls[0][0].options.shouldCreateUser).toBe(false);
+  it("resends the sign-up code by SMS", async () => {
+    auth.resend.mockResolvedValue({ data: {}, error: null });
+    await resendSignupCode("9876543210", "cap");
+    expect(auth.resend).toHaveBeenCalledWith({ type: "sms", phone: "+919876543210", options: { captchaToken: "cap" } });
+  });
+});
+
+describe("password reset", () => {
+  it("texts a code without ever creating an account", async () => {
+    auth.signInWithOtp.mockResolvedValue({ data: {}, error: null });
+    await expect(requestPasswordReset("9876543210", "cap")).resolves.toBe("+919876543210");
+    expect(auth.signInWithOtp).toHaveBeenCalledWith({
+      phone: "+919876543210",
+      options: { shouldCreateUser: false, channel: "sms", captchaToken: "cap" },
+    });
   });
 
-  it("hides whether an address exists on password reset", async () => {
-    auth.resetPasswordForEmail.mockResolvedValue({ data: {}, error: { message: "User not found", status: 404 } });
-    await expect(requestPasswordReset("nobody@example.com", "cap")).resolves.toBeUndefined();
-    expect(auth.resetPasswordForEmail.mock.calls[0][1].captchaToken).toBe("cap");
+  it("answers the same way for a number with no account (no enumeration)", async () => {
+    auth.signInWithOtp.mockResolvedValue({ data: {}, error: { message: "Signups not allowed for otp", code: "otp_disabled", status: 422 } });
+    await expect(requestPasswordReset("9876543210")).resolves.toBe("+919876543210");
   });
 
-  it("checks the code length before calling Supabase", async () => {
-    await expect(verifyEmailCode("a@b.co", "123", "signup")).rejects.toMatchObject({ code: "invalid_code" });
-    expect(auth.verifyOtp).not.toHaveBeenCalled();
-
-    auth.verifyOtp.mockResolvedValue({ data: { session: { access_token: "x" } }, error: null });
-    await verifyEmailCode("a@b.co", "12 34 56", "signup");
-    expect(auth.verifyOtp).toHaveBeenCalledWith({ email: "a@b.co", token: "123456", type: "signup" });
+  it("still reports real failures such as the 60-second limit", async () => {
+    auth.signInWithOtp.mockResolvedValue({
+      data: {},
+      error: { message: "For security purposes, you can only request this after 41 seconds.", code: "over_sms_send_rate_limit", status: 429 },
+    });
+    await expect(requestPasswordReset("9876543210")).rejects.toMatchObject({ code: "over_sms_send_rate_limit" });
   });
 
-  it("moves a legacy account to a real email only after the new address is confirmed", async () => {
-    auth.updateUser.mockResolvedValue({ data: {}, error: null });
-    await expect(startEmailChange("9876543210@screww.in")).rejects.toMatchObject({ code: "invalid_email" });
-    expect(await startEmailChange("Me@Example.com")).toBe("me@example.com");
-
+  it("verifies a 6-digit SMS code and needs a session", async () => {
+    await expect(verifyPhoneCode("9876543210", "123")).rejects.toMatchObject({ code: "invalid_code" });
+    auth.verifyOtp.mockResolvedValue({ data: { session: {} }, error: null });
+    await verifyPhoneCode("+91 98765 43210", "12 34 56");
+    expect(auth.verifyOtp).toHaveBeenCalledWith({ phone: "+919876543210", token: "123456", type: "sms" });
     auth.verifyOtp.mockResolvedValue({ data: { session: null }, error: null });
-    auth.refreshSession.mockResolvedValue({ data: { user: { email: "9876543210@screww.in" } }, error: null });
-    await expect(confirmEmailChange("me@example.com", "123456")).rejects.toMatchObject({ code: "not_confirmed" });
-
-    auth.refreshSession.mockResolvedValue({ data: { user: { email: "me@example.com" } }, error: null });
-    await expect(confirmEmailChange("me@example.com", "123456")).resolves.toBeUndefined();
+    await expect(verifyPhoneCode("9876543210", "123456")).rejects.toMatchObject({ code: "session_failed" });
   });
 
-  it("maps rate limits and captcha failures", () => {
-    expect(toAuthError({ code: "over_email_send_rate_limit", status: 429 }).code).toBe("over_email_send_rate_limit");
-    expect(toAuthError({ message: "captcha protection: request disallowed" }).code).toBe("captcha_failed");
-    expect(toAuthError({ name: "AuthRetryableFetchError", message: "Failed to fetch" }).code).toBe("network");
+  it("maps a wrong or expired code", async () => {
+    auth.verifyOtp.mockResolvedValue({ data: {}, error: { message: "Token has expired or is invalid", code: "otp_expired", status: 403 } });
+    await expect(verifyPhoneCode("9876543210", "000000")).rejects.toMatchObject({ code: "otp_expired" });
+  });
+
+  it("saves the new password", async () => {
+    auth.updateUser.mockResolvedValue({ data: {}, error: null });
+    await setNewPassword("newpass123");
+    expect(auth.updateUser).toHaveBeenCalledWith({ password: "newpass123" });
+  });
+});
+
+describe("toAuthError", () => {
+  it("passes on the SMS hook's messages, which are written for users", () => {
+    const e = toAuthError({ message: "Please use an Indian mobile number (+91).", code: "unknown", status: 400 });
+    expect(e.message).toBe("Please use an Indian mobile number (+91).");
+  });
+
+  it("hides Supabase Auth's internal hook errors", () => {
+    const e = toAuthError({ message: "Unexpected status code returned from hook: 500", code: "unexpected_failure", status: 500 });
+    expect(e.message).not.toMatch(/hook|status code/i);
+    expect(e.message).toMatch(/SMS/);
+  });
+
+  it("maps network failures", () => {
+    expect(toAuthError({ name: "AuthRetryableFetchError", message: "Failed to fetch", status: 0 }).code).toBe("network");
+  });
+
+  it("keeps AuthApiError instances as they are", () => {
+    const original = new AuthApiError("x", "y", 418);
+    expect(toAuthError(original)).toBe(original);
   });
 });

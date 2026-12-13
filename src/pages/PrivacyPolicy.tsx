@@ -59,12 +59,12 @@ const policySections: PolicySection[] = [
         desc: "Collected upon registration or profile setup. Used to establish your identity, personalize your dashboard, display verified names on contractor profiles, and identify you on project briefs and reviews."
       },
       {
-        label: "Contact Mobile Number (Phone)",
-        desc: "Optional at signup and on project briefs. Used to sign in with your mobile number and password (only for numbers verified on older accounts), and shared with a professional only after you accept their interest in your project."
+        label: "Mobile Number (Phone)",
+        desc: "Required at signup and confirmed with a 6-digit SMS code. Used to sign in with your password, to reset a forgotten password by SMS code, and shared with a professional only after you accept their interest in your project."
       },
       {
         label: "Email Address",
-        desc: "Collected during registration (or from Google if you choose Sign in with Google). Used to confirm your account with a 6-digit code, sign-in codes, password reset, service announcements, and support correspondence."
+        desc: "Optional, only if you add it to your profile or a support request. Used for service announcements and support correspondence. It is never used to sign in."
       },
       {
         label: "City, Locality, and Pincode (Service Area)",
@@ -151,7 +151,7 @@ const policySections: PolicySection[] = [
     highlight: "We collect data strictly to deliver, secure, and improve construction networking services.",
     content: [
       "Under Section 4 and Section 6 of the DPDP Act, 2023, SCREWW processes personal data strictly for specified, legitimate purposes:",
-      "1. Account Verification & Authentication: To confirm your email address with a one-time code, protect sign-in with passwords, Google sign-in and an automated bot check, and keep your session secure.",
+      "1. Account Verification & Authentication: To confirm your mobile number with a one-time SMS code, protect sign-in with passwords and an automated bot check, and keep your session secure.",
       "2. Matchmaking & Quote Delivery: To enable homeowners to discover nearby licensed trades and allow contractors to submit tailored proposals.",
       "3. Direct Communication: To enable direct coordination between hiring clients and verified trade specialists with zero intermediary markups.",
       "4. Quality Assurance & Trust Scores: To compute platform trust scores, authenticate portfolio entries, and maintain verified reviews.",
@@ -251,19 +251,15 @@ const policySections: PolicySection[] = [
     id: 12,
     title: "Third-Party Service Providers (Data Processors)",
     category: "How We Use Data",
-    highlight: "We partner only with vetted cloud infrastructure and email delivery providers.",
+    highlight: "We partner only with vetted cloud infrastructure and SMS delivery providers.",
     items: [
       {
-        label: "Email Delivery (Brevo)",
-        desc: "Delivers account emails such as sign-up confirmation codes, sign-in codes and password reset codes. Only your email address and the message are shared."
+        label: "SMS Delivery (Fast2SMS)",
+        desc: "Delivers the 6-digit codes for sign-up and password reset. Only your mobile number and the code are shared."
       },
       {
         label: "Bot Protection (Cloudflare Turnstile)",
         desc: "Checks that sign-in and sign-up requests come from a person, not an automated script. It does not use advertising cookies."
-      },
-      {
-        label: "Google Sign-In (Google)",
-        desc: "Only if you choose Sign in with Google: Google shares your name, email address and profile photo with us."
       },
       {
         label: "Push Notifications (Firebase Cloud Messaging, Google)",

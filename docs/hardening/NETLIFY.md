@@ -25,7 +25,7 @@ and it duplicated the SPA rule in `netlify.toml`. There are no Netlify Functions
    |---|---|---|
    | `VITE_SUPABASE_URL` | `https://fulsknlolavjzutgafpr.supabase.co` | required |
    | `VITE_SUPABASE_PUBLISHABLE_KEY` | Supabase Dashboard → Project Settings → API Keys → the **publishable** key (`sb_publishable_…`) or the legacy **anon** key | required |
-   | `VITE_SITE_URL` | `https://screww.in` | recommended (used by the Android build) |
+   | `VITE_SITE_URL` | — | no longer used (it was for email links and Google sign-in); you can delete it |
    | `VITE_TURNSTILE_SITE_KEY` | Cloudflare Turnstile **site** key (MANUAL_STEPS A7) | required before captcha is turned on in Supabase |
 
    - Do **not** tick "Contains secret values" for these. They are public by design and end up in the browser

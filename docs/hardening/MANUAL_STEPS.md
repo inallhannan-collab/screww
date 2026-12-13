@@ -23,89 +23,29 @@ Anyone with the public anon key can currently **edit or delete every contractor'
 
 ## A. Sign-in (Phase 2)
 
-### A1. Email sending through Brevo (required)
-Supabase's built-in sender only delivers to your own team and a few emails an hour. Without this step, new users never get their code.
-1. Create a free account at brevo.com (300 emails/day free).
-2. Senders & IP → Domains → add `screww.in`. Add the DKIM, SPF and DMARC records it shows at your DNS host, then wait for "Authenticated".
-3. SMTP & API → SMTP → "Generate a new SMTP key". Copy it once.
-4. Supabase Dashboard → Project Settings → Authentication → SMTP Settings → Enable custom SMTP:
-   - Host `smtp-relay.brevo.com`, port `587`
-   - Username: the SMTP login Brevo shows (looks like `xxxx@smtp-brevo.com`)
-   - Password: the SMTP key
-   - Sender email `no-reply@screww.in`, sender name `SCREWW`
-5. Authentication → Rate Limits → "Emails sent per hour": `30`.
-
-### A2. Email templates
-Authentication → Emails → Templates. For each template, paste the subject and the file's HTML:
-
-| Template | Subject | File |
-|---|---|---|
-| Confirm signup | Your SCREWW code: {{ .Token }} | `supabase/templates/confirmation.html` |
-| Magic Link | Your SCREWW sign-in code: {{ .Token }} | `supabase/templates/magic_link.html` |
-| Reset Password | Reset your SCREWW password: {{ .Token }} | `supabase/templates/recovery.html` |
-| Change Email Address | Confirm your new email: {{ .Token }} | `supabase/templates/email_change.html` |
-| Password changed (Security notifications, turn on) | Your SCREWW password was changed | `supabase/templates/password_changed_notification.html` |
-
-### A3. URLs
-Authentication → URL Configuration:
-- Site URL: `https://screww.in`
-- Redirect URLs (add each one):
-  `https://screww.in/auth/callback`, `https://screww.in/auth/confirm`,
-  `https://www.screww.in/auth/callback`, `https://www.screww.in/auth/confirm`,
-  `in.screww.app://auth/callback`
-  (and `https://screww1.netlify.app/auth/*` if you test on the Netlify URL)
-
-### A4. Email provider settings
-Authentication → Sign In / Providers → Email:
-- Enable Email provider: **on**
-- Confirm email: **on**
-- Secure email change: **off**. Old phone accounts have an undeliverable `<phone>@screww.in` address, so only the new address can confirm. The account owner is already signed in when they change it.
-- Email OTP expiration: `600` seconds; Email OTP length: `6`
-- Minimum password length `8`, password requirements "Letters and digits"
-- Authentication → Sign In / Providers → "Allow new users to sign up": **on**. The December deploy turned it off. Sign-up now goes through Supabase Auth, so leaving it off blocks all new accounts.
-
-### A5. Google sign-in
-1. console.cloud.google.com → new project "SCREWW" (free; no billing account needed for OAuth).
-2. APIs & Services → OAuth consent screen → External. Set the app name, support email, app domain `screww.in`, privacy policy `https://screww.in/privacy` and terms `https://screww.in/terms`. Scopes: `openid`, `email`, `profile` only, so no Google review is needed. Then **Publish app**.
-3. Credentials → Create credentials → OAuth client ID → **Web application**:
-   - Authorized JavaScript origins: `https://screww.in`, `https://www.screww.in`
-   - Authorized redirect URI: `https://fulsknlolavjzutgafpr.supabase.co/auth/v1/callback`
-4. Supabase → Authentication → Sign In / Providers → Google → enable, paste the client ID and secret, then save.
-   The Android app uses the same web client: the system browser returns to `in.screww.app://auth/callback`.
-
-### A6. Stop sign-up from revealing existing accounts
-With SMS auto-confirm on, Supabase answers "User already registered" to a sign-up for an existing email. Keep the phone provider **disabled** and turn auto-confirm off through the Management API:
-
-```bash
-curl -sS -X PATCH "https://api.supabase.com/v1/projects/$PROJECT_REF/config/auth" \
-  -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "Content-Type: application/json" \
-  -d '{"sms_autoconfirm": false}'
-```
-Check it (before A7 step 4 turns on the captcha): sign up on the site with an email that already has an account. You must see the same "check your email" screen as for a new address. In DevTools → Network, the `signup` call must return **200, not 422**.
+### A1–A6. Sign-in settings → `PHONE_AUTH.md`
+Sign-in is by mobile number and SMS code (Supabase phone provider + the `send-sms` hook + Fast2SMS). The old email steps are gone (Brevo SMTP, email templates, redirect URLs, the Email provider settings, Google, and the email-enumeration fix). The settings and the go-live order are in **`PHONE_AUTH.md`**.
 
 ### A7. Cloudflare Turnstile (captcha)
 1. dash.cloudflare.com (free account) → Turnstile → Add widget, mode **Managed**.
    Hostnames: `screww.in`, `www.screww.in`, `screww1.netlify.app`, `localhost` (the Android app runs at `https://localhost`).
 2. Netlify → Site configuration → Environment variables: `VITE_TURNSTILE_SITE_KEY` = the **site** key.
-3. Edge Function secret (used by `phone-login`):
-   ```bash
-   npx supabase secrets set --project-ref $PROJECT_REF TURNSTILE_SECRET_KEY=<secret key>
-   ```
-   Never set `ALLOW_NO_CAPTCHA` in production.
+3. (No Edge Function needs the secret key any more; `phone-login` is gone.)
 4. **After** the new frontend is live (step A10): Authentication → Attack Protection → Enable Captcha protection → Cloudflare Turnstile → paste the **secret** key. Doing this earlier breaks sign-in for the old frontend.
 
 ### A8. Netlify environment
 Full guide, including domains and what to check after deploying: `NETLIFY.md`.
 Keep `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` (the build now stops without them, or if the key is a secret key).
-Add: `VITE_SITE_URL=https://screww.in`, `VITE_TURNSTILE_SITE_KEY` (A7).
+Add: `VITE_TURNSTILE_SITE_KEY` (A7). `VITE_SITE_URL` is no longer used.
 Delete (no longer used, and some of them are secrets): `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `AUTH_SECRET`, `FAST2SMS_API_KEY`, `OTP_MAX_PER_IP_PER_HOUR`, `VITE_API_BASE_URL`, `ALLOWED_ORIGINS`.
 
 ### A9. Edge Functions
 ```bash
 npx supabase link --project-ref $PROJECT_REF
-npx supabase functions deploy phone-login --no-verify-jwt
+npx supabase functions deploy send-sms --no-verify-jwt   # secrets and hook: PHONE_AUTH.md steps 3-4
 npx supabase functions deploy health --no-verify-jwt
 npx supabase functions list            # then delete the old ones if they are still listed:
+npx supabase functions delete phone-login
 npx supabase functions delete send-sms-otp
 npx supabase functions delete update-user-password
 npx supabase functions delete send-email-otp
@@ -120,9 +60,9 @@ npx supabase db push
 Then deploy the frontend from this branch (Netlify builds on push, or "Trigger deploy"). Then do A7 step 4.
 
 ### A11. Fast2SMS (required: the key is public)
-The Fast2SMS API key is **hard-coded in git history** (commit `3d4603a`, `netlify/functions/send-sms-otp.ts`) and was in the Netlify env.
-Fast2SMS dashboard → API → regenerate the key and don't store the new one anywhere (that kills the old key). Then close the account or stop topping it up.
-Also delete the `FAST2SMS_API_KEY=` line from your local `.env` (it was never committed).
+The Fast2SMS API key is **hard-coded in git history** (commit `3d4603a`, `netlify/functions/send-sms-otp.ts`) and the repository is public.
+Fast2SMS dashboard → Dev API → regenerate the key (that kills the old one). Store the new key **only** as the Supabase Edge Function secret `FAST2SMS_API_KEY` (`PHONE_AUTH.md` step 3), never in Netlify or a file.
+Also delete the `FAST2SMS_API_KEY=` line from your local `.env` and from Netlify's environment variables: the website never needs it.
 
 ### A11b. Storage clean-up (Phase 4)
 After A10, run the two storage scripts as described in `04-storage.md`, under "Manual steps": dry run first, then `--apply`.

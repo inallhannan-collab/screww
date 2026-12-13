@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
 import { AuthFlow, type AuthView } from "@/features/auth/AuthFlow";
 import { resolvePostLoginPath } from "@/features/auth/postLogin";
@@ -27,10 +26,6 @@ const Auth = () => {
   const recovering = useRef(initialView === "new-password" || authEvent === "PASSWORD_RECOVERY");
   if (authEvent === "PASSWORD_RECOVERY") recovering.current = true;
 
-  useEffect(() => {
-    if (searchParams.get("error") === "oauth") toast.error("Google sign-in was cancelled or failed. Please try again.");
-  }, [searchParams]);
-
   // Already signed in (and not resetting a password): go where this user belongs.
   useEffect(() => {
     if (loading || !user || recovering.current) return;
@@ -46,7 +41,7 @@ const Auth = () => {
     navigate(await resolvePostLoginPath(redirectParam), { replace: true });
   };
 
-  // Reset links open this page with a recovery session; without one, ask for the email again.
+  // "Choose a new password" needs a session (from the SMS code); without one, start the reset again.
   const view: AuthView = initialView === "new-password" && !loading && !user ? "forgot" : initialView;
 
   return (

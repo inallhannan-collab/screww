@@ -248,8 +248,8 @@ const ContractorOnboarding = () => {
     ))
   );
 
-  // SMS verification is gone (not free). An optional phone is saved as entered once it is a valid
-  // Indian mobile number; it is never used for sign-in.
+  // Accounts sign up with an SMS-verified mobile number (user.phone), which is locked above. Any
+  // other number typed here is contact information only and is never used for sign-in.
   const isPhoneVerified = Boolean(isPhoneLocked || normalizeIndianMobile(phone));
 
 
