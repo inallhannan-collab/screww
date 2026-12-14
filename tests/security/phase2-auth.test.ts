@@ -270,10 +270,12 @@ describe.skipIf(!ready)("phase 2 — mobile number auth (Supabase phone provider
       expect(res.json.error?.message).toMatch(/Indian mobile number/);
     });
 
-    it("sends nothing without a Fast2SMS key, and sign-up then leaves no account behind", async () => {
-      const phone = `+91${testPhone()}`;
+    // Never sign up a random Indian number here: with a Fast2SMS key in supabase/functions/.env the
+    // local stack sends real SMS. A foreign number is always refused before anything is sent.
+    it("a refused SMS fails the sign-up with the hook's message and leaves no account behind", async () => {
+      const phone = "+14155550123";
       const { error } = await anon().auth.signUp({ phone, password: strongPassword() });
-      expect(error?.message).toBe("SMS sending is not configured.");
+      expect(error?.message).toBe("Please use an Indian mobile number (+91).");
       const { data } = await service().auth.admin.listUsers({ perPage: 1000 });
       expect(data.users.some((u) => u.phone === phone.slice(1))).toBe(false);
     });
