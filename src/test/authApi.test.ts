@@ -162,8 +162,19 @@ describe("toAuthError", () => {
     expect(e.message).toMatch(/SMS/);
   });
 
-  it("maps network failures", () => {
+  it("maps requests that never reached the server to a network error", () => {
     expect(toAuthError({ name: "AuthRetryableFetchError", message: "Failed to fetch", status: 0 }).code).toBe("network");
+    expect(toAuthError({ name: "AuthRetryableFetchError", message: "Load failed", status: 0 }).code).toBe("network"); // Safari
+    expect(toAuthError({ name: "AuthRetryableFetchError", message: "{}", status: 0 }).code).toBe("network");
+  });
+
+  it("does not call a 502/503/504 answer a network error", () => {
+    const busy = toAuthError({ name: "AuthRetryableFetchError", message: "SMS codes are temporarily unavailable. Please try again later.", status: 503 });
+    expect(busy.code).not.toBe("network");
+    expect(busy.message).toBe("SMS codes are temporarily unavailable. Please try again later.");
+    const gateway = toAuthError({ name: "AuthRetryableFetchError", message: "<html>504 Gateway Time-out</html>", status: 504 });
+    expect(gateway.code).not.toBe("network");
+    expect(gateway.message).toMatch(/busy/);
   });
 
   it("keeps AuthApiError instances as they are", () => {

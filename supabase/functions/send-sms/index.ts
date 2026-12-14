@@ -103,7 +103,8 @@ Deno.serve(async (req) => {
   if (daily === null) return hookError(500, "Could not send the SMS. Please try again in a minute.");
   if (!daily) {
     console.error("[send-sms] daily SMS limit reached");
-    return hookError(503, "SMS codes are temporarily unavailable. Please try again later.");
+    // 429, not 503: browsers' Supabase client reports any 502/503/504 as a network failure.
+    return hookError(429, "SMS codes are temporarily unavailable. Please try again later.");
   }
 
   const result = await sendOtpViaFast2Sms({ apiKey, mobile, otp, dlt: dltFromEnv() });

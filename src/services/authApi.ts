@@ -37,6 +37,14 @@ function requireCode(code: string): string {
 
 const NETWORK_MESSAGE = "Network error. Please check your connection and try again.";
 const GENERIC_MESSAGE = "Something went wrong. Please try again.";
+const BUSY_MESSAGE = "The service is busy right now. Please try again in a minute.";
+const SMS_FAILED_MESSAGE = "We could not send the SMS right now. Please try again in a minute.";
+
+/** True when the request never reached the server (offline, DNS, blocked, CORS, aborted). */
+function isNetworkFailure(name: string | undefined, status: number, msg: string): boolean {
+  if (/failed to fetch|networkerror|network request failed|load failed|fetch failed|network error/i.test(msg)) return true;
+  return name === "AuthRetryableFetchError" && !(status >= 500 && status < 600);
+}
 
 /** Maps Supabase Auth errors to messages that are safe and useful to show. */
 export function toAuthError(err: unknown): AuthApiError {
@@ -68,13 +76,16 @@ export function toAuthError(err: unknown): AuthApiError {
   if (/captcha/i.test(msg)) return new AuthApiError(map.captcha_failed, "captcha_failed", 400);
   if (/expired|invalid.*(otp|token)/i.test(msg)) return new AuthApiError(map.otp_expired, "otp_expired", 400);
   if (/only request this after|rate limit|too many/i.test(msg)) return new AuthApiError(msg.length < 160 ? msg : map.over_request_rate_limit, "rate_limited", 429);
-  if (/fetch|network/i.test(msg) || e.name === "AuthRetryableFetchError") return new AuthApiError(NETWORK_MESSAGE, "network", 0);
+  // Only a request that never got an answer is a network problem. supabase-js also uses
+  // AuthRetryableFetchError for answers with status 502/503/504, which did arrive.
+  if (isNetworkFailure(e.name, status, msg)) return new AuthApiError(NETWORK_MESSAGE, "network", 0);
   // Messages from the Send SMS hook ("Please use an Indian mobile number (+91).", daily limits …) are
-  // written for users and pass through; Supabase Auth's internal hook errors do not.
-  if (msg && !/hook|unexpected|internal|database|sql|status code/i.test(msg) && msg.length < 160) {
+  // written for users and pass through; Supabase Auth's internal errors do not.
+  if (msg && !/hook|unexpected|internal|database|sql|status code|gateway|upstream|<html/i.test(msg) && msg.length < 160) {
     return new AuthApiError(msg, code || "error", status);
   }
-  return new AuthApiError(status >= 500 ? "We could not send the SMS right now. Please try again in a minute." : GENERIC_MESSAGE, code || "error", status);
+  if (/hook/i.test(msg)) return new AuthApiError(SMS_FAILED_MESSAGE, code || "sms_send_failed", status);
+  return new AuthApiError(status >= 500 ? BUSY_MESSAGE : GENERIC_MESSAGE, code || "error", status);
 }
 
 // ---------------------------------------------------------------------------------------------
