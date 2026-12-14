@@ -60,7 +60,7 @@ npm test                                   # includes src/test/authApi.test.ts a
 npm run dev                                # http://localhost:8080/auth
 ```
 
-Locally, the numbers `90000 00001` … `90000 00009` always get the code `123456`, and no SMS is sent (`[auth.sms.test_otp]` in `config.toml`). Any other number reaches the hook, which has no Fast2SMS key locally and answers "SMS sending is not configured." Never add test numbers to the hosted project.
+Locally, the numbers `90000 00001` … `90000 00009` always get the code `123456`, and no SMS is sent (`[auth.sms.test_otp]` in `config.toml`). Any other number reaches the hook, which has no Fast2SMS key locally and answers "SMS sending is not configured." Never add test numbers to the hosted project. Before the first `npx supabase start`, run `bash scripts/local-hook-secret.sh`: it gives the local function the local hook secret through the git-ignored `supabase/functions/.env`. That secret must never sit in `[edge_runtime.secrets]` in `config.toml`, because `supabase secrets set` pushes that section to the hosted project.
 
 ## Roll back
 

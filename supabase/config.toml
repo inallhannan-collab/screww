@@ -133,6 +133,10 @@ verify_enabled = false
 # Send SMS hook. LOCAL ONLY: this secret protects nothing but the local test stack. The hosted
 # project uses its own secret, generated in Dashboard -> Authentication -> Hooks and stored as the
 # SEND_SMS_HOOK_SECRET Edge Function secret (never in git).
+# The local send-sms function gets the same value from supabase/functions/.env (git-ignored):
+# run `bash scripts/local-hook-secret.sh` once before `npx supabase start`. Never put it in an
+# [edge_runtime.secrets] section: `supabase secrets set` also pushes that section to the linked
+# hosted project and would replace production's real hook secret, so every SMS there fails.
 [auth.hook.send_sms]
 enabled = true
 uri = "http://host.docker.internal:55321/functions/v1/send-sms"
@@ -144,10 +148,6 @@ policy = "per_worker"
 inspector_port = 8083
 deno_version = 2
 
-# Local/CI only (see [auth.hook.send_sms]). FAST2SMS_API_KEY is deliberately not set locally:
-# only the reserved test numbers above can complete a sign-up here.
-[edge_runtime.secrets]
-SEND_SMS_HOOK_SECRET = "v1,whsec_mfYbN4xR0w1CHR8G/yLfTb9v8qjEvHdEmYsNlKiM6uk=" # gitleaks:allow
 
 [analytics]
 enabled = false

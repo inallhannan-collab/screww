@@ -96,6 +96,8 @@ Then test on https://screww.in with your own phone:
 
 If no SMS arrives: Edge Functions → `send-sms` → Logs. Lines start with `[send-sms]`, and the Fast2SMS reason is in the log (never the code).
 
+If every attempt says "We could not send the SMS right now", Supabase Auth and the function disagree on the hook secret. Copy the secret from Authentication → Hooks → Send SMS hook into Edge Functions → Secrets → `SEND_SMS_HOOK_SECRET` (or generate a new one there, save the hook, and paste it into the function secret). Never add an `[edge_runtime.secrets]` section to `supabase/config.toml`: `supabase secrets set` pushes it to production along with whatever you set.
+
 ## 7. Switch the old methods off (after step 6 works)
 
 1. Authentication → Sign In / Providers: **Email → disable**, **Google → disable**.
