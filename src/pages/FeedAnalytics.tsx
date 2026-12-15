@@ -121,7 +121,9 @@ export const FeedAnalytics: React.FC = () => {
       try {
         const { data: dbProf } = await (supabase
           .from("contractor_profiles") as any)
-          .select("id, user_id, business_name, category, city, is_verified, posts, portfolio_posts, reference_contacts, profiles:public_profiles(full_name, avatar_url)")
+          // Posts live in reference_contacts.social_posts (as in ContractorPostsFeed). There are no
+          // "posts" / "portfolio_posts" columns: asking for them made this whole query fail.
+          .select("id, user_id, business_name, category, city, is_verified, reference_contacts, profiles:public_profiles(full_name, avatar_url)")
           .or(`user_id.eq.${user.id},id.eq.${user.id}`)
           .maybeSingle();
 
@@ -142,11 +144,8 @@ export const FeedAnalytics: React.FC = () => {
             avatarUrl = profAvatar;
           }
 
-          if (Array.isArray(dbProf.posts)) {
-            dbPosts = dbProf.posts;
-          } else if (Array.isArray(dbProf.portfolio_posts)) {
-            dbPosts = dbProf.portfolio_posts;
-          }
+          const socialPosts = (dbProf.reference_contacts as { social_posts?: unknown } | null)?.social_posts;
+          if (Array.isArray(socialPosts)) dbPosts = socialPosts;
         }
       } catch (err) {
         console.warn("Analytics: DB query error:", err);

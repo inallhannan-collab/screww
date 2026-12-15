@@ -1,4 +1,4 @@
-import { Component, ErrorInfo, ReactNode, useEffect, useRef, lazy, Suspense } from "react";
+import { Component, ErrorInfo, ReactNode, useEffect, useRef, Suspense } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Route, Routes, Navigate, useNavigate, useLocation } from "react-router-dom";
 import { Toaster as Sonner } from "@/components/ui/sonner";
@@ -14,6 +14,7 @@ import { MobileAppBridge } from "@/components/MobileAppBridge";
 import { UserStateSync } from "@/services/userStateSync";
 import { NativeAppServices } from "@/components/NativeAppServices";
 import { reportError } from "@/lib/errorReporting";
+import { isChunkLoadError, lazyWithReload, reloadForNewVersion } from "@/lib/appUpdate";
 import { SEOManager } from "@/components/SEOManager";
 
 // Home and sign-in load with the first bundle. Feed and Contractors are split out (they are the
@@ -22,8 +23,8 @@ import Index from "./pages/Index.tsx";
 import Auth from "./pages/Auth.tsx";
 const loadFeed = () => import("./pages/Feed.tsx");
 const loadContractors = () => import("./pages/Contractors.tsx");
-const Feed = lazy(loadFeed);
-const Contractors = lazy(loadContractors);
+const Feed = lazyWithReload(loadFeed);
+const Contractors = lazyWithReload(loadContractors);
 if (typeof window !== "undefined") {
   const prefetchTabs = () => {
     void loadFeed();
@@ -34,28 +35,28 @@ if (typeof window !== "undefined") {
 }
 
 // Code-split heavy and secondary routes
-const ContractorOnboarding = lazy(() => import("./pages/ContractorOnboarding.tsx"));
-const AdminDashboard = lazy(() => import("./pages/AdminDashboard.tsx"));
-const ContractorDashboard = lazy(() => import("./pages/ContractorDashboard.tsx"));
-const ContractorProfile = lazy(() => import("./pages/ContractorProfile.tsx"));
-const HomeownerDashboard = lazy(() => import("./pages/HomeownerDashboard.tsx"));
-const JobBoard = lazy(() => import("./pages/JobBoard.tsx"));
-const HowItWorks = lazy(() => import("./pages/HowItWorks.tsx"));
-const AboutUs = lazy(() => import("./pages/AboutUs.tsx"));
-const Terms = lazy(() => import("./pages/Terms.tsx"));
-const PrivacyPolicy = lazy(() => import("./pages/PrivacyPolicy.tsx"));
-const DeleteAccount = lazy(() => import("./pages/DeleteAccount.tsx"));
-const ChildSafetyPolicy = lazy(() => import("./pages/ChildSafetyPolicy.tsx"));
-const FeedAnalytics = lazy(() => import("./pages/FeedAnalytics.tsx"));
-const ContractorFollowers = lazy(() => import("./pages/ContractorFollowers.tsx"));
-const Settings = lazy(() => import("./pages/Settings.tsx"));
-const Profile = lazy(() => import("./pages/Profile.tsx"));
-const SavedContractors = lazy(() => import("./pages/SavedContractors.tsx"));
-const LikedPosts = lazy(() => import("./pages/LikedPosts.tsx"));
-const CommentedPosts = lazy(() => import("./pages/CommentedPosts.tsx"));
-const SavedPosts = lazy(() => import("./pages/SavedPosts.tsx"));
-const Notifications = lazy(() => import("./pages/Notifications.tsx"));
-const NotFound = lazy(() => import("./pages/NotFound.tsx"));
+const ContractorOnboarding = lazyWithReload(() => import("./pages/ContractorOnboarding.tsx"));
+const AdminDashboard = lazyWithReload(() => import("./pages/AdminDashboard.tsx"));
+const ContractorDashboard = lazyWithReload(() => import("./pages/ContractorDashboard.tsx"));
+const ContractorProfile = lazyWithReload(() => import("./pages/ContractorProfile.tsx"));
+const HomeownerDashboard = lazyWithReload(() => import("./pages/HomeownerDashboard.tsx"));
+const JobBoard = lazyWithReload(() => import("./pages/JobBoard.tsx"));
+const HowItWorks = lazyWithReload(() => import("./pages/HowItWorks.tsx"));
+const AboutUs = lazyWithReload(() => import("./pages/AboutUs.tsx"));
+const Terms = lazyWithReload(() => import("./pages/Terms.tsx"));
+const PrivacyPolicy = lazyWithReload(() => import("./pages/PrivacyPolicy.tsx"));
+const DeleteAccount = lazyWithReload(() => import("./pages/DeleteAccount.tsx"));
+const ChildSafetyPolicy = lazyWithReload(() => import("./pages/ChildSafetyPolicy.tsx"));
+const FeedAnalytics = lazyWithReload(() => import("./pages/FeedAnalytics.tsx"));
+const ContractorFollowers = lazyWithReload(() => import("./pages/ContractorFollowers.tsx"));
+const Settings = lazyWithReload(() => import("./pages/Settings.tsx"));
+const Profile = lazyWithReload(() => import("./pages/Profile.tsx"));
+const SavedContractors = lazyWithReload(() => import("./pages/SavedContractors.tsx"));
+const LikedPosts = lazyWithReload(() => import("./pages/LikedPosts.tsx"));
+const CommentedPosts = lazyWithReload(() => import("./pages/CommentedPosts.tsx"));
+const SavedPosts = lazyWithReload(() => import("./pages/SavedPosts.tsx"));
+const Notifications = lazyWithReload(() => import("./pages/Notifications.tsx"));
+const NotFound = lazyWithReload(() => import("./pages/NotFound.tsx"));
 
 const PageLoadingFallback = () => (
   <div className="min-h-screen flex items-center justify-center bg-white text-slate-500 font-medium">
@@ -72,6 +73,7 @@ interface ErrorBoundaryProps {
 interface ErrorBoundaryState {
   hasError: boolean;
   error?: Error;
+  newVersion?: boolean;
 }
 
 class RootErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
@@ -81,35 +83,45 @@ class RootErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState
   }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    return { hasError: true, error };
+    return { hasError: true, error, newVersion: isChunkLoadError(error) };
   }
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
+    // A page file from before the latest deploy: reload into the new version (once).
+    if (isChunkLoadError(error) && reloadForNewVersion()) return;
     console.error("RootErrorBoundary caught:", error, errorInfo);
     reportError(error, "RootErrorBoundary");
   }
 
-  handleReload = () => {
-    try {
-      sessionStorage.clear();
-    } catch { /* ignore */ }
+  // Reload the page the user is on (keeps the URL); "/" would lose their place.
+  handleReload = () => window.location.reload();
+
+  handleHome = () => {
     window.location.href = "/";
   };
 
   render() {
     if (this.state.hasError) {
+      const { newVersion } = this.state;
       return (
         <div className="min-h-screen flex flex-col items-center justify-center bg-white px-4 text-center">
           <div className="max-w-md w-full p-8 bg-slate-50 rounded-2xl border border-slate-200 shadow-sm">
-            <h1 className="text-xl font-bold text-slate-900 mb-2">Connecting to SCREWW...</h1>
+            <h1 className="text-xl font-bold text-slate-900 mb-2">
+              {newVersion ? "SCREWW has been updated" : "Something went wrong"}
+            </h1>
             <p className="text-sm text-slate-600 mb-6">
-              A newer version of SCREWW is ready. Click below to load the latest update.
+              {newVersion
+                ? "A newer version is available. Reload to continue where you were."
+                : "This page hit a problem. Reloading usually fixes it; the issue has been reported."}
             </p>
             <button
               onClick={this.handleReload}
               className="w-full py-3 px-4 bg-primary text-primary-foreground font-semibold rounded-xl hover:bg-primary/90 transition-colors shadow-sm"
             >
-              Refresh to Latest Version
+              Reload
+            </button>
+            <button onClick={this.handleHome} className="mt-3 w-full py-2 text-sm font-medium text-slate-600 hover:text-slate-900">
+              Go to the home page
             </button>
           </div>
         </div>

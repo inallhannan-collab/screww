@@ -168,7 +168,8 @@ const ContractorEditProfileModal = ({
         if (user.id && isValidUUID(user.id)) {
           const { data: cp } = await supabase
             .from("contractor_profiles")
-            .select("*, profiles(*), contractor_portfolio(*)")
+            // Name the link: contractor_follows also joins these two tables, so a bare "profiles(...)" is ambiguous (PGRST201).
+            .select("*, profiles!contractor_profiles_user_id_fkey(*), contractor_portfolio(*)")
             .eq("user_id", user.id)
             .maybeSingle();
 

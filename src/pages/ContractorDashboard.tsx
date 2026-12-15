@@ -176,15 +176,22 @@ const ContractorDashboard = () => {
       // Fetch contractor profile info
       const { data: contractorInfo, error: contractorError } = await supabase
         .from("contractor_profiles")
+        // user_id links to both profiles and public_profiles: name the link, or the API refuses
+        // the query as ambiguous (PGRST201), which sent contractors round /dashboard <-> /onboarding.
         .select(`
           *,
-          profiles:user_id (phone, avatar_url, full_name, email)
+          profiles:profiles!contractor_profiles_user_id_fkey (phone, avatar_url, full_name, email)
         `)
         .eq("user_id", user.id)
         .maybeSingle();
 
       if (contractorError) {
+        // Weak connection: do not treat the missing answer as "no profile" (that marked finished
+        // contractors as not onboarded and sent them to /onboarding).
         console.warn("fetchRequests: Could not fetch contractor profile:", contractorError);
+        toast.error("Could not load your dashboard. Check your connection and pull down to refresh.");
+        setLoading(false);
+        return;
       }
 
       if (contractorInfo) {

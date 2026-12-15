@@ -132,11 +132,14 @@ const ContractorOnboarding = () => {
       }
 
       // Check authoritative completion status in database
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("contractor_profiles")
         .select("onboarding_completed")
         .eq("user_id", user.id)
         .maybeSingle();
+      // Lookup failed (weak connection): decide nothing. Recording "not completed" here made the
+      // route guard send a finished contractor back to onboarding on every page.
+      if (error) return;
 
       if (data?.onboarding_completed === true) {
         localStorage.setItem(`screww_onboarding_completed_${user.id}`, "true");
@@ -359,7 +362,8 @@ const ContractorOnboarding = () => {
 
           const { data: cData } = await supabase
             .from("contractor_profiles")
-            .select("*, profiles(full_name, phone, avatar_url)")
+            // Name the link: contractor_follows also joins these two tables, so a bare "profiles(...)" is ambiguous (PGRST201).
+            .select("*, profiles!contractor_profiles_user_id_fkey(full_name, phone, avatar_url)")
             .eq("user_id", user.id)
             .maybeSingle();
 

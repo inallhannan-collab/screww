@@ -698,7 +698,9 @@ const ContractorProfile = () => {
       if (!isTargetUUID) return [];
       const { data, error } = await supabase
         .from("contractor_reviews")
-        .select("*, homeowner:homeowner_id(full_name, avatar_url)")
+        // homeowner_id links to both profiles and public_profiles: name the link (an ambiguous embed is
+        // refused with PGRST201). Reviewer names are public data, so read them from public_profiles.
+        .select("*, homeowner:public_profiles!contractor_reviews_homeowner_id_public_fkey(id, full_name, avatar_url)")
         .eq("contractor_id", targetContractorId)
         .order("created_at", { ascending: false });
       if (error) throw error;

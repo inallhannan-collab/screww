@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, ReactNode } from "react";
-import { type AuthUser as User, type AuthSession as Session } from "@supabase/supabase-js";
-import { supabase } from "@/integrations/supabase/client";
+import { type AuthUser as User, type AuthSession as Session, isAuthRetryableFetchError } from "@supabase/supabase-js";
+import { hasStoredSession, supabase } from "@/integrations/supabase/client";
 import { stopPush } from "@/lib/push";
 import { signInWithPhonePassword, toAuthError } from "@/services/authApi";
 import { setSignedInHint } from "@/lib/authState";
@@ -62,8 +62,10 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+/** Throws when a lookup fails (e.g. weak connection), so a failure is never mistaken for "homeowner". */
 export async function fetchRoleFromDatabase(userId: string): Promise<Exclude<UserRole, null>> {
-  const { data: roleRows } = await supabase.from("user_roles").select("role").eq("user_id", userId);
+  const { data: roleRows, error: rolesError } = await supabase.from("user_roles").select("role").eq("user_id", userId);
+  if (rolesError) throw rolesError;
   const roles = (roleRows || []).map((r) => r.role as string);
   if (roles.includes("admin")) return "admin";
   if (roles.includes("supplier")) return "supplier";
@@ -71,14 +73,21 @@ export async function fetchRoleFromDatabase(userId: string): Promise<Exclude<Use
 
   // Older accounts can have a contractor/supplier profile without the matching role row
   // (the same rule as resolvePostLoginPath), so the UI no longer needs a local-storage guess.
-  const [{ data: contractorData }, { data: supplierData }] = await Promise.all([
+  const [contractor, supplier] = await Promise.all([
     supabase.from("contractor_profiles").select("id").eq("user_id", userId).maybeSingle(),
     supabase.from("supplier_profiles").select("id").eq("user_id", userId).maybeSingle(),
   ]);
-  if (contractorData) return "contractor";
-  if (supplierData) return "supplier";
+  if (contractor.error) throw contractor.error;
+  if (supplier.error) throw supplier.error;
+  if (contractor.data) return "contractor";
+  if (supplier.data) return "supplier";
   return "homeowner";
 }
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Retries for a saved sign-in that could not be renewed because of the network (about 40 s in all). */
+const RESTORE_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 10000, 15000];
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [user, setUser] = useState<User | null>(null);
@@ -89,16 +98,22 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const roleForUser = useRef<string | null>(null);
 
   const resolveRole = useCallback(async (userId: string): Promise<UserRole> => {
-    try {
-      const r = await fetchRoleFromDatabase(userId);
-      roleForUser.current = userId;
-      setRole(r);
-      return r;
-    } catch (e) {
-      console.error("Failed to resolve role:", e);
-      setRole("homeowner");
-      return "homeowner";
+    // A weak connection must not turn a contractor or admin into a "homeowner" for the session.
+    for (const delay of [0, 1000, 2500]) {
+      if (delay) await wait(delay);
+      try {
+        const r = await fetchRoleFromDatabase(userId);
+        roleForUser.current = userId;
+        setRole(r);
+        return r;
+      } catch (e) {
+        console.warn("Role lookup failed, retrying:", e);
+      }
     }
+    // Still failing: show the least-privileged UI for now. roleForUser stays unset, so the next
+    // auth event (token refresh) or the browser coming back online looks the role up again.
+    setRole("homeowner");
+    return "homeowner";
   }, []);
 
   useEffect(() => {
@@ -109,12 +124,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
 
     let mounted = true;
-    const timeout = setTimeout(() => {
-      if (mounted) setLoading(false);
-    }, 8000);
+    let restored = false;
+    let restoreAttempt = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let currentUserId: string | null = null;
 
     const apply = async (currentSession: Session | null) => {
       if (!mounted) return;
+      currentUserId = currentSession?.user?.id ?? null;
       setSession(currentSession);
       setUser(currentSession?.user ?? null);
       setSignedInHint(Boolean(currentSession?.user));
@@ -126,26 +143,71 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         roleForUser.current = null;
         setRole(null);
       }
-      if (mounted) {
-        setLoading(false);
-        clearTimeout(timeout);
+      if (mounted) setLoading(false);
+    };
+
+    // The starting state. An access token lasts an hour; after that, opening or reloading the app
+    // must renew it over the network first. When that request fails on a weak mobile connection,
+    // supabase-js keeps the saved sign-in but reports "no session" for the moment. Treating that as
+    // "signed out" sent reloads to the sign-in page, so wait and try again instead.
+    const restore = async () => {
+      clearTimeout(retryTimer);
+      if (!mounted || restored) return;
+      const { data, error } = await supabase.auth.getSession();
+      if (!mounted || restored) return;
+      if (
+        !data.session &&
+        error &&
+        isAuthRetryableFetchError(error) &&
+        restoreAttempt < RESTORE_RETRY_DELAYS_MS.length &&
+        (await hasStoredSession())
+      ) {
+        retryTimer = setTimeout(() => void restore(), RESTORE_RETRY_DELAYS_MS[restoreAttempt]);
+        restoreAttempt += 1;
+        return;
       }
+      restored = true;
+      await apply(data.session);
     };
 
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, currentSession) => {
       setAuthEvent(event);
+      // The starting state comes from restore(); INITIAL_SESSION can report "no session" only
+      // because the network was down while renewing the saved one.
+      if (event === "INITIAL_SESSION") return;
+      restored = true;
+      clearTimeout(retryTimer);
       // Do not await Supabase calls inside the callback (can deadlock the auth client).
       setTimeout(() => void apply(currentSession), 0);
     });
 
-    supabase.auth.getSession().then(({ data }) => void apply(data.session));
+    void restore();
+
+    // Never spin forever. After 8 s show the app with what is known (a slow role lookup can still
+    // finish later), unless a saved sign-in is still being renewed: then wait up to 45 s.
+    const softTimer = setTimeout(() => {
+      if (!mounted) return;
+      if (restored) setLoading(false);
+      else void hasStoredSession().then((saved) => mounted && !saved && setLoading(false));
+    }, 8000);
+    const hardTimer = setTimeout(() => mounted && setLoading(false), 45000);
+
+    // Back online: finish a pending restore at once, and look up a role that failed earlier.
+    const onOnline = () => {
+      if (!restored) void restore();
+      else if (currentUserId && roleForUser.current !== currentUserId) void resolveRole(currentUserId);
+    };
+    window.addEventListener("online", onOnline);
 
     return () => {
       mounted = false;
       subscription.unsubscribe();
-      clearTimeout(timeout);
+      clearTimeout(retryTimer);
+      clearTimeout(softTimer);
+      clearTimeout(hardTimer);
+      window.removeEventListener("online", onOnline);
     };
   }, [resolveRole]);
 
