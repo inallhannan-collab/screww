@@ -93,6 +93,12 @@ export interface FeedPost {
   projectTag: string;
   media: FeedMediaItem[];
   likesCount: number;
+  /**
+   * Likes stored in the post itself on the server, from before feed_post_likes existed. The
+   * database count is added to this, never to likesCount: likesCount already includes this
+   * browser's own like, which is also a feed_post_likes row (it was counted twice).
+   */
+  legacyLikesCount?: number;
   commentsCount: number;
   sharesCount: number;
   comments: FeedComment[];
@@ -207,6 +213,10 @@ const Lightbox: React.FC<{
     </div>
   );
 };
+
+/** Where a professional works: their city, else the first area served (onboarding saves the city there). */
+const placeOf = (prof: { city?: string | null; areas_served?: string[] | null } | null | undefined): string =>
+  prof?.city || (Array.isArray(prof?.areas_served) ? prof.areas_served[0] : "") || "India";
 
 // Helper to sync likes and comments to localStorage contractor posts
 // Helper to sync likes and comments to localStorage contractor posts without UI thread blocking
@@ -550,7 +560,18 @@ const FeedPostCard: React.FC<{
 
     // Persist: one row per comment in feed_post_comments
     addPostComment(post.id, post.contractorId, newComment.text, author).then((saved) => {
-      if (!saved) toast.error("Your comment could not be saved. Please try again.");
+      if (!saved) {
+        toast.error("Your comment could not be saved. Please try again.");
+        return;
+      }
+      // The saved row's id replaces the temporary one, so the comment is never listed twice.
+      setComments((prev) => {
+        const next = prev.map((c) => (c.id === newComment.id ? { ...c, id: saved.id } : c));
+        try {
+          localStorage.setItem(`screww_feed_comments_${post.id}`, JSON.stringify(next));
+        } catch { /* ignore */ }
+        return next;
+      });
     });
 
     toast.success("Comment added!");
@@ -1379,15 +1400,16 @@ const Feed = () => {
               isVerified: isTrulyVerified,
               trade: resolveContractorTrade(profile, profile.id, profile.user_id, p.trade),
               experience: profile.years_experience ? `${profile.years_experience}+ years` : "Professional",
-              location: profile.city || "India",
+              location: placeOf(profile),
               contractorCity: profile.city || undefined,
               contractorAreasServed: Array.isArray(profile.areas_served) ? profile.areas_served : undefined,
               timeAgo: formatTimeAgo(p.createdAt),
               createdAt: p.createdAt || profile.created_at,
               content: p.content,
-              projectTag: `${resolveContractorTrade(profile, profile.id, profile.user_id, p.trade)} · ${profile.city || "India"}`,
+              projectTag: `${resolveContractorTrade(profile, profile.id, profile.user_id, p.trade)} · ${placeOf(profile)}`,
               media: mediaItems,
               likesCount: engagement.likesCount,
+              legacyLikesCount: typeof p.likesCount === "number" ? Math.max(0, p.likesCount) : 0,
               commentsCount: engagement.commentsCount,
               sharesCount: typeof p.sharesCount === "number" ? p.sharesCount : 0,
               comments: engagement.comments,
@@ -1428,7 +1450,7 @@ const Feed = () => {
                   isVerified: isTrulyVerified,
                   trade: resolveContractorTrade(profile, profile.id, profile.user_id),
                   experience: profile.years_experience ? `${profile.years_experience}+ years` : "Professional",
-                  location: profile.city || "India",
+                  location: placeOf(profile),
                   contractorCity: profile.city || undefined,
                   contractorAreasServed: Array.isArray(profile.areas_served) ? profile.areas_served : undefined,
                   timeAgo: formatTimeAgo(profile.created_at),
@@ -1436,7 +1458,7 @@ const Feed = () => {
                   content: chunkNum === 0 
                     ? `Showcase project and portfolio work by ${resolvedName}.`
                     : `Completed project craft and workmanship by ${resolvedName}.`,
-                  projectTag: `${resolveContractorTrade(profile, profile.id, profile.user_id)} · ${profile.city || "India"}`,
+                  projectTag: `${resolveContractorTrade(profile, profile.id, profile.user_id)} · ${placeOf(profile)}`,
                   media: mediaItems,
                   likesCount: engagement.likesCount,
                   commentsCount: engagement.commentsCount,
@@ -1548,7 +1570,7 @@ const Feed = () => {
                     isVerified: isContractorVerified,
                     trade: resolveContractorTrade(dbProf, postContractorId, p.contractorUserId, p.trade),
                     experience: dbProf?.years_experience ? `${dbProf.years_experience}+ years` : "Professional",
-                    location: dbProf?.city || "India",
+                    location: placeOf(dbProf),
                     contractorCity: dbProf?.city || undefined,
                     contractorAreasServed: Array.isArray(dbProf?.areas_served) ? dbProf.areas_served : undefined,
                     timeAgo: formatTimeAgo(p.createdAt),
@@ -1612,12 +1634,12 @@ const Feed = () => {
                   isVerified: Boolean(prof.is_verified),
                   trade: resolveContractorTrade(prof, prof.id, prof.user_id, match.trade),
                   experience: prof.years_experience ? `${prof.years_experience}+ years` : "Professional",
-                  location: prof.city || "India",
+                  location: placeOf(prof),
                   contractorCity: prof.city || undefined,
                   timeAgo: formatTimeAgo(match.createdAt),
                   createdAt: match.createdAt || prof.created_at,
                   content: match.content,
-                  projectTag: `${resolveContractorTrade(prof, prof.id, prof.user_id, match.trade)} · ${prof.city || "India"}`,
+                  projectTag: `${resolveContractorTrade(prof, prof.id, prof.user_id, match.trade)} · ${placeOf(prof)}`,
                   media: mediaItems,
                   likesCount: engagement.likesCount,
                   commentsCount: engagement.commentsCount,
@@ -1680,17 +1702,21 @@ const Feed = () => {
             prev.map((p) => {
               const st = stats.get(p.id);
               const dbComments = comments.get(p.id) || [];
-              const known = new Set((p.comments || []).map((c) => c.id));
+              const dbIds = new Set(dbComments.map((c) => c.id));
+              // A comment typed in a browser has a temporary "c-..." id there (and in the live
+              // broadcast to other viewers) until the saved row replaces it. Same author and text
+              // as a saved comment = the same comment.
+              const isSavedCopy = (c: FeedComment) =>
+                String(c.id).startsWith("c-") &&
+                dbComments.some((d) => d.authorName === c.authorName && d.text.trim() === (c.text || "").trim());
               const merged: FeedComment[] = [
-                ...dbComments
-                  .filter((c) => !known.has(c.id))
-                  .map((c) => ({ id: c.id, authorName: c.authorName, text: c.text, createdAt: c.createdAt })),
-                ...(p.comments || []),
+                ...dbComments.map((c) => ({ id: c.id, authorName: c.authorName, text: c.text, createdAt: c.createdAt })),
+                ...(p.comments || []).filter((c) => !dbIds.has(c.id) && !isSavedCopy(c)),
               ];
               return {
                 ...p,
-                // legacy counts kept in the post JSON + rows created since the migration
-                likesCount: (p.likesCount || 0) + (st?.likesCount || 0),
+                // likes kept in the post JSON before the migration + rows in feed_post_likes
+                likesCount: st ? (p.legacyLikesCount || 0) + st.likesCount : p.likesCount,
                 likedByMe: st ? st.likedByMe : p.likedByMe,
                 comments: merged,
                 commentsCount: merged.length,

@@ -108,7 +108,7 @@ export const FeedPostComposer: React.FC<FeedPostComposerProps> = ({ onPostCreate
       try {
         const { data } = await supabase
           .from("contractor_profiles")
-          .select("id, user_id, business_name, category, city, banner_url, reference_contacts, is_verified, approval_status, profiles:public_profiles(full_name, avatar_url)")
+          .select("id, user_id, business_name, category, city, areas_served, banner_url, reference_contacts, is_verified, approval_status, profiles:public_profiles(full_name, avatar_url)")
           .eq("user_id", user.id)
           .maybeSingle();
 
@@ -171,7 +171,7 @@ export const FeedPostComposer: React.FC<FeedPostComposerProps> = ({ onPostCreate
             businessName: resolvedName,
             trade: activeProf?.category || "general",
             avatarUrl: validAvatar,
-            city: activeProf?.city || "India",
+            city: activeProf?.city || activeProf?.areas_served?.[0] || "India",
             isVerified: Boolean(activeProf?.is_verified) && activeProf?.approval_status === "approved",
           };
           setContractorProfile(profData);

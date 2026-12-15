@@ -105,6 +105,27 @@ const getNotificationChannel = () => {
   return globalNotificationChannel;
 };
 
+/**
+ * What other devices receive on the shared Supabase Realtime channel: the notification's id and
+ * who it is for, never its title, message, link or data. Anyone holding the public key can listen
+ * on that channel, and messages used to carry names and phone numbers. The recipient fetches the
+ * notification itself from the database, where row-level security shows it only to them.
+ */
+export interface NotificationPing {
+  ping: true;
+  id: string;
+  targets: string[];
+}
+
+const sendNotificationPing = (ping: NotificationPing) => {
+  try {
+    getNotificationChannel()
+      .send({ type: "broadcast", event: "notification", payload: ping })
+      .catch(() => {});
+  } catch (e) { /* ignore */ }
+};
+
+/** Same-browser delivery: this tab, then the user's other tabs. Never leaves the device. */
 const dispatchNotificationEvent = (detail?: any) => {
   // 1. Current tab event
   try {
@@ -117,18 +138,6 @@ const dispatchNotificationEvent = (detail?: any) => {
   try {
     if (localBroadcastChannel && detail) {
       localBroadcastChannel.postMessage(detail);
-    }
-  } catch (e) { /* ignore */ }
-
-  // 3. Instant global Supabase Realtime broadcast (across network/internet)
-  try {
-    if (detail && !detail.action) {
-      const channel = getNotificationChannel();
-      channel.send({
-        type: "broadcast",
-        event: "notification",
-        payload: detail,
-      }).catch(() => {});
     }
   } catch (e) { /* ignore */ }
 };
@@ -244,6 +253,9 @@ export async function createNotification(params: {
     }
   } catch (e) { /* ignore */ }
 
+  // The recipient's own ids: their account id and, for a professional, their profile id.
+  const recipientIds = new Set<string>(params.userId ? [params.userId] : []);
+
   // If recipient userId is a contractor profile ID, resolve their auth user_id (and vice versa)
   if (params.userId && isValidUUID(params.userId)) {
     try {
@@ -252,8 +264,14 @@ export async function createNotification(params: {
         .select("id, user_id")
         .or(`id.eq.${params.userId},user_id.eq.${params.userId}`)
         .maybeSingle();
-      if (prof?.id && prof.id === params.userId && prof?.user_id) targetIds.add(prof.user_id);
-      if (prof?.user_id && prof.user_id === params.userId && prof?.id) targetIds.add(prof.id);
+      if (prof?.id && prof.id === params.userId && prof?.user_id) {
+        targetIds.add(prof.user_id);
+        recipientIds.add(prof.user_id);
+      }
+      if (prof?.user_id && prof.user_id === params.userId && prof?.id) {
+        targetIds.add(prof.id);
+        recipientIds.add(prof.id);
+      }
     } catch (e) { /* ignore */ }
   }
 
@@ -287,27 +305,37 @@ export async function createNotification(params: {
 
   dispatchNotificationEvent(newNotif);
 
-  // Insert into Supabase notifications table for all valid target IDs (both user_id and profile_id)
+  // Save ONE row. targetIds holds several ids for the same person (account id and professional
+  // profile id), and create_notification() resolves a profile id to its owner, so one row per id
+  // stored every notification two times. Try the recipient's own id first, the others only if
+  // it is refused. client_id ties the row to the copy cached in this browser (see addDeduped).
   try {
-    const uniqueValidIds = Array.from(targetIds).filter((id) => isValidUUID(id));
-    if (uniqueValidIds.length > 0) {
-      for (const tId of uniqueValidIds) {
-        try {
-          await insertNotificationRow({
-            target: tId,
-            type: params.type,
-            title: params.title,
-            message: params.message,
-            link: params.link || "",
-            data: {
-              ...(params.data || {}),
-              targets: Array.from(targetIds),
-              target_user_id: tId,
-            },
-          });
-        } catch (singleErr) {
-          console.warn("Single target notification insert fallback:", singleErr);
-        }
+    const candidates = [params.userId, ...Array.from(targetIds)].filter(
+      (id, i, all) => isValidUUID(id) && all.indexOf(id) === i
+    );
+    for (const tId of candidates) {
+      let savedId: string | null = null;
+      try {
+        savedId = await insertNotificationRow({
+          target: tId,
+          type: params.type,
+          title: params.title,
+          message: params.message,
+          link: params.link || "",
+          data: {
+            ...(params.data || {}),
+            targets: Array.from(targetIds),
+            target_user_id: tId,
+            client_id: newNotif.id,
+          },
+        });
+      } catch (singleErr) {
+        console.warn("Single target notification insert fallback:", singleErr);
+      }
+      if (savedId) {
+        // Tell the recipient's other devices to fetch it (instant, content-free).
+        sendNotificationPing({ ping: true, id: newNotif.id, targets: Array.from(recipientIds) });
+        break;
       }
     }
   } catch (err) {
@@ -398,7 +426,8 @@ export const getCachedUserNotifications = (userId?: string): AppNotification[] =
   localNotifs.forEach((n) => {
     if (!n || !n.id) return;
     const baseId = n.id.includes("_") ? n.id.split("_").slice(0, 3).join("_") : n.id;
-    const dedupKey = baseId;
+    // A saved row carries the id of the copy this browser cached (data.client_id): same notification.
+    const dedupKey = typeof n.data?.client_id === "string" ? n.data.client_id : baseId;
     const isMarkedRead =
       Boolean(n.is_read) ||
       readIdentifiers.has(n.id) ||
@@ -538,7 +567,8 @@ export async function fetchUserNotifications(userId: string): Promise<AppNotific
 
     // Semantic deduplication key: only deduplicate the EXACT SAME notification (ignoring target user suffix if any)
     const baseId = n.id.includes("_") ? n.id.split("_").slice(0, 3).join("_") : n.id;
-    const dedupKey = baseId;
+    // A saved row carries the id of the copy this browser cached (data.client_id): same notification.
+    const dedupKey = typeof n.data?.client_id === "string" ? n.data.client_id : baseId;
 
     const isMarkedRead =
       Boolean(n.is_read) ||

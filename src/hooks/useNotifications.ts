@@ -13,6 +13,27 @@ import {
 } from "@/services/notificationService";
 import { toast } from "sonner";
 
+/**
+ * Notifications already shown as a toast, shared by every mounted copy of this hook (the navbar
+ * renders the bell twice, for desktop and mobile) and every delivery path (this tab's event, the
+ * BroadcastChannel, the realtime ping). Keyed by notification id: each event is still its own toast.
+ */
+const toastedNotificationKeys = new Set<string>();
+export const notificationKey = (n: { id?: string; data?: Record<string, unknown> | null }): string =>
+  typeof n?.data?.client_id === "string" ? n.data.client_id : String(n?.id || "");
+/** Returns true the first time a notification is seen, false after. */
+export function claimNotificationToast(n: { id?: string; data?: Record<string, unknown> | null }): boolean {
+  const key = notificationKey(n);
+  if (!key) return true;
+  if (toastedNotificationKeys.has(key)) return false;
+  toastedNotificationKeys.add(key);
+  if (toastedNotificationKeys.size > 500) {
+    const oldest = toastedNotificationKeys.values().next().value;
+    if (oldest !== undefined) toastedNotificationKeys.delete(oldest);
+  }
+  return true;
+}
+
 export function useNotifications() {
   const { user } = useAuth();
   const [notifications, setNotifications] = useState<AppNotification[]>(() => {
@@ -77,11 +98,10 @@ export function useNotifications() {
       const myIds = new Set<string>([user.id]);
       if (contractorProfId) myIds.add(contractorProfId);
 
+      // Only the recipient. data.contractorId / data.targets can name the person who acted (the
+      // professional who showed interest in a job), who then saw the homeowner's toast.
       if (myIds.has(notif.user_id)) return true;
       if (notif.data?.target_user_id && myIds.has(notif.data.target_user_id)) return true;
-      if (notif.data?.contractorUserId && myIds.has(notif.data.contractorUserId)) return true;
-      if (notif.data?.contractorId && myIds.has(notif.data.contractorId)) return true;
-      if (Array.isArray(notif.data?.targets) && notif.data.targets.some((t: string) => myIds.has(t))) return true;
       return false;
     };
 
@@ -92,12 +112,15 @@ export function useNotifications() {
       // Optimistically append new notification to state immediately
       if (notif.id && !notif.action) {
         setNotifications((prev) => {
-          if (prev.some((n) => n.id === notif.id)) return prev;
+          if (prev.some((n) => notificationKey(n) === notificationKey(notif))) return prev;
           return [notif, ...prev];
         });
       }
 
       refreshNotifications();
+
+      // One toast per notification, however many paths and hook copies deliver it.
+      if (notif.action || !claimNotificationToast(notif)) return;
 
       const title = stripEmojisAndSymbols(notif.title || "").replace(/New comment on your project/i, "New comment on your post");
       const message = stripEmojisAndSymbols(notif.message || "");
@@ -248,8 +271,20 @@ export function useNotifications() {
       globalBroadcastChannel = supabase.channel("screww_live_notifications_v1", {
         config: { broadcast: { ack: false, self: false } },
       });
+      // Other devices send only { ping, id, targets }: fetch the notification itself from the
+      // database (only the recipient may read it), then show it.
       globalBroadcastChannel.on("broadcast", { event: "notification" }, (msg: any) => {
-        handleIncomingNotification(msg?.payload);
+        const ping = msg?.payload;
+        if (!ping?.ping || !user?.id || !Array.isArray(ping.targets)) return;
+        const mine = ping.targets.includes(user.id) || (contractorProfId && ping.targets.includes(contractorProfId));
+        if (!mine) return;
+        fetchUserNotifications(user.id)
+          .then((list) => {
+            setNotifications(list);
+            const found = list.find((n) => notificationKey(n) === ping.id || n.id === ping.id);
+            if (found) handleIncomingNotification(found);
+          })
+          .catch(() => {});
       });
       globalBroadcastChannel.subscribe();
     } catch (e) {

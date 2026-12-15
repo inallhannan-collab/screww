@@ -1005,10 +1005,11 @@ const HomeownerDashboard = () => {
 
                         {req.description && (
                           <p className="text-xs text-gray-600 line-clamp-2 leading-relaxed">
-                            {req.description}
+                            {/* Without the internal approval/completion markers */}
+                            {getBriefApprovalState(req).cleanDescription}
                           </p>
                         )}
-                        
+
                         {hasReview && (
                           <div className="bg-gray-50 p-3 rounded-lg border border-gray-100 space-y-2">
                             <div className="flex items-center justify-between gap-2">

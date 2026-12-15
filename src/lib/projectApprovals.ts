@@ -192,7 +192,7 @@ export async function handleApproveProjectRequest(
     try {
       let contractorId = (req as any).contractor_id;
       let homeownerId = (req as any).homeowner_id;
-      let projectTitle = (req as any).project_title || "Project";
+      let projectTitle = (req as any).project_title || (req as any).title || "Project";
 
       if (!contractorId || !homeownerId) {
         const { data: dbReq } = await supabase
