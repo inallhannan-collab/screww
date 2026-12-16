@@ -256,7 +256,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       sessionStorage.removeItem("screww_last_active_route");
       // While still signed in: unlink this phone's push token so the next user does not get our alerts.
       await stopPush().catch(() => {});
-      await supabase.auth.signOut();
+      // "local" ends the sign-in on this device only (it is still revoked on the server). The default,
+      // "global", also ends it on the person's other phones and browsers: those carried on until their
+      // login next needed renewing (within the hour), then a reload landed on the sign-in page.
+      await supabase.auth.signOut({ scope: "local" });
     } catch (e) {
       console.error("Failed to sign out from Supabase:", e);
     } finally {

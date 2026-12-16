@@ -9,6 +9,7 @@ import { AuthRetryableFetchError } from "@supabase/supabase-js";
  */
 const getSession = vi.fn();
 const hasStoredSession = vi.fn();
+const signOut = vi.fn(async (_options?: { scope?: string }) => ({ error: null }));
 const roleResults: Array<{ data: unknown; error: unknown }> = [];
 let authListener: ((event: string, session: unknown) => void) | null = null;
 
@@ -32,7 +33,7 @@ vi.mock("@/integrations/supabase/client", () => ({
         return { data: { subscription: { unsubscribe: () => {} } } };
       },
       getUser: vi.fn(),
-      signOut: vi.fn(),
+      signOut: (options?: { scope?: string }) => signOut(options),
       updateUser: vi.fn(),
     },
     from: (table: string) =>
@@ -122,5 +123,35 @@ describe("restoring the sign-in on reload", () => {
       </AuthProvider>
     );
     await waitFor(() => expect(state()).toBe("signed-in:contractor"), { timeout: 3000 });
+  });
+});
+
+describe("signing out", () => {
+  afterEach(cleanup);
+
+  function SignOutButton() {
+    const { user, signOut: doSignOut } = useAuth();
+    return (
+      <button onClick={() => void doSignOut()}>{user ? "signed-in" : "signed-out"}</button>
+    );
+  }
+
+  it("signs out this device only, so the person's other phones and browsers stay signed in", async () => {
+    signOut.mockClear();
+    hasStoredSession.mockResolvedValue(true);
+    getSession.mockResolvedValue({ data: { session }, error: null });
+
+    render(
+      <AuthProvider>
+        <SignOutButton />
+      </AuthProvider>
+    );
+    const button = await screen.findByText("signed-in");
+    await act(async () => {
+      button.click();
+    });
+    await waitFor(() => expect(screen.getByRole("button").textContent).toBe("signed-out"));
+    expect(signOut).toHaveBeenCalledTimes(1);
+    expect(signOut).toHaveBeenCalledWith({ scope: "local" });
   });
 });

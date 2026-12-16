@@ -181,4 +181,30 @@ describe("toAuthError", () => {
     const original = new AuthApiError("x", "y", 418);
     expect(toAuthError(original)).toBe(original);
   });
+
+  it("says how long to wait before another code, instead of always 'a minute'", () => {
+    const perNumber = toAuthError({ message: "For security purposes, you can only request this after 41 seconds.", code: "over_sms_send_rate_limit", status: 429 });
+    expect(perNumber.message).toBe("Please wait 41 seconds before asking for another code.");
+    expect(perNumber.code).toBe("over_sms_send_rate_limit");
+  });
+
+  it("tells the project's hourly SMS cap apart from the 60-second wait", () => {
+    const hourly = toAuthError({ message: "SMS rate limit exceeded", code: "over_sms_send_rate_limit", status: 429 });
+    expect(hourly.message).toMatch(/last hour/);
+    expect(hourly.message).toContain("(ref: sms-hourly)");
+  });
+
+  it("puts a reference on general messages, so a screenshot says which error it was", () => {
+    expect(toAuthError({ message: "Failed to reach hook within maximum time of 5.000000 seconds", code: "hook_timeout", status: 422 }).message).toBe(
+      "We could not send the SMS right now. Please try again in a minute. (ref: hook_timeout)"
+    );
+    expect(toAuthError({ message: "Database error saving new user", code: "unexpected_failure", status: 500 }).message).toBe(
+      "The service is busy right now. Please try again in a minute. (ref: unexpected_failure)"
+    );
+    expect(toAuthError({ name: "AuthRetryableFetchError", message: "<html>504 Gateway Time-out</html>", status: 504 }).message).toContain("(ref: 504)");
+    // The hook's own references pass through unchanged.
+    expect(toAuthError({ message: "Could not send the SMS. Please try again in a minute. (ref: f2s-412)", status: 500 }).message).toBe(
+      "Could not send the SMS. Please try again in a minute. (ref: f2s-412)"
+    );
+  });
 });

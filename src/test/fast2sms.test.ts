@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { FAST2SMS_URL, indianMobileFromE164, sendOtpViaFast2Sms } from "../../supabase/functions/_shared/fast2sms";
+import { FAST2SMS_URL, indianMobileFromE164, sendOtpViaFast2Sms, settleWithin } from "../../supabase/functions/_shared/fast2sms";
 
 const json = (status: number, body: unknown) =>
   Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
@@ -81,6 +81,22 @@ describe("sendOtpViaFast2Sms", () => {
     );
     const res = await sendOtpViaFast2Sms({ apiKey: "k", mobile: "9876543210", otp: "123456", timeoutMs: 20, fetchImpl: fetchImpl as unknown as typeof fetch });
     expect(res).toEqual({ ok: false, detail: "timeout" });
+  });
+
+  it("a slow send is not cut off: the hook stops waiting, the send still finishes", async () => {
+    let answer: (r: Response) => void = () => {};
+    const fetchImpl = vi.fn(() => new Promise<Response>((resolve) => (answer = resolve)));
+    const sending = sendOtpViaFast2Sms({ apiKey: "k", mobile: "9876543210", otp: "123456", timeoutMs: 1000, fetchImpl: fetchImpl as unknown as typeof fetch });
+
+    expect(await settleWithin(sending, 20)).toEqual({ done: false });
+    answer(new Response(JSON.stringify({ return: true }), { status: 200 }));
+    expect(await sending).toEqual({ ok: true, detail: "sent" });
+  });
+
+  it("settleWithin returns the result when it comes in time", async () => {
+    const quick = sendOtpViaFast2Sms({ apiKey: "k", mobile: "9876543210", otp: "123456", fetchImpl: (() => json(200, { return: true })) as unknown as typeof fetch });
+    expect(await settleWithin(quick, 1000)).toEqual({ done: true, value: { ok: true, detail: "sent" } });
+    expect(await settleWithin(Promise.resolve(1), -50)).toEqual({ done: true, value: 1 });
   });
 
   it("refuses bad input without calling Fast2SMS", async () => {

@@ -94,7 +94,23 @@ Then test on https://screww.in with your own phone:
 5. Create account again with the same number → the code screen appears, but no SMS comes. That is intended: the screen never reveals who is registered.
 6. Your admin account (step 1) signs in with mobile + password and opens /admin.
 
-If no SMS arrives: Edge Functions → `send-sms` → Logs. Lines start with `[send-sms]`, and the Fast2SMS reason is in the log (never the code).
+If no SMS arrives: Edge Functions → `send-sms` → Logs. Lines start with `[send-sms]`, and the Fast2SMS reason is in the log (never the code). Each sent SMS logs `sent in … ms`; a slow Fast2SMS logs `still sending … finishing in the background` (the code stays valid and the SMS arrives a little later).
+
+Error messages end with a short reference, so a screenshot tells which step failed:
+
+| Reference | Meaning | What to do |
+|---|---|---|
+| `sms-hourly` | Supabase's project-wide "SMS messages sent per hour" cap (section 4, step 4). Every create-account, resend and forgot-password request counts, even ones that send nothing. | Authentication → Rate Limits: raise it (for example to 100). The hook still caps the day at `SMS_DAILY_LIMIT` (300) and 10 per number. |
+| `sms-daily` | The hook's own daily cap (`SMS_DAILY_LIMIT`, default 300) | Wait for tomorrow, or raise the secret if the Fast2SMS wallet allows. |
+| `sms-limiter` | The hook could not reach the database | Edge Functions → `send-sms` → Logs (`rate limiter failed`). |
+| `f2s-<number>` | Fast2SMS refused the message, with its status code | Fast2SMS dashboard: wallet balance, DLT sender/template status. |
+| `f2s-timeout`, `f2s-network` | Fast2SMS did not answer | Usually passes; try again. |
+| `hook_timeout`, `unexpected_failure`, other codes | Supabase Auth's own error | Authentication → Logs, filtered on the time of the screenshot. |
+| `sms-config` | A secret is missing | Edge Functions → Secrets: `SEND_SMS_HOOK_SECRET`, `FAST2SMS_API_KEY`. |
+
+"Please wait 42 seconds before asking for another code" is Supabase's one-code-per-minute rule for each number, not an error.
+
+Signing out ends the sign-in on that device only. Changing the password (including "Forgot password") signs the account out on its other devices, on purpose.
 
 If every attempt says "We could not send the SMS right now", Supabase Auth and the function disagree on the hook secret. Copy the secret from Authentication → Hooks → Send SMS hook into Edge Functions → Secrets → `SEND_SMS_HOOK_SECRET` (or generate a new one there, save the hook, and paste it into the function secret). Never add an `[edge_runtime.secrets]` section to `supabase/config.toml`: `supabase secrets set` pushes it to production along with whatever you set.
 

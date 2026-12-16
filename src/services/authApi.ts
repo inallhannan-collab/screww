@@ -40,6 +40,9 @@ const GENERIC_MESSAGE = "Something went wrong. Please try again.";
 const BUSY_MESSAGE = "The service is busy right now. Please try again in a minute.";
 const SMS_FAILED_MESSAGE = "We could not send the SMS right now. Please try again in a minute.";
 
+/** "(ref: …)" on the general messages, so a screenshot tells which error it was. */
+const withRef = (message: string, ref: string | number) => `${message} (ref: ${ref})`;
+
 /** True when the request never reached the server (offline, DNS, blocked, CORS, aborted). */
 function isNetworkFailure(name: string | undefined, status: number, msg: string): boolean {
   if (/failed to fetch|networkerror|network request failed|load failed|fetch failed|network error/i.test(msg)) return true;
@@ -57,7 +60,6 @@ export function toAuthError(err: unknown): AuthApiError {
     invalid_credentials: "Incorrect mobile number or password.",
     phone_not_confirmed: "This number is not verified yet. Tap “Send a new code” to finish creating your account.",
     otp_expired: "This code is wrong or has expired. Please check it or request a new one.",
-    over_sms_send_rate_limit: "Please wait a minute before requesting another code.",
     over_request_rate_limit: "Too many attempts. Please wait a few minutes and try again.",
     captcha_failed: "The security check failed. Please try again.",
     weak_password: "Please choose a stronger password (at least 8 characters with letters and numbers).",
@@ -66,10 +68,22 @@ export function toAuthError(err: unknown): AuthApiError {
     phone_exists: "This mobile number is already used by another account.",
     signup_disabled: "New sign-ups are temporarily closed.",
     phone_provider_disabled: "Mobile sign-in is temporarily unavailable. Please try again later.",
-    sms_send_failed: "We could not send the SMS. Please try again in a minute.",
+    sms_send_failed: withRef("We could not send the SMS. Please try again in a minute.", "sms_send_failed"),
     user_banned: "This account has been suspended. Please contact support.",
     validation_failed: "Please check the details you entered.",
   };
+  // Two different limits share this code: one code per number per 60 s ("…only request this after
+  // 42 seconds."), and the project's cap on SMS per hour, where waiting a minute does not help.
+  if (code === "over_sms_send_rate_limit" || /only request this after|sms rate limit/i.test(msg)) {
+    const seconds = /after (\d+) seconds?/i.exec(msg)?.[1];
+    return new AuthApiError(
+      seconds
+        ? `Please wait ${seconds} seconds before asking for another code.`
+        : withRef("Too many SMS codes were requested in the last hour. Please try again a little later.", "sms-hourly"),
+      "over_sms_send_rate_limit",
+      429
+    );
+  }
   if (map[code]) return new AuthApiError(map[code], code, status);
   if (/invalid login credentials/i.test(msg)) return new AuthApiError(map.invalid_credentials, "invalid_credentials", 400);
   if (/phone not confirmed/i.test(msg)) return new AuthApiError(map.phone_not_confirmed, "phone_not_confirmed", 400);
@@ -84,8 +98,8 @@ export function toAuthError(err: unknown): AuthApiError {
   if (msg && !/hook|unexpected|internal|database|sql|status code|gateway|upstream|<html/i.test(msg) && msg.length < 160) {
     return new AuthApiError(msg, code || "error", status);
   }
-  if (/hook/i.test(msg)) return new AuthApiError(SMS_FAILED_MESSAGE, code || "sms_send_failed", status);
-  return new AuthApiError(status >= 500 ? BUSY_MESSAGE : GENERIC_MESSAGE, code || "error", status);
+  if (/hook/i.test(msg)) return new AuthApiError(withRef(SMS_FAILED_MESSAGE, code || status), code || "sms_send_failed", status);
+  return new AuthApiError(withRef(status >= 500 ? BUSY_MESSAGE : GENERIC_MESSAGE, code || status), code || "error", status);
 }
 
 // ---------------------------------------------------------------------------------------------

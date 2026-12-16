@@ -61,6 +61,22 @@ function requestBody(mobile: string, otp: string, dlt?: DltTemplate | null): Rec
   };
 }
 
+/**
+ * Waits for `work` at most `waitMs`. `{ done: false }` means it is still running: it is not cancelled,
+ * so the caller can let it finish in the background.
+ */
+export async function settleWithin<T>(work: Promise<T>, waitMs: number): Promise<{ done: true; value: T } | { done: false }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<{ done: false }>((resolve) => {
+    timer = setTimeout(() => resolve({ done: false }), Math.max(0, waitMs));
+  });
+  try {
+    return await Promise.race([work.then((value) => ({ done: true as const, value })), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function sendOtpViaFast2Sms(opts: SendOtpOptions): Promise<Fast2SmsResult> {
   const { apiKey, mobile, otp } = opts;
   if (!/^[6-9]\d{9}$/.test(mobile)) return { ok: false, detail: "invalid number" };
@@ -68,7 +84,7 @@ export async function sendOtpViaFast2Sms(opts: SendOtpOptions): Promise<Fast2Sms
 
   const doFetch = opts.fetchImpl ?? fetch;
   const controller = new AbortController();
-  // Supabase Auth waits at most 5 seconds for the hook.
+  // The send-sms hook passes a longer limit and stops waiting itself (see settleWithin).
   const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 4000);
   try {
     const res = await doFetch(opts.url ?? FAST2SMS_URL, {

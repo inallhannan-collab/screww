@@ -13,11 +13,29 @@
  * Fast2SMS wallet from SMS pumping on top of Supabase's own limits (one code per number per 60 s,
  * "SMS sent per hour") and the Turnstile captcha.
  *
+ * Time limit: Supabase Auth waits at most 5 seconds for this hook, start-up and network included. If
+ * it gives up, it discards the code and the app says the SMS failed, yet Fast2SMS often still delivers
+ * it, and that code is then refused as wrong. So the hook answers within ANSWER_WITHIN_MS: a send that
+ * is still running carries on in the background (EdgeRuntime.waitUntil) and its outcome is logged.
+ *
+ * Error messages end with a short "(ref: …)" so a screenshot tells which step failed.
  * The code and the full number are never logged.
  */
 import { Webhook } from "npm:standardwebhooks@1.0.0";
 import { adminClient } from "../_shared/supabase.ts";
-import { type DltTemplate, indianMobileFromE164, sendOtpViaFast2Sms } from "../_shared/fast2sms.ts";
+import { type DltTemplate, indianMobileFromE164, sendOtpViaFast2Sms, settleWithin } from "../_shared/fast2sms.ts";
+
+/** Answer Supabase Auth by this time after the request arrived (its limit is 5 s, start-up included). */
+const ANSWER_WITHIN_MS = 3500;
+/** How long a send may keep going in the background after the answer. */
+const FAST2SMS_TIMEOUT_MS = 15_000;
+
+/** Supabase Edge Runtime: keeps the function alive for a task that outlives the response. */
+declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void } | undefined;
+
+function finishInBackground(task: Promise<unknown>): void {
+  if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) EdgeRuntime.waitUntil(task);
+}
 
 function reply(status: number, body: unknown): Response {
   // Supabase Auth requires a JSON content type on every hook response, errors included.
@@ -65,12 +83,13 @@ async function withinLimit(bucket: string, max: number): Promise<boolean | null>
 }
 
 Deno.serve(async (req) => {
+  const startedAt = Date.now();
   if (req.method !== "POST") return reply(405, { error: { http_code: 405, message: "Method not allowed." } });
 
   const secret = Deno.env.get("SEND_SMS_HOOK_SECRET") ?? "";
   if (!secret) {
     console.error("[send-sms] SEND_SMS_HOOK_SECRET is not set");
-    return hookError(500, "SMS sending is not configured.");
+    return hookError(500, "SMS sending is not configured. (ref: sms-config)");
   }
 
   const payload = await req.text();
@@ -92,28 +111,49 @@ Deno.serve(async (req) => {
   const apiKey = Deno.env.get("FAST2SMS_API_KEY") ?? "";
   if (!apiKey) {
     console.error("[send-sms] FAST2SMS_API_KEY is not set");
-    return hookError(500, "SMS sending is not configured.");
+    return hookError(500, "SMS sending is not configured. (ref: sms-config)");
   }
 
+  const ending = mobile.slice(-2);
   // Fail closed: when the limiter is unavailable, do not spend SMS credit.
   const perNumber = await withinLimit(`sms:to:${mobile}`, intFromEnv("SMS_PER_NUMBER_DAILY", 10));
-  if (perNumber === null) return hookError(500, "Could not send the SMS. Please try again in a minute.");
-  if (!perNumber) return hookError(429, "Too many codes were sent to this number today. Please try again tomorrow.");
+  if (perNumber === null) return hookError(500, "Could not send the SMS. Please try again in a minute. (ref: sms-limiter)");
+  if (!perNumber) {
+    console.warn(`[send-sms] daily limit for one number reached (number ending ${ending})`);
+    return hookError(429, "Too many codes were sent to this number today. Please try again tomorrow.");
+  }
   const daily = await withinLimit("sms:all", intFromEnv("SMS_DAILY_LIMIT", 300));
-  if (daily === null) return hookError(500, "Could not send the SMS. Please try again in a minute.");
+  if (daily === null) return hookError(500, "Could not send the SMS. Please try again in a minute. (ref: sms-limiter)");
   if (!daily) {
     console.error("[send-sms] daily SMS limit reached");
     // 429, not 503: browsers' Supabase client reports any 502/503/504 as a network failure.
-    return hookError(429, "SMS codes are temporarily unavailable. Please try again later.");
+    return hookError(429, "SMS codes are temporarily unavailable. Please try again later. (ref: sms-daily)");
   }
 
-  const result = await sendOtpViaFast2Sms({ apiKey, mobile, otp, dlt: dltFromEnv() });
+  const sending = sendOtpViaFast2Sms({ apiKey, mobile, otp, dlt: dltFromEnv(), timeoutMs: FAST2SMS_TIMEOUT_MS });
+  const waited = await settleWithin(sending, ANSWER_WITHIN_MS - (Date.now() - startedAt));
+  if (!waited.done) {
+    // Fast2SMS is slow, not refusing: the code stays valid and the SMS usually arrives a little later.
+    console.warn(`[send-sms] Fast2SMS still sending after ${Date.now() - startedAt} ms (number ending ${ending}); finishing in the background`);
+    finishInBackground(
+      sending.then((late) => {
+        const took = Date.now() - startedAt;
+        if (late.ok) console.log(`[send-sms] sent late, after ${took} ms (number ending ${ending})`);
+        else console.error(`[send-sms] Fast2SMS did not accept the message after ${took} ms (number ending ${ending}): ${late.detail}`);
+      }),
+    );
+    return reply(200, {});
+  }
+
+  const result = waited.value;
   if (!result.ok) {
-    console.error(`[send-sms] Fast2SMS did not accept the message (number ending ${mobile.slice(-2)}): ${result.detail}`);
+    console.error(`[send-sms] Fast2SMS did not accept the message (number ending ${ending}): ${result.detail}`);
     if (result.providerCode === 427) {
       return hookError(400, "This number is on DND, so the code cannot be delivered. Please check your SMS settings.");
     }
-    return hookError(500, "Could not send the SMS. Please try again in a minute.");
+    const ref = result.providerCode ? `f2s-${result.providerCode}` : result.detail === "timeout" ? "f2s-timeout" : "f2s-network";
+    return hookError(500, `Could not send the SMS. Please try again in a minute. (ref: ${ref})`);
   }
+  console.log(`[send-sms] sent in ${Date.now() - startedAt} ms (number ending ${ending})`);
   return reply(200, {});
 });
