@@ -41,40 +41,88 @@ function webStorage(): AsyncStorage {
   };
 }
 
-function nativeSecureStorage(): AsyncStorage {
-  const plugin = () => import("capacitor-secure-storage-plugin").then((m) => m.SecureStoragePlugin);
-  return {
-    async getItem(key) {
-      const secure = await plugin();
+/** The parts of capacitor-secure-storage-plugin used here (injectable for tests). */
+export interface SecureStore {
+  get(opts: { key: string }): Promise<{ value: string }>;
+  set(opts: { key: string; value: string }): Promise<unknown>;
+  remove(opts: { key: string }): Promise<unknown>;
+}
+
+const loadSecurePlugin = (): Promise<SecureStore> =>
+  import("capacitor-secure-storage-plugin").then((m) => m.SecureStoragePlugin);
+
+/**
+ * Secure storage with a memory copy.
+ *
+ * The plugin encrypts with an RSA key held in the Android Keystore, 245 bytes per block, so one read
+ * of a ~3 KB session runs about a dozen private-key operations in the phone's secure hardware:
+ * hundreds of milliseconds to seconds on real phones. supabase-js reads the session before EVERY
+ * request, one at a time under its auth lock (5 s timeout, then it steals the lock and the waiting
+ * request fails). Without this cache the app hung on "loading" after sign-in while dozens of
+ * requests queued behind those reads. Now each key is read from the keystore once per app start;
+ * this WebView is the only writer, so the memory copy cannot go stale.
+ */
+export function nativeSecureStorage(plugin: () => Promise<SecureStore> = loadSecurePlugin): AsyncStorage {
+  const cache = new Map<string, string | null>();
+  const reading = new Map<string, Promise<string | null>>();
+
+  const readFromKeystore = async (key: string): Promise<string | null> => {
+    const secure = await plugin();
+    try {
+      const { value } = await secure.get({ key });
+      return value ?? null;
+    } catch {
+      // Not in secure storage yet: migrate a session written by an older app version.
+      let legacy: string | null = null;
       try {
-        const { value } = await secure.get({ key });
-        return value ?? null;
+        legacy = localStorage.getItem(key);
       } catch {
-        // Not in secure storage yet: migrate a session written by an older app version.
-        let legacy: string | null = null;
-        try {
-          legacy = localStorage.getItem(key);
-        } catch {
-          legacy = null;
-        }
-        if (legacy !== null) {
-          try {
-            await secure.set({ key, value: legacy });
-            localStorage.removeItem(key);
-          } catch {
-            /* keep the legacy copy if the keystore is unavailable */
-          }
-        }
-        return legacy;
+        legacy = null;
       }
+      if (legacy !== null) {
+        try {
+          await secure.set({ key, value: legacy });
+          localStorage.removeItem(key);
+        } catch {
+          /* keep the legacy copy if the keystore is unavailable */
+        }
+      }
+      return legacy;
+    }
+  };
+
+  return {
+    getItem(key) {
+      if (cache.has(key)) return Promise.resolve(cache.get(key) ?? null);
+      let pending = reading.get(key);
+      if (!pending) {
+        pending = readFromKeystore(key)
+          .catch(() => null)
+          .then((value) => {
+            // A write or removal that happened while reading is newer: keep it.
+            if (!cache.has(key)) cache.set(key, value);
+            return cache.get(key) ?? null;
+          })
+          .finally(() => reading.delete(key));
+        reading.set(key, pending);
+      }
+      return pending;
     },
     async setItem(key, value) {
-      const secure = await plugin();
-      await secure.set({ key, value });
+      cache.set(key, value);
+      try {
+        const secure = await plugin();
+        await secure.set({ key, value });
+      } catch (e) {
+        // Keystore unavailable: the session lives in memory for this app run (like the web
+        // storage when it is full), instead of failing the sign-in that is saving it.
+        console.warn("Could not save the sign-in to secure storage:", e);
+      }
     },
     async removeItem(key) {
-      const secure = await plugin();
+      cache.set(key, null);
       try {
+        const secure = await plugin();
         await secure.remove({ key });
       } catch {
         /* not present */
