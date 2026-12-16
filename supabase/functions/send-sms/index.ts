@@ -15,7 +15,7 @@
  *
  * Time limit: Supabase Auth waits at most 5 seconds for this hook, start-up and network included. If
  * it gives up, it discards the code and the app says the SMS failed, yet Fast2SMS often still delivers
- * it, and that code is then refused as wrong. So the hook answers within ANSWER_WITHIN_MS: a send that
+ * it, and that code is then refused as wrong. So the hook answers within ANSWER_WITHIN_MS (2.5 s): a send that
  * is still running carries on in the background (EdgeRuntime.waitUntil) and its outcome is logged.
  *
  * Error messages end with a short "(ref: …)" so a screenshot tells which step failed.
@@ -25,8 +25,11 @@ import { Webhook } from "npm:standardwebhooks@1.0.0";
 import { adminClient } from "../_shared/supabase.ts";
 import { type DltTemplate, indianMobileFromE164, sendOtpViaFast2Sms, settleWithin } from "../_shared/fast2sms.ts";
 
-/** Answer Supabase Auth by this time after the request arrived (its limit is 5 s, start-up included). */
-const ANSWER_WITHIN_MS = 3500;
+/**
+ * Answer Supabase Auth by this time after the function started. Its 5 s limit also covers start-up,
+ * which took about 2 s on a cold start (December 2026); Fast2SMS itself usually answers in under 1 s.
+ */
+const ANSWER_WITHIN_MS = 2500;
 /** How long a send may keep going in the background after the answer. */
 const FAST2SMS_TIMEOUT_MS = 15_000;
 
