@@ -17,6 +17,9 @@ updates:
     ignore:
       - dependency-name: "@capacitor/*"
         update-types: ["version-update:semver-major"]
+      # 0.15 and later require Capacitor 9; revisit when the app migrates.
+      - dependency-name: "capacitor-secure-storage-plugin"
+        versions: [">=0.15.0"]
     groups:
       # Listed first: a dependency joins the first group it matches.
       capacitor:
