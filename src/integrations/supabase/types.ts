@@ -409,14 +409,14 @@ isOneToOne: false
                   ]
                 },"supplier_materials": {
                   Row: {
-                    "created_at": string,"id": string,"is_out_of_stock": boolean | null,"name": string,"supplier_id": string,"updated_at": string
+                    "category": string | null,"created_at": string,"id": string,"is_out_of_stock": boolean | null,"name": string,"supplier_id": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "created_at"?: string,"id"?: string,"is_out_of_stock"?: boolean | null,"name": string,"supplier_id": string,"updated_at"?: string
+                    "category"?: string | null,"created_at"?: string,"id"?: string,"is_out_of_stock"?: boolean | null,"name": string,"supplier_id": string,"updated_at"?: string
                   }
                   Update: {
-                    "created_at"?: string,"id"?: string,"is_out_of_stock"?: boolean | null,"name"?: string,"supplier_id"?: string,"updated_at"?: string
+                    "category"?: string | null,"created_at"?: string,"id"?: string,"is_out_of_stock"?: boolean | null,"name"?: string,"supplier_id"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
