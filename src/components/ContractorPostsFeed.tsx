@@ -43,6 +43,7 @@ import {
 } from "@/services/feedRealtimeService";
 import { RealtimeTimeAgo, formatRealtimeTimeAgo } from "@/lib/timeUtils";
 import { fallbackToOriginal, thumbnailUrl, uploadMedia } from "@/lib/mediaUpload";
+import { deleteContractorPost, publishContractorPost } from "@/services/contractorPostService";
 
 export type PostMediaType = "image" | "video" | "document" | "before_after";
 
@@ -137,6 +138,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
 
   // Post to delete confirmation modal state
   const [postToDelete, setPostToDelete] = useState<string | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   // ── Load & Seed Posts ──
   useEffect(() => {
@@ -474,7 +476,8 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
 
     setIsPublishing(true);
     try {
-      const newPost: ContractorPost = {
+      if (!user?.id) throw new Error("Please sign in before publishing a post.");
+      const newPost = {
         id: `post_${Date.now()}_${Math.random().toString(36).substring(7)}`,
         contractorId,
         contractorName,
@@ -482,16 +485,25 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
         trade,
         isVerified: Boolean(isVerified),
         content: trimmed,
-        media: finalMedia,
+        media: finalMedia.map(({ type, url, name, size, beforeUrl, afterUrl }) => ({
+          type, url, name, size, beforeUrl, afterUrl,
+        })),
         createdAt: new Date().toISOString(),
         likesCount: 0,
         likedByMe: false,
         comments: [],
         sharesCount: 0,
-      };
+      } satisfies ContractorPost;
 
-      const updated = [newPost, ...posts];
-      await persistPosts(updated);
+      const saved = await publishContractorPost(user.id, newPost, contractorId);
+      try {
+        localStorage.setItem(`screww_contractor_posts_${saved.contractorId}`, JSON.stringify(saved.posts));
+        localStorage.setItem(`screww_contractor_posts_${user.id}`, JSON.stringify(saved.posts));
+      } catch (cacheError) {
+        console.warn("Post published, but could not update the local cache:", cacheError);
+      }
+      setPosts((previous) => [newPost, ...previous.filter((post) => post.id !== newPost.id)]);
+      window.dispatchEvent(new Event("screww_contractor_posts_updated"));
 
       // Reset composer
       setContent("");
@@ -519,7 +531,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
       toast.success("Post published to your feed!");
     } catch (err) {
       console.error("Error creating post:", err);
-      toast.error("Failed to publish post. Please try again.");
+      toast.error(err instanceof Error ? err.message : "Failed to publish post. Please try again.");
     } finally {
       setIsPublishing(false);
     }
@@ -680,12 +692,28 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
     setPostToDelete(postId);
   };
 
-  const handleConfirmDeletePost = () => {
+  const handleConfirmDeletePost = async () => {
     if (!postToDelete) return;
-    const updated = posts.filter((p) => p.id !== postToDelete);
-    persistPosts(updated);
-    toast.success("Post removed.");
-    setPostToDelete(null);
+    setIsDeleting(true);
+    try {
+      if (!user?.id) throw new Error("Please sign in before deleting a post.");
+      const saved = await deleteContractorPost(user.id, contractorId, postToDelete);
+      try {
+        localStorage.setItem(`screww_contractor_posts_${saved.contractorId}`, JSON.stringify(saved.posts));
+        localStorage.setItem(`screww_contractor_posts_${user.id}`, JSON.stringify(saved.posts));
+      } catch (cacheError) {
+        console.warn("Post deleted, but could not update the local cache:", cacheError);
+      }
+      setPosts((previous) => previous.filter((post) => post.id !== postToDelete));
+      window.dispatchEvent(new Event("screww_contractor_posts_updated"));
+      toast.success("Post removed.");
+      setPostToDelete(null);
+    } catch (err) {
+      console.error("Error deleting post:", err);
+      toast.error(err instanceof Error ? err.message : "Failed to delete post. Please try again.");
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   return (
@@ -1315,6 +1343,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
               size="sm"
               className="text-xs font-semibold"
               onClick={() => setPostToDelete(null)}
+              disabled={isDeleting}
             >
               Cancel
             </Button>
@@ -1323,6 +1352,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
               size="sm"
               className="text-xs font-semibold bg-red-600 hover:bg-red-700 text-white"
               onClick={handleConfirmDeletePost}
+              disabled={isDeleting}
             >
               Confirm Delete
             </Button>

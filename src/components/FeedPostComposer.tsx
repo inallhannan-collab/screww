@@ -29,6 +29,7 @@ import { createNotification } from "@/services/notificationService";
 import { isGenericContractorName, sanitizeContractorName } from "@/lib/contractorUtils";
 import { getNowIST } from "@/lib/timeUtils";
 import { MAX_VIDEO_BYTES, fallbackToOriginal, thumbnailUrl, uploadMedia } from "@/lib/mediaUpload";
+import { publishContractorPost } from "@/services/contractorPostService";
 
 export interface FeedPostComposerProps {
   onPostCreated?: () => void;
@@ -311,15 +312,10 @@ export const FeedPostComposer: React.FC<FeedPostComposerProps> = ({ onPostCreate
       return;
     }
 
-    const localProfRaw = user?.id ? localStorage.getItem(`screww_contractor_profile_${user.id}`) : localStorage.getItem("screww_contractor_profile");
-    let resolvedLocalId: string | null = null;
-    if (localProfRaw) {
-      try {
-        const p = JSON.parse(localProfRaw);
-        resolvedLocalId = p.id || p.user_id;
-      } catch { /* ignore */ }
+    if (!user?.id) {
+      toast.error("Please sign in again before publishing.");
+      return;
     }
-    const contractorId = contractorProfile?.id || resolvedLocalId || user?.id || "contractor";
     const contractorName = contractorProfile?.businessName || "Professional";
     const contractorAvatar = contractorProfile?.avatarUrl || "";
     const isVerified = Boolean(contractorProfile?.isVerified);
@@ -333,8 +329,7 @@ export const FeedPostComposer: React.FC<FeedPostComposerProps> = ({ onPostCreate
       const newPostId = `post_${Date.now()}_${Math.random().toString(36).substring(7)}`;
       const newPost = {
         id: newPostId,
-        contractorId,
-        contractorUserId: user?.id,
+        contractorUserId: user.id,
         contractorName,
         contractorAvatar,
         trade: tradeCategory,
@@ -348,93 +343,14 @@ export const FeedPostComposer: React.FC<FeedPostComposerProps> = ({ onPostCreate
         sharesCount: 0,
       };
 
-      // 1. Fetch existing posts for this contractor from Supabase
-      let existingPosts: any[] = [];
+      const { contractorId, posts } = await publishContractorPost(user.id, newPost);
+
       try {
-        const { data } = await supabase
-          .from("contractor_profiles")
-          .select("reference_contacts")
-          .eq("id", contractorId)
-          .maybeSingle();
-
-        if (data?.reference_contacts && typeof data.reference_contacts === "object") {
-          const refs = data.reference_contacts as any;
-          if (Array.isArray(refs.social_posts)) {
-            existingPosts = refs.social_posts;
-          }
-        }
-      } catch (e) {
-        console.warn("Could not fetch remote posts:", e);
+        localStorage.setItem(`screww_contractor_posts_${contractorId}`, JSON.stringify(posts));
+        localStorage.setItem(`screww_contractor_posts_${user.id}`, JSON.stringify(posts));
+      } catch (cacheError) {
+        console.warn("Post published, but could not update the local cache:", cacheError);
       }
-
-      // If contractorId differs from user_id, also check by user_id
-      if (existingPosts.length === 0 && user?.id) {
-        try {
-          const { data } = await supabase
-            .from("contractor_profiles")
-            .select("reference_contacts")
-            .eq("user_id", user.id)
-            .maybeSingle();
-
-          if (data?.reference_contacts && typeof data.reference_contacts === "object") {
-            const refs = data.reference_contacts as any;
-            if (Array.isArray(refs.social_posts)) {
-              existingPosts = refs.social_posts;
-            }
-          }
-        } catch { /* ignore */ }
-      }
-
-      const updatedPosts = [newPost, ...existingPosts];
-
-      // 2. Persist to Supabase contractor_profiles reference_contacts
-      try {
-        const { data: currentDoc } = await supabase
-          .from("contractor_profiles")
-          .select("id, user_id, reference_contacts")
-          .eq("id", contractorId)
-          .maybeSingle();
-
-        const currentRef = (currentDoc?.reference_contacts && typeof currentDoc.reference_contacts === "object")
-          ? currentDoc.reference_contacts
-          : {};
-
-        const newRef = {
-          ...(currentRef as any),
-          social_posts: updatedPosts as any,
-        };
-
-        // Only the profile owner may persist posts (the RPC writes the caller's own profile).
-        if (!user?.id || (currentDoc?.user_id && currentDoc.user_id !== user.id)) return;
-        let saved = false;
-        {
-          try {
-            const { error: rpcErr } = await (supabase.rpc as any)("save_contractor_profile_direct", {
-              p_reference_contacts: newRef,
-            });
-            if (!rpcErr) saved = true;
-          } catch (rpcErr) {
-            console.warn("RPC direct save failed, falling back to update:", rpcErr);
-          }
-        }
-
-        if (!saved) {
-          await supabase
-            .from("contractor_profiles")
-            .update({
-              reference_contacts: newRef as any,
-            })
-            .eq("id", contractorId);
-        }
-      } catch (syncErr) {
-        console.warn("Could not sync post to cloud database:", syncErr);
-      }
-
-      // 3. Persist to localStorage for instantaneous local sync across tabs
-      const localKey1 = `screww_contractor_posts_${contractorId}`;
-      const localKey2 = user?.id ? `screww_contractor_posts_${user.id}` : null;
-      localStorage.setItem(localKey1, JSON.stringify(updatedPosts));
-      if (localKey2) localStorage.setItem(localKey2, JSON.stringify(updatedPosts));
 
       // 4. Dispatch events to notify Feed page and triggers re-ranking
       window.dispatchEvent(new Event("screww_contractor_posts_updated"));

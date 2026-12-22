@@ -201,6 +201,7 @@ const OnboardingRouteGuard = () => {
       return;
     }
 
+    let cancelled = false;
     // Authoritative check against Supabase contractor_profiles (first run per session only)
     supabase
       .from("contractor_profiles")
@@ -209,8 +210,10 @@ const OnboardingRouteGuard = () => {
       .maybeSingle()
       .then(
         ({ data, error }) => {
+          if (cancelled) return;
           if (error) {
             // Network/DB error — do NOT redirect; assume complete to avoid false lockouts
+            console.warn("Could not check contractor onboarding status:", error);
             return;
           }
           if (data && data.onboarding_completed === true) {
@@ -226,10 +229,13 @@ const OnboardingRouteGuard = () => {
           }
           // data === null means no profile row yet — do NOT redirect (profile may still be creating)
         },
-        () => {
-          // Promise rejection — silently ignore, do NOT redirect
+        (error) => {
+          if (!cancelled) console.warn("Could not check contractor onboarding status:", error);
         }
       );
+    return () => {
+      cancelled = true;
+    };
   }, [user, role, loading, location.pathname, navigate]);
 
   return null;
@@ -273,26 +279,10 @@ const AuthRequiredGuard = () => {
 
 const App = () => {
   useEffect(() => {
-    // Purge legacy shared and contaminated cache keys
+    // Purge legacy shared cache keys.
     try {
       localStorage.removeItem("screww_contractor_profile");
       localStorage.removeItem("screww_onboarding_completed");
-      const keysToRemove: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k) {
-          const val = localStorage.getItem(k) || "";
-          if (
-            val.includes("ewrtyui") ||
-            val.includes("234566666") ||
-            val.includes("dfg") ||
-            val.includes("Hannan inall")
-          ) {
-            keysToRemove.push(k);
-          }
-        }
-      }
-      keysToRemove.forEach((k) => localStorage.removeItem(k));
     } catch { /* ignore */ }
 
     // Prevent Radix UI from locking body scroll and breaking sticky/fixed headers

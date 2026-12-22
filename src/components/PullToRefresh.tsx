@@ -26,7 +26,8 @@ const PullToRefresh: React.FC = () => {
   const startYRef = useRef(0);
   const startXRef = useRef(0);
   const isPullingRef = useRef(false);
-  const cancelledRef = useRef(false);
+  const isTrackingRef = useRef(false);
+  const pullDistanceRef = useRef(0);
 
   const isTouchDevice = useCallback(() => {
     if (typeof window === "undefined") return false;
@@ -40,7 +41,8 @@ const PullToRefresh: React.FC = () => {
     if (!isTouchDevice()) return;
 
     const handleTouchStart = (e: TouchEvent) => {
-      if (e.touches.length > 1) return;
+      isTrackingRef.current = false;
+      if (e.touches.length !== 1) return;
 
       // Only start tracking when the page is scrolled to the very top
       if (window.scrollY > 4) return;
@@ -57,16 +59,24 @@ const PullToRefresh: React.FC = () => {
         return;
       }
 
+      let ancestor: HTMLElement | null = target;
+      while (ancestor && ancestor !== document.body && ancestor !== document.documentElement) {
+        const overflowY = window.getComputedStyle(ancestor).overflowY;
+        if ((overflowY === "auto" || overflowY === "scroll") && ancestor.scrollTop > 0) return;
+        ancestor = ancestor.parentElement;
+      }
+
       startYRef.current = e.touches[0].clientY;
       startXRef.current = e.touches[0].clientX;
       isPullingRef.current = false;
-      cancelledRef.current = false;
+      isTrackingRef.current = true;
     };
 
     const handleTouchMove = (e: TouchEvent) => {
-      if (cancelledRef.current) return;
-      if (window.scrollY > 4) {
-        cancelledRef.current = true;
+      if (!isTrackingRef.current) return;
+      if (e.touches.length !== 1 || window.scrollY > 4) {
+        isTrackingRef.current = false;
+        pullDistanceRef.current = 0;
         setPullDistance(0);
         return;
       }
@@ -77,7 +87,7 @@ const PullToRefresh: React.FC = () => {
       // Must be pulling DOWN and predominantly vertical
       if (dy <= 0 || dy < dx * 1.5) {
         if (!isPullingRef.current) {
-          cancelledRef.current = true;
+          isTrackingRef.current = false;
           return;
         }
       }
@@ -85,19 +95,21 @@ const PullToRefresh: React.FC = () => {
       isPullingRef.current = true;
       // Apply rubber-band resistance — pull feels progressively harder
       const resistance = 0.45;
-      const visual = Math.min(dy * resistance, MAX_PULL);
+      const visual = Math.max(0, Math.min(dy * resistance, MAX_PULL));
+      pullDistanceRef.current = visual;
       setPullDistance(visual);
     };
 
     const handleTouchEnd = () => {
-      if (!isPullingRef.current || cancelledRef.current) {
+      if (!isTrackingRef.current || !isPullingRef.current) {
         setPullDistance(0);
         isPullingRef.current = false;
-        cancelledRef.current = false;
+        isTrackingRef.current = false;
+        pullDistanceRef.current = 0;
         return;
       }
 
-      if (pullDistance >= THRESHOLD * 0.45) {
+      if (pullDistanceRef.current >= THRESHOLD * 0.45) {
         // Threshold met — animate briefly then reload
         setIsReleasing(true);
         setTimeout(() => {
@@ -109,19 +121,29 @@ const PullToRefresh: React.FC = () => {
       }
 
       isPullingRef.current = false;
-      cancelledRef.current = false;
+      isTrackingRef.current = false;
+      pullDistanceRef.current = 0;
+    };
+
+    const handleTouchCancel = () => {
+      isTrackingRef.current = false;
+      isPullingRef.current = false;
+      pullDistanceRef.current = 0;
+      setPullDistance(0);
     };
 
     window.addEventListener("touchstart", handleTouchStart, { passive: true });
     window.addEventListener("touchmove", handleTouchMove, { passive: true });
     window.addEventListener("touchend", handleTouchEnd, { passive: true });
+    window.addEventListener("touchcancel", handleTouchCancel, { passive: true });
 
     return () => {
       window.removeEventListener("touchstart", handleTouchStart);
       window.removeEventListener("touchmove", handleTouchMove);
       window.removeEventListener("touchend", handleTouchEnd);
+      window.removeEventListener("touchcancel", handleTouchCancel);
     };
-  }, [isTouchDevice, pullDistance]);
+  }, [isTouchDevice]);
 
   if (pullDistance <= 2 && !isReleasing) return null;
 

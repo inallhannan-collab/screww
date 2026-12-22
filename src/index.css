@@ -529,7 +529,7 @@ html.dark [class*="divide-"] > :not([hidden]) ~ :not([hidden]) {
 }
 
 /* 7. Inputs, Selects, and Textareas */
-html.dark input:not([type="checkbox"]):not([type="radio"]),
+html.dark input:not([type="checkbox"]):not([type="radio"]):not([data-input-otp]),
 html.dark textarea,
 html.dark select,
 html.dark [role="combobox"] {

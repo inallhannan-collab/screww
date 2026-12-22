@@ -48,8 +48,11 @@ export interface SecureStore {
   remove(opts: { key: string }): Promise<unknown>;
 }
 
-const loadSecurePlugin = (): Promise<SecureStore> =>
-  import("capacitor-secure-storage-plugin").then((m) => m.SecureStoragePlugin);
+type SecureStoreModule = { SecureStoragePlugin: SecureStore };
+
+// Capacitor's plugin proxy exposes a "then" method, so resolving a promise with the proxy hangs.
+const loadSecurePlugin = (): Promise<SecureStoreModule> =>
+  import("capacitor-secure-storage-plugin");
 
 /**
  * Secure storage with a memory copy.
@@ -62,12 +65,12 @@ const loadSecurePlugin = (): Promise<SecureStore> =>
  * requests queued behind those reads. Now each key is read from the keystore once per app start;
  * this WebView is the only writer, so the memory copy cannot go stale.
  */
-export function nativeSecureStorage(plugin: () => Promise<SecureStore> = loadSecurePlugin): AsyncStorage {
+export function nativeSecureStorage(plugin: () => Promise<SecureStoreModule> = loadSecurePlugin): AsyncStorage {
   const cache = new Map<string, string | null>();
   const reading = new Map<string, Promise<string | null>>();
 
   const readFromKeystore = async (key: string): Promise<string | null> => {
-    const secure = await plugin();
+    const { SecureStoragePlugin: secure } = await plugin();
     try {
       const { value } = await secure.get({ key });
       return value ?? null;
@@ -111,7 +114,7 @@ export function nativeSecureStorage(plugin: () => Promise<SecureStore> = loadSec
     async setItem(key, value) {
       cache.set(key, value);
       try {
-        const secure = await plugin();
+        const { SecureStoragePlugin: secure } = await plugin();
         await secure.set({ key, value });
       } catch (e) {
         // Keystore unavailable: the session lives in memory for this app run (like the web
@@ -122,7 +125,7 @@ export function nativeSecureStorage(plugin: () => Promise<SecureStore> = loadSec
     async removeItem(key) {
       cache.set(key, null);
       try {
-        const secure = await plugin();
+        const { SecureStoragePlugin: secure } = await plugin();
         await secure.remove({ key });
       } catch {
         /* not present */

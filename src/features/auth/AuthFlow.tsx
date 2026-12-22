@@ -496,11 +496,12 @@ export function AuthFlow({ initialView = "signin", roleHint, onAuthenticated, on
             onComplete={(v: string) => void handleVerify(v)}
             inputMode="numeric"
             autoComplete="one-time-code"
+            aria-label="6-digit SMS code"
             disabled={busy}
           >
             <InputOTPGroup>
               {[0, 1, 2, 3, 4, 5].map((i) => (
-                <InputOTPSlot key={i} index={i} className="h-12 w-11 text-lg" />
+                <InputOTPSlot key={i} index={i} className="h-12 w-11 border-foreground/60 text-lg" />
               ))}
             </InputOTPGroup>
           </InputOTP>

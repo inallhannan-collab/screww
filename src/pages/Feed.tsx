@@ -21,6 +21,7 @@ import {
   Bookmark,
   Play,
   Lock,
+  Trash2,
 } from "lucide-react";
 import ScrewwIcon from "@/components/ScrewwIcon";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,8 @@ import { Input } from "@/components/ui/input";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -62,6 +65,7 @@ import {
 import { isGenericContractorName, sanitizeContractorName } from "@/lib/contractorUtils";
 import { RealtimeTimeAgo, formatRealtimeTimeAgo, getNowIST } from "@/lib/timeUtils";
 import { fallbackToOriginal, thumbnailUrl } from "@/lib/mediaUpload";
+import { deleteContractorPost } from "@/services/contractorPostService";
 
 export interface FeedMediaItem {
   type: "image" | "video";
@@ -266,13 +270,14 @@ const syncPostInteractionToStorage = (
 };
 
 // Single Contractor Feed Card Component
-const FeedPostCard: React.FC<{
+export const FeedPostCard: React.FC<{
   post: FeedPost;
   onOpenLightbox: (images: FeedMediaItem[], index: number) => void;
   onUpdatePost?: (postId: string, update: Partial<FeedPost>) => void;
   isSaved?: boolean;
   onToggleSave?: (post: FeedPost) => void;
-}> = ({ post, onOpenLightbox, onUpdatePost, isSaved, onToggleSave }) => {
+  onDeletePost: (postId: string) => void;
+}> = ({ post, onOpenLightbox, onUpdatePost, isSaved, onToggleSave, onDeletePost }) => {
   const { user, openAuthModal } = useAuth();
   const cardRef = useRef<HTMLElement>(null);
   const [isInViewport, setIsInViewport] = useState(false);
@@ -299,6 +304,8 @@ const FeedPostCard: React.FC<{
   const [showComments, setShowComments] = useState(false);
   const [comments, setComments] = useState<FeedComment[]>(() => post.comments || []);
   const [newCommentText, setNewCommentText] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const [currentMediaIdx, setCurrentMediaIdx] = useState(0);
   const [showFullCaption, setShowFullCaption] = useState(false);
@@ -326,6 +333,37 @@ const FeedPostCard: React.FC<{
       : null) ||
     post.contractorId ||
     "contractor";
+
+  const handleDeletePost = async () => {
+    if (!user?.id) return;
+    setIsDeleting(true);
+    try {
+      const saved = await deleteContractorPost(user.id, targetContractorId, post.id);
+      try {
+        localStorage.setItem(`screww_contractor_posts_${saved.contractorId}`, JSON.stringify(saved.posts));
+        localStorage.setItem(`screww_contractor_posts_${user.id}`, JSON.stringify(saved.posts));
+        for (const key of ["screww_feed_contractor_posts", "screww_feed_posts_cache"]) {
+          const cached = localStorage.getItem(key);
+          if (!cached) continue;
+          const parsed = JSON.parse(cached);
+          if (Array.isArray(parsed)) {
+            localStorage.setItem(key, JSON.stringify(parsed.filter((item) => item?.id !== post.id)));
+          }
+        }
+      } catch (cacheError) {
+        console.warn("Post deleted, but could not update the local cache:", cacheError);
+      }
+      setConfirmDelete(false);
+      onDeletePost(post.id);
+      window.dispatchEvent(new Event("screww_contractor_posts_updated"));
+      toast.success("Post removed.");
+    } catch (error) {
+      console.error("Error deleting post:", error);
+      toast.error(error instanceof Error ? error.message : "Failed to delete post. Please try again.");
+    } finally {
+      setIsDeleting(false);
+    }
+  };
 
   // Use parent isSaved prop if provided to eliminate duplicate global listeners
   const [localSavedFallback, setLocalSavedFallback] = useState<boolean>(() => isPostSaved(post.id, user?.id));
@@ -663,6 +701,25 @@ const FeedPostCard: React.FC<{
             </p>
           </div>
         </div>
+        {isSelf && (
+          <>
+            <button type="button" aria-label="Delete post" onClick={() => setConfirmDelete(true)} className="p-2 text-gray-500 hover:text-red-600">
+              <Trash2 className="h-4 w-4" />
+            </button>
+            <Dialog open={confirmDelete} onOpenChange={(open) => { if (!isDeleting) setConfirmDelete(open); }}>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Delete post?</DialogTitle>
+                  <DialogDescription>This action cannot be undone.</DialogDescription>
+                </DialogHeader>
+                <DialogFooter>
+                  <Button variant="outline" disabled={isDeleting} onClick={() => setConfirmDelete(false)}>Cancel</Button>
+                  <Button variant="destructive" disabled={isDeleting} onClick={handleDeletePost}>Confirm Delete</Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          </>
+        )}
       </div>
 
       {/* Media Viewport with Instagram-style single frame & photo navigation (only if photos/videos exist) */}
@@ -2019,7 +2076,7 @@ const Feed = () => {
 
   return (
     <Layout hideFooter={true}>
-      <div className="relative w-full h-[calc(100dvh-7.5rem)] lg:h-[calc(100dvh-4rem)] bg-[#fafafa] dark:bg-[#121212] overflow-hidden select-none">
+      <div className="relative w-full h-[calc(100dvh-7.5rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] lg:h-[calc(100dvh-4rem-env(safe-area-inset-top,0px))] bg-[#fafafa] dark:bg-[#121212] overflow-hidden select-none">
         {/* Fixed Contractor Post Button strictly for contractor accounts (hidden on single post view) */}
         {!targetPostId && isContractorUser && (
           <div className="absolute top-0 left-0 right-0 z-30 flex items-center justify-end px-4 sm:px-8 py-3 bg-gradient-to-b from-[#fafafa] dark:from-[#121212] via-[#fafafa]/90 dark:via-[#121212]/90 to-transparent pointer-events-none">
@@ -2040,7 +2097,7 @@ const Feed = () => {
         <div
           ref={feedContainerRef}
           tabIndex={0}
-          className={`w-full h-full overflow-y-auto overscroll-y-contain snap-y snap-proximity scroll-smooth no-scrollbar focus:outline-none flex flex-col items-center px-2 sm:px-4 ${
+          className={`w-full h-full overflow-y-auto overscroll-y-contain no-scrollbar focus:outline-none flex flex-col items-center px-2 sm:px-4 ${
             targetPostId ? "pt-4 pb-16" : isContractorUser ? "pt-16 pb-12" : "pt-4 pb-12"
           }`}
         >
@@ -2077,6 +2134,7 @@ const Feed = () => {
                     onUpdatePost={handleUpdatePost}
                     isSaved={savedPostIds.has(targetPost.id)}
                     onToggleSave={handleToggleSavePost}
+                    onDeletePost={(id) => setPosts((previous) => previous.filter((item) => item.id !== id))}
                   />
 
                   <div className="w-full flex items-center justify-center pt-2">
@@ -2129,7 +2187,7 @@ const Feed = () => {
                 key={post.id}
                 id={`feed-post-${index}`}
                 data-post-index={index}
-                className="w-full max-w-[480px] sm:max-w-[500px] snap-start shrink-0 mb-4 sm:mb-6 scroll-mt-4 sm:scroll-mt-6"
+                className="w-full max-w-[480px] sm:max-w-[500px] shrink-0 mb-4 sm:mb-6 scroll-mt-4 sm:scroll-mt-6"
               >
                 <FeedPostCard
                   post={post}
@@ -2137,6 +2195,7 @@ const Feed = () => {
                   onUpdatePost={handleUpdatePost}
                   isSaved={savedPostIds.has(post.id)}
                   onToggleSave={handleToggleSavePost}
+                  onDeletePost={(id) => setPosts((previous) => previous.filter((item) => item.id !== id))}
                 />
               </div>
             ))

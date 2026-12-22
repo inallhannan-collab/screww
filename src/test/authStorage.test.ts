@@ -7,6 +7,22 @@ import { createClient } from "@supabase/supabase-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { nativeSecureStorage, type SecureStore } from "@/integrations/supabase/authStorage";
 
+const nativePlugin = vi.hoisted(() => {
+  const get = vi.fn().mockResolvedValue({ value: "stored-session" });
+  const store = { get, set: vi.fn(), remove: vi.fn() };
+  const proxy = new Proxy(store, {
+    get(target, key, receiver) {
+      if (key === "then") return () => {};
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  return { get, proxy };
+});
+
+vi.mock("capacitor-secure-storage-plugin", () => ({
+  SecureStoragePlugin: nativePlugin.proxy,
+}));
+
 const KEY = "sb-test-auth-token";
 
 /** A fake keystore whose reads take `delayMs`, like the real one on a phone. */
@@ -28,11 +44,17 @@ function fakeKeystore(initial: Record<string, string> = {}, delayMs = 5) {
       return { value: true };
     }),
   } satisfies SecureStore;
-  return { store, data, plugin: () => Promise.resolve(store) };
+  return { store, data, plugin: () => Promise.resolve({ SecureStoragePlugin: store }) };
 }
 
 describe("nativeSecureStorage", () => {
   beforeEach(() => localStorage.clear());
+
+  it("loads the native plugin without treating its proxy as a promise", async () => {
+    const storage = nativeSecureStorage();
+    await expect(storage.getItem(KEY)).resolves.toBe("stored-session");
+    expect(nativePlugin.get).toHaveBeenCalledWith({ key: KEY });
+  }, 1000);
 
   it("reads each key from the keystore once, also when many reads arrive together", async () => {
     const { store, plugin } = fakeKeystore({ [KEY]: "session-json" }, 20);
