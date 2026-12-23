@@ -522,8 +522,8 @@ export function AuthFlow({ initialView = "signin", roleHint, onAuthenticated, on
             </>
           )}
           {codePurpose === "signup" && (
-            <p className="text-xs text-muted-foreground">
-              Already registered with this number?{" "}
+            <p className="rounded-xl border border-border bg-muted/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+              No SMS? If this number already has a Screww account, no code is sent.{" "}
               <button type="button" onClick={() => go("signin")} className="font-semibold text-primary hover:underline">
                 Sign in
               </button>{" "}

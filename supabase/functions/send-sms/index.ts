@@ -154,6 +154,11 @@ Deno.serve(async (req) => {
     if (result.providerCode === 427) {
       return hookError(400, "This number is on DND, so the code cannot be delivered. Please check your SMS settings.");
     }
+    if (result.providerCode === 995) {
+      // Fast2SMS's own spam guard: it refuses repeated messages to one number within a short time.
+      // Testing with your own number trips it; waiting a few minutes clears it.
+      return hookError(429, "Too many codes were sent to this number a moment ago. Please wait a few minutes and try again.");
+    }
     const ref = result.providerCode ? `f2s-${result.providerCode}` : result.detail === "timeout" ? "f2s-timeout" : "f2s-network";
     return hookError(500, `Could not send the SMS. Please try again in a minute. (ref: ${ref})`);
   }

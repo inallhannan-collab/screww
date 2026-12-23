@@ -103,12 +103,28 @@ Error messages end with a short reference, so a screenshot tells which step fail
 | `sms-hourly` | Supabase's project-wide "SMS messages sent per hour" cap (section 4, step 4). Every create-account, resend and forgot-password request counts, even ones that send nothing. | Authentication → Rate Limits: raise it (for example to 100). The hook still caps the day at `SMS_DAILY_LIMIT` (300) and 10 per number. |
 | `sms-daily` | The hook's own daily cap (`SMS_DAILY_LIMIT`, default 300) | Wait for tomorrow, or raise the secret if the Fast2SMS wallet allows. |
 | `sms-limiter` | The hook could not reach the database | Edge Functions → `send-sms` → Logs (`rate limiter failed`). |
-| `f2s-<number>` | Fast2SMS refused the message, with its status code | Fast2SMS dashboard: wallet balance, DLT sender/template status. |
+| `f2s-412`, `f2s-413`, `f2s-430`, `f2s-431` | Fast2SMS does not accept the API key (wrong, regenerated, disabled or expired) | Fast2SMS → Dev API: copy the **current** key into Edge Functions → Secrets → `FAST2SMS_API_KEY`, then try again. The key in your local `.env` is not the one production uses. |
+| `f2s-432`, `f2s-414` | The key is limited to certain IP addresses, or the IP is blacklisted. Supabase Edge Functions have no fixed IP, so an IP limit always fails. | Fast2SMS → Dev API → the key's permissions: remove the IP restriction. |
+| `f2s-416`, `f2s-999` | Wallet empty, or the first ₹100 recharge was never made (Fast2SMS refuses all API sends until then) | Recharge the Fast2SMS wallet by ₹100 or more. |
+| `f2s-996`, `f2s-998` | OTP route (used when the DLT secrets are not set) needs website verification, or is blocked for the account | Set the DLT secrets (step 3), or finish "OTP Message" website verification in Fast2SMS. |
+| `f2s-406`, `f2s-424`, `f2s-425`, `f2s-434`, `f2s-500` | DLT sender id or template is invalid, blocked, not added in the panel, or the code does not fit the template's variable | Fast2SMS → DLT SMS: sender `SCREWW` and Message ID `224973` approved, with exactly one `{#var#}`. Check `FAST2SMS_SENDER_ID` / `FAST2SMS_TEMPLATE_ID`. |
+| `f2s-415` | Fast2SMS account disabled or blocked | Contact Fast2SMS support. |
+| `f2s-<other number>` | Fast2SMS refused the message | Its text is in Edge Functions → `send-sms` → Logs; full list: https://docs.fast2sms.com/reference/error-code-list |
+| (no reference) "Too many codes were sent to this number a moment ago" | Fast2SMS status 995: its spam guard refuses repeated messages to one number. Repeated tests with your own number cause it. | Wait a few minutes. |
 | `f2s-timeout`, `f2s-network` | Fast2SMS did not answer | Usually passes; try again. |
 | `hook_timeout`, `unexpected_failure`, other codes | Supabase Auth's own error | Authentication → Logs, filtered on the time of the screenshot. |
 | `sms-config` | A secret is missing | Edge Functions → Secrets: `SEND_SMS_HOOK_SECRET`, `FAST2SMS_API_KEY`. |
 
 "Please wait 42 seconds before asking for another code" is Supabase's one-code-per-minute rule for each number, not an error.
+
+### The screen says "code sent", but no SMS comes
+
+These are not failures of the screen; check them in this order:
+1. **The number already has an account** (sign-up) or **has no account** (forgot password). Supabase answers the same way and sends nothing, so the screen never reveals who is registered. Try "Sign in", or create the account with another number.
+2. **The hook answered before Fast2SMS finished.** The hook replies within 2.5 s (Supabase gives up at 5 s). If Fast2SMS is still busy then, a later refusal (wrong key, empty wallet, DND, spam guard) is only in Edge Functions → `send-sms` → Logs: look for `Fast2SMS did not accept the message … after N ms`. It is the usual reason for "no error, no SMS" right after the function has been idle.
+3. **The number is on DND** and the DLT template is a promotional one. Fast2SMS may accept the message and the operator drops it. Use a transactional/service-implicit OTP template.
+4. **An old Android build.** Builds up to `1.0.3` (versionCode 4, 17 Nov) call `https://screww.in/.netlify/functions/send-sms-otp`, which no longer exists (404), so they never send a code. They also predate the "Update required" screen (added 12 Dec), so `min_supported_app_version` cannot reach them: only an update from Google Play fixes them. Builds from `1.1.1` (15 Dec) on have the new sign-in. Find the installed version in Android → Settings → Apps → Screww. `latest_app_version` and `min_supported_app_version` in `app_config` were both still `1.0.0` on 2026-12-23, so even builds that have the screen are never told to update (MANUAL_STEPS B3).
+5. **Supabase's own limits.** One code per number per 60 s, and "SMS messages sent per hour" (`sms-hourly`).
 
 Signing out ends the sign-in on that device only. Changing the password (including "Forgot password") signs the account out on its other devices, on purpose.
 
