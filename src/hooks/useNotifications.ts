@@ -1,5 +1,7 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
+import { inAppPath } from "@/lib/siteUrl";
 import { supabase } from "@/integrations/supabase/client";
 import { 
   AppNotification, 
@@ -71,8 +73,31 @@ export function listenToNotificationChanges(userId: string, onChange: () => void
   };
 }
 
+/**
+ * Every bell on the page (desktop, mobile, the notifications page) refreshes when the tab comes back,
+ * and the browser fires both "focus" and "visibilitychange" for that. Fetches that start within a
+ * moment of each other share one request instead of asking the database four times over.
+ */
+const SHARE_WINDOW_MS = 300;
+const recentFetches = new Map<string, { at: number; promise: Promise<AppNotification[]> }>();
+export function fetchNotificationsShared(userId: string): Promise<AppNotification[]> {
+  const recent = recentFetches.get(userId);
+  if (recent && Date.now() - recent.at < SHARE_WINDOW_MS) return recent.promise;
+  const promise: Promise<AppNotification[]> = fetchUserNotifications(userId).finally(() => {
+    if (recentFetches.get(userId)?.promise === promise) recentFetches.delete(userId);
+  });
+  recentFetches.set(userId, { at: Date.now(), promise });
+  return promise;
+}
+
 export function useNotifications() {
   const { user } = useAuth();
+  const userId = user?.id;
+  // "View post" and similar buttons on a toast move within the app. Setting window.location.href
+  // reloaded the whole page (and the whole Android WebView) for every tap.
+  const navigate = useNavigate();
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
   const [notifications, setNotifications] = useState<AppNotification[]>(() => {
     if (typeof window === "undefined") return [];
     try {
@@ -95,27 +120,29 @@ export function useNotifications() {
     }
   }, [user?.id]);
 
+  // Depends on the person's id, not the user object: a new copy of the same user must not restart
+  // the subscriptions and fetches below.
   const refreshNotifications = useCallback(async () => {
-    if (!user) {
+    if (!userId) {
       setNotifications([]);
       setLoading(false);
       return;
     }
 
     try {
-      const cached = getCachedUserNotifications(user.id);
+      const cached = getCachedUserNotifications(userId);
       if (cached.length > 0) {
         setNotifications((prev) => (prev.length === 0 ? cached : prev));
       }
 
-      const data = await fetchUserNotifications(user.id);
+      const data = await fetchNotificationsShared(userId);
       setNotifications(data);
     } catch (err) {
       console.error("Error loading notifications:", err);
     } finally {
       setLoading(false);
     }
-  }, [user]);
+  }, [userId]);
 
   useEffect(() => {
     refreshNotifications();
@@ -159,6 +186,12 @@ export function useNotifications() {
       // One toast per notification, however many paths and hook copies deliver it.
       if (notif.action || !claimNotificationToast(notif)) return;
 
+      // Only paths inside Screww; anything else leaves the button doing nothing.
+      const goToLink = () => {
+        const path = inAppPath(notif.link);
+        if (path) navigateRef.current(path);
+      };
+
       const title = stripEmojisAndSymbols(notif.title || "").replace(/New comment on your project/i, "New comment on your post");
       const message = stripEmojisAndSymbols(notif.message || "");
 
@@ -170,7 +203,7 @@ export function useNotifications() {
             ? {
                 label: "View Post",
                 onClick: () => {
-                  window.location.href = notif.link;
+                  goToLink();
                 },
               }
             : undefined,
@@ -183,7 +216,7 @@ export function useNotifications() {
             ? {
                 label: "View Post",
                 onClick: () => {
-                  window.location.href = notif.link;
+                  goToLink();
                 },
               }
             : undefined,
@@ -196,7 +229,7 @@ export function useNotifications() {
             ? {
                 label: "Open Dashboard",
                 onClick: () => {
-                  window.location.href = notif.link;
+                  goToLink();
                 },
               }
             : undefined,
@@ -216,7 +249,7 @@ export function useNotifications() {
               ? {
                   label: "View Status",
                   onClick: () => {
-                    window.location.href = notif.link;
+                    goToLink();
                   },
                 }
               : undefined,
@@ -229,7 +262,7 @@ export function useNotifications() {
               ? {
                   label: "View Project",
                   onClick: () => {
-                    window.location.href = notif.link;
+                    goToLink();
                   },
                 }
               : undefined,
@@ -243,7 +276,7 @@ export function useNotifications() {
             ? {
                 label: "View & Reply",
                 onClick: () => {
-                  window.location.href = notif.link;
+                  goToLink();
                 },
               }
             : undefined,
@@ -256,7 +289,7 @@ export function useNotifications() {
             ? {
                 label: "View Contractor",
                 onClick: () => {
-                  window.location.href = notif.link;
+                  goToLink();
                 },
               }
             : undefined,
@@ -269,7 +302,7 @@ export function useNotifications() {
             ? {
                 label: "View Feed",
                 onClick: () => {
-                  window.location.href = notif.link;
+                  goToLink();
                 },
               }
             : undefined,
@@ -315,7 +348,7 @@ export function useNotifications() {
         if (!ping?.ping || !user?.id || !Array.isArray(ping.targets)) return;
         const mine = ping.targets.includes(user.id) || (contractorProfId && ping.targets.includes(contractorProfId));
         if (!mine) return;
-        fetchUserNotifications(user.id)
+        fetchNotificationsShared(user.id)
           .then((list) => {
             setNotifications(list);
             const found = list.find((n) => notificationKey(n) === ping.id || n.id === ping.id);

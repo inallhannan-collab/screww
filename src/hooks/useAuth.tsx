@@ -4,6 +4,7 @@ import { hasStoredSession, supabase } from "@/integrations/supabase/client";
 import { stopPush } from "@/lib/push";
 import { signInWithPhonePassword, toAuthError } from "@/services/authApi";
 import { setSignedInHint } from "@/lib/authState";
+import { keepIfSameSession, keepIfSameUser } from "@/lib/authIdentity";
 
 import { AuthModal } from "@/components/AuthModal";
 
@@ -132,8 +133,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     const apply = async (currentSession: Session | null) => {
       if (!mounted) return;
       currentUserId = currentSession?.user?.id ?? null;
-      setSession(currentSession);
-      setUser(currentSession?.user ?? null);
+      // Same person, same data: keep the objects in state (see lib/authIdentity.ts), so a return to the
+      // app does not make every page fetch its data again.
+      setSession((prev) => keepIfSameSession(prev, currentSession));
+      setUser((prev) => keepIfSameUser(prev, currentSession?.user ?? null));
       setSignedInHint(Boolean(currentSession?.user));
       if (currentSession?.user) {
         if (roleForUser.current !== currentSession.user.id) {

@@ -38,3 +38,38 @@ describe("fixLegacyViewerLinks", () => {
     expect(fixLegacyViewerLinks(text)).toBe(text);
   });
 });
+
+describe("inAppPath (links stored on notifications)", () => {
+  it("accepts in-app paths, with their query", async () => {
+    const { inAppPath } = await load(false);
+    expect(inAppPath("/feed")).toBe("/feed");
+    expect(inAppPath("/contractor-dashboard?tab=reviews")).toBe("/contractor-dashboard?tab=reviews");
+    expect(inAppPath("/feed?post=abc")).toBe("/feed?post=abc");
+  });
+
+  it("turns a link on our own address into its path", async () => {
+    const { inAppPath } = await load(false);
+    expect(inAppPath("https://screww.in/feed?post=abc")).toBe("/feed?post=abc");
+    expect(inAppPath("https://www.screww.in/contractor/123")).toBe("/contractor/123");
+  });
+
+  it("refuses everything that would leave Screww or run code", async () => {
+    const { inAppPath } = await load(false);
+    for (const bad of [
+      "https://evil.example/feed",
+      "//evil.example/feed",
+      "/\\evil.example",
+      "javascript:alert(1)",
+      "data:text/html,hi",
+      "feed",
+      "",
+      "   ",
+      "/has space",
+      null,
+      undefined,
+      42,
+    ]) {
+      expect(inAppPath(bad)).toBeNull();
+    }
+  });
+});

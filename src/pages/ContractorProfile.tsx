@@ -662,34 +662,16 @@ const ContractorProfile = () => {
         } catch (e) { /* ignore */ }
       }
 
-      // Final fallback: if any approved contractor exists in Supabase, load them to avoid a broken link
-      try {
-        const { data: fallbackAny } = await supabase
-          .from("contractor_profiles")
-          .select("*, profiles:public_profiles(*), contractor_portfolio(*)")
-          .eq("approval_status", "approved")
-          .limit(1)
-          .maybeSingle();
-        if (fallbackAny) {
-          const profObj = Array.isArray(fallbackAny.profiles) ? fallbackAny.profiles[0] : fallbackAny.profiles;
-          return {
-            ...fallbackAny,
-            business_name: fallbackAny.business_name || profObj?.full_name || "Contractor",
-            category: fallbackAny.category || "general",
-            pricing_min: Number(fallbackAny.pricing_min || 0),
-            pricing_max: Number(fallbackAny.pricing_max || 0),
-            pricing_unit: (fallbackAny as any).pricing_unit || (fallbackAny as any).reference_contacts?.pricing_unit || "sq.ft",
-            areas_served: Array.isArray(fallbackAny.areas_served) ? fallbackAny.areas_served : [],
-            portfolio_images: Array.isArray(fallbackAny.portfolio_images) ? fallbackAny.portfolio_images : [],
-            projects: []
-          };
-        }
-      } catch { /* ignore */ }
-
+      // No other contractor is ever shown in place of the one that was asked for: a link to a profile
+      // that was removed (or never existed) used to open the first approved contractor's page, with
+      // that person's "Request a quote" and review buttons, under the wrong address.
       throw new Error("Contractor profile not found");
     },
     enabled: !!id,
     staleTime: 1000 * 60 * 3, // Cache for 3 minutes for instant fast navigation
+    // Not found is an answer, not a failure to retry: retrying ran this whole lookup four times over
+    // about seven seconds behind a spinner before the "Contractor not found" page appeared.
+    retry: (failureCount, err) => !/profile not found/i.test(String((err as Error)?.message)) && failureCount < 2,
   });
 
   const targetContractorId = contractor?.id || id;

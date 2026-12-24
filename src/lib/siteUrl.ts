@@ -16,6 +16,29 @@ export function publicOrigin(): string {
 }
 
 /**
+ * The in-app path (with query) for a link stored on a notification, or null when it does not point
+ * into Screww. Relative paths and links on our own addresses are accepted; anything else (another
+ * site, "javascript:", "//host") is refused, so a notification can never send someone elsewhere.
+ */
+export function inAppPath(link: unknown): string | null {
+  if (typeof link !== "string") return null;
+  const value = link.trim();
+  if (!value || value.length > 500 || /\s/.test(value)) return null;
+  if (/^\/(?![/\\])/.test(value)) return value;
+  try {
+    const url = new URL(value);
+    const own = new Set(["screww.in", "www.screww.in"]);
+    if (typeof window !== "undefined" && window.location?.hostname) own.add(window.location.hostname);
+    if ((url.protocol === "https:" || url.protocol === "http:") && own.has(url.hostname)) {
+      return `${url.pathname}${url.search}${url.hash}`;
+    }
+  } catch {
+    /* not a URL */
+  }
+  return null;
+}
+
+/**
  * Brief photo links saved by older app builds point at https://localhost/projects?viewPhoto=…, which
  * only works inside the app that wrote them. Rewrites them to the public site.
  */
