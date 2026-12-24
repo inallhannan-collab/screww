@@ -715,6 +715,9 @@ isOneToOne: true
 "report_client_error":
 { Args: { "_app_version"?: string,"_message": string,"_platform"?: string,"_route"?: string,"_stack"?: string }; Returns: undefined
                            },
+"request_account_deletion":
+{ Args: { "p_identifier": string,"p_reason"?: string,"p_role"?: string }; Returns: undefined
+                           },
 "request_ip":
 { Args: Record<PropertyKey, never>; Returns: string
                            },
