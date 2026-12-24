@@ -8,7 +8,6 @@
  * Every request that Supabase checks for a captcha carries a fresh Cloudflare Turnstile token.
  */
 import { useEffect, useState } from "react";
-import { z } from "zod";
 import { ArrowLeft, ArrowRight, Eye, EyeOff, Home, Lock, Phone, User, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -17,7 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import PasswordStrengthMeter from "@/components/PasswordStrengthMeter";
-import { normalizeIndianMobile, validatePasswordStrength } from "@/lib/passwordPolicy";
+import { firstError, mobileSchema, passwordSchema, signInSchema, signUpSchema } from "./schemas";
 import {
   AuthApiError,
   requestPasswordReset,
@@ -47,37 +46,6 @@ export interface AuthFlowProps {
 }
 
 const RESEND_SECONDS = 60;
-
-const mobileSchema = z
-  .string()
-  .trim()
-  .min(1, "Please enter your mobile number.")
-  .refine((v) => normalizeIndianMobile(v) !== null, "Please enter a valid 10-digit mobile number.");
-
-const passwordSchema = z.string().superRefine((v, ctx) => {
-  const res = validatePasswordStrength(v);
-  if (!res.isValid) ctx.addIssue({ code: z.ZodIssueCode.custom, message: (res.message || "Weak password.").replace(/^Warning: /, "") });
-});
-
-const signUpSchema = z
-  .object({
-    fullName: z.string().trim().min(2, "Please enter your full name.").max(120, "Name is too long."),
-    phone: mobileSchema,
-    password: passwordSchema,
-    confirm: z.string(),
-    role: z.enum(["homeowner", "contractor"]),
-    terms: z.literal(true, { errorMap: () => ({ message: "Please accept the Terms and Privacy Policy." }) }),
-  })
-  .refine((d) => d.password === d.confirm, { path: ["confirm"], message: "Passwords do not match." });
-
-const signInSchema = z.object({
-  phone: mobileSchema,
-  password: z.string().min(1, "Please enter your password.").max(200),
-});
-
-function firstError(result: z.SafeParseReturnType<unknown, unknown>): string | null {
-  return result.success ? null : result.error.issues[0]?.message || "Please check the details you entered.";
-}
 
 /** "+919876543210" -> "+91 98765 43210" */
 function displayPhone(e164: string): string {

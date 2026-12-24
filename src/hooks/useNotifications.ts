@@ -34,6 +34,43 @@ export function claimNotificationToast(n: { id?: string; data?: Record<string, u
   return true;
 }
 
+/**
+ * One realtime subscription to a user's notification rows, shared by every mounted copy of this
+ * hook (the navbar renders the bell twice). supabase.channel(name) returns the same channel for
+ * the same name, and a channel refuses new postgres_changes listeners once subscribed, so a second
+ * copy cannot add its own: copies register a callback here instead, and the channel is removed
+ * only when the last one leaves. Returns the function that stops listening.
+ */
+const notificationChangeListeners = new Map<string, { channel: unknown; callbacks: Set<() => void> }>();
+export function listenToNotificationChanges(userId: string, onChange: () => void): () => void {
+  let entry = notificationChangeListeners.get(userId);
+  if (!entry) {
+    const callbacks = new Set<() => void>();
+    const channel = supabase
+      .channel(`notifications_realtime_${userId}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "notifications", filter: `user_id=eq.${userId}` },
+        () => callbacks.forEach((cb) => cb())
+      )
+      .subscribe();
+    entry = { channel, callbacks };
+    notificationChangeListeners.set(userId, entry);
+  }
+  entry.callbacks.add(onChange);
+  return () => {
+    const current = notificationChangeListeners.get(userId);
+    if (!current) return;
+    current.callbacks.delete(onChange);
+    if (current.callbacks.size === 0) {
+      notificationChangeListeners.delete(userId);
+      try {
+        void supabase.removeChannel(current.channel as Parameters<typeof supabase.removeChannel>[0]);
+      } catch { /* already closed */ }
+    }
+  };
+}
+
 export function useNotifications() {
   const { user } = useAuth();
   const [notifications, setNotifications] = useState<AppNotification[]>(() => {
@@ -292,24 +329,12 @@ export function useNotifications() {
     }
 
     // 4. Realtime subscription to Supabase notifications table (postgres changes)
-    let channel: any = null;
+    let stopListening: (() => void) | null = null;
     if (user?.id) {
       try {
-        channel = supabase
-          .channel(`notifications_realtime_${user.id}`)
-          .on(
-            "postgres_changes",
-            {
-              event: "*",
-              schema: "public",
-              table: "notifications",
-              filter: `user_id=eq.${user.id}`,
-            },
-            () => {
-              refreshNotifications();
-            }
-          )
-          .subscribe();
+        stopListening = listenToNotificationChanges(user.id, () => {
+          refreshNotifications();
+        });
       } catch (e) {
         console.warn("Could not setup realtime notifications subscription:", e);
       }
@@ -346,9 +371,7 @@ export function useNotifications() {
           supabase.removeChannel(globalBroadcastChannel);
         } catch { /* ignore */ }
       }
-      if (channel) {
-        supabase.removeChannel(channel);
-      }
+      if (stopListening) stopListening();
     };
   }, [user?.id, refreshNotifications]);
 
