@@ -22,7 +22,7 @@ import {
   AlertCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogSrOnly } from "@/components/ui/dialog";
 import { toast } from "sonner";
 
 interface ProjectExperienceTimelineProps {
@@ -288,6 +288,7 @@ export const ProjectExperienceTimeline: React.FC<ProjectExperienceTimelineProps>
       {/* Lightbox Modal for enlarged project photos */}
       <Dialog open={Boolean(selectedImage)} onOpenChange={(open) => !open && setSelectedImage(null)}>
         <DialogContent className="max-w-3xl p-2 bg-black/95 border-none text-white overflow-hidden rounded-2xl">
+          <DialogSrOnly title="Project photo" description="Enlarged project photo." />
           <div className="relative flex items-center justify-center p-2">
             <button
               type="button"
@@ -310,6 +311,7 @@ export const ProjectExperienceTimeline: React.FC<ProjectExperienceTimelineProps>
       {/* Delete Confirmation Modal */}
       <Dialog open={Boolean(projectToDelete)} onOpenChange={(open) => !open && setProjectToDelete(null)}>
         <DialogContent className="sm:max-w-md bg-white rounded-2xl border border-neutral-200 p-5">
+          <DialogSrOnly title="Delete project experience" description="Confirm that you want to delete this project experience." />
           <div className="space-y-3">
             <div className="w-10 h-10 rounded-xl bg-red-50 text-red-600 flex items-center justify-center">
               <AlertCircle className="h-5 w-5" />

@@ -5,6 +5,7 @@ import * as SliderPrimitive from "@radix-ui/react-slider";
 import {
   Dialog,
   DialogContent,
+  DialogSrOnly,
 } from "@/components/ui/dialog";
 import {
   ZoomIn,
@@ -102,6 +103,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
   return (
     <Dialog open={isOpen} onOpenChange={(open) => { if (!open && !isProcessing) onClose(); }}>
       <DialogContent className="sm:max-w-lg max-w-[96vw] max-h-[92vh] sm:max-h-[90vh] p-0 flex flex-col overflow-hidden bg-[#111111] text-[#FFFFFF] border border-[#333333] rounded-2xl shadow-2xl [&>button:last-child]:hidden">
+        <DialogSrOnly title="Crop image" description="Move and zoom the picture to choose the part to keep." />
         {/* Scoped CSS for monochrome cropper boundaries and subtle grey grid */}
         <style>{`
           .cropper-area-monochrome {

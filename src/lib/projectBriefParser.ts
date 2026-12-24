@@ -1,3 +1,5 @@
+import { fixLegacyViewerLinks, publicOrigin } from "@/lib/siteUrl";
+
 export interface BriefMeta {
   projectType?: string;
   propertyType?: string;
@@ -119,7 +121,7 @@ export function parseJobBrief(
     };
   }
 
-  const rawDesc = job.description || "";
+  const rawDesc = fixLegacyViewerLinks(job.description || "");
   let meta: BriefMeta | undefined;
 
   // 1. Check for embedded JSON metadata comment
@@ -143,7 +145,17 @@ export function parseJobBrief(
   const imgUrlRegex = /(?:!\[.*?\]\((https?:\/\/[^\s)]+|data:image\/[^\s)]+)\)|https?:\/\/[^\s)]+\.(?:jpg|jpeg|png|webp|gif|svg))/gi;
   let m;
   while ((m = imgUrlRegex.exec(cleanDesc)) !== null) {
-    const found = sanitizeImageUrl(m[1] || m[0]);
+    let candidate = m[1] || m[0];
+    // A photo-viewer link (…/projects?viewPhoto=<photo>.jpg) ends in .jpg too: the photo is what it points at.
+    const viewerTarget = /[?&]viewPhoto=([^&\s)]+)/.exec(candidate)?.[1];
+    if (viewerTarget) {
+      try {
+        candidate = decodeURIComponent(viewerTarget);
+      } catch {
+        continue;
+      }
+    }
+    const found = sanitizeImageUrl(candidate);
     if (found && !images.includes(found)) {
       images.push(found);
     }
@@ -381,9 +393,7 @@ export function formatProjectBriefDescription(params: {
   // Hidden/Masked photo links so raw backend Supabase tokens / storage URLs are never leaked in text
   if (sanitizedImages.length > 0) {
     const photoLinks = sanitizedImages.map((imgUrl, i) => {
-      const viewerUrl = typeof window !== "undefined" && window.location?.origin
-        ? `${window.location.origin}/projects?viewPhoto=${encodeURIComponent(imgUrl)}`
-        : imgUrl;
+      const viewerUrl = `${publicOrigin()}/projects?viewPhoto=${encodeURIComponent(imgUrl)}`;
       return `[📷 View Photo ${i + 1}](${viewerUrl})`;
     });
     specs.push(`• Attached Drawings & Photos: ${photoLinks.join(" | ")}`);

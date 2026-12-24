@@ -310,7 +310,9 @@ export async function createNotification(params: {
   // stored every notification two times. Try the recipient's own id first, the others only if
   // it is refused. client_id ties the row to the copy cached in this browser (see addDeduped).
   try {
-    const candidates = [params.userId, ...Array.from(targetIds)].filter(
+    // Only the recipient's own ids: targetIds also holds people merely named in data (for a
+    // job_interest that is the professional who showed interest), who must never get the row.
+    const candidates = [params.userId, ...Array.from(recipientIds)].filter(
       (id, i, all) => isValidUUID(id) && all.indexOf(id) === i
     );
     for (const tId of candidates) {

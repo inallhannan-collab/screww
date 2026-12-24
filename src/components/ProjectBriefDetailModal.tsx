@@ -35,6 +35,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { parseJobBrief } from "@/lib/projectBriefParser";
+import { publicOrigin } from "@/lib/siteUrl";
 
 export interface ProjectBriefJob {
   id: string;
@@ -139,9 +140,7 @@ export const ProjectBriefDetailModal: React.FC<ProjectBriefDetailModalProps> = (
 
     if (allImages.length > 0) {
       const photoLinks = allImages.map((imgUrl, i) => {
-        const viewerUrl = typeof window !== "undefined" && window.location?.origin
-          ? `${window.location.origin}/projects?viewPhoto=${encodeURIComponent(imgUrl)}`
-          : imgUrl;
+        const viewerUrl = `${publicOrigin()}/projects?viewPhoto=${encodeURIComponent(imgUrl)}`;
         return `• [📷 View Photo ${i + 1}](${viewerUrl})`;
       });
       lines.push(`\nAttached Photos & Drawings:\n${photoLinks.join("\n")}`);

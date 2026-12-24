@@ -1,4 +1,4 @@
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogSrOnly } from "@/components/ui/dialog";
 import ConversationBox from "@/components/ConversationBox";
 import type { InterestedContractor } from "@/components/ContractorResponsesModal";
 import { useAuth } from "@/hooks/useAuth";
@@ -35,6 +35,7 @@ export default function ProjectNegotiationChatModal({
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-w-2xl h-[88vh] p-0 rounded-2xl bg-white border border-gray-200 shadow-2xl overflow-hidden">
+        <DialogSrOnly title="Project conversation" description="Messages with the other party about this project." />
         <ConversationBox
           projectId={project.id}
           projectTitle={project.title}

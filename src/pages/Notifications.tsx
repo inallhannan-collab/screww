@@ -232,7 +232,7 @@ const Notifications = () => {
                 <button
                   type="button"
                   onClick={markAllRead}
-                  className="text-xs font-semibold text-gray-700 hover:text-black bg-white hover:bg-gray-50 border border-gray-200 px-3 py-1.5 rounded-lg shadow-2xs transition-colors cursor-pointer flex items-center gap-1"
+                  className="text-xs font-semibold text-gray-700 hover:text-black bg-white hover:bg-gray-50 border border-gray-200 px-3 py-2 min-h-[40px] rounded-lg shadow-2xs transition-colors cursor-pointer flex items-center gap-1"
                 >
                   <Check className="h-3.5 w-3.5 stroke-[1.5]" />
                   <span>Mark read</span>
@@ -243,7 +243,8 @@ const Notifications = () => {
                   type="button"
                   onClick={clearAll}
                   title="Clear all notifications"
-                  className="text-xs font-semibold text-gray-500 hover:text-black p-2 rounded-lg hover:bg-gray-100 transition-colors cursor-pointer"
+                  aria-label="Clear all notifications"
+                  className="text-xs font-semibold text-gray-500 hover:text-black p-2.5 rounded-lg hover:bg-gray-100 transition-colors cursor-pointer"
                 >
                   <Trash2 className="h-4 w-4 stroke-[1.5]" />
                 </button>
@@ -257,7 +258,7 @@ const Notifications = () => {
               <button
                 type="button"
                 onClick={() => setFilter("all")}
-                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+                className={`px-3 py-2 min-h-[36px] rounded-lg transition-all cursor-pointer ${
                   filter === "all"
                     ? "bg-white text-gray-900 shadow-2xs font-bold"
                     : "text-gray-600 hover:text-gray-900"
@@ -268,7 +269,7 @@ const Notifications = () => {
               <button
                 type="button"
                 onClick={() => setFilter("unread")}
-                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+                className={`px-3 py-2 min-h-[36px] rounded-lg transition-all cursor-pointer ${
                   filter === "unread"
                     ? "bg-white text-gray-900 shadow-2xs font-bold"
                     : "text-gray-600 hover:text-gray-900"
@@ -348,7 +349,8 @@ const Notifications = () => {
                           removeNotification(notif.id);
                         }}
                         title="Dismiss"
-                        className="opacity-0 group-hover:opacity-100 text-gray-400 hover:text-black p-1 rounded-md transition-opacity cursor-pointer"
+                        aria-label="Dismiss notification"
+                        className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 text-gray-400 hover:text-black p-2 -m-1 rounded-md transition-opacity cursor-pointer"
                       >
                         <X className="h-3.5 w-3.5 stroke-[1.5]" />
                       </button>

@@ -81,6 +81,17 @@ const DialogDescription = React.forwardRef<
 ));
 DialogDescription.displayName = DialogPrimitive.Description.displayName;
 
+/**
+ * Screen-reader-only title and description. Radix requires both on every dialog; use this where the
+ * visible content has no DialogTitle / DialogDescription of its own.
+ */
+const DialogSrOnly = ({ title, description }: { title?: string; description: string }) => (
+  <>
+    {title && <DialogTitle className="sr-only">{title}</DialogTitle>}
+    <DialogDescription className="sr-only">{description}</DialogDescription>
+  </>
+);
+
 export {
   Dialog,
   DialogPortal,
@@ -92,4 +103,5 @@ export {
   DialogFooter,
   DialogTitle,
   DialogDescription,
+  DialogSrOnly,
 };

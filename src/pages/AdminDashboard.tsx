@@ -11,6 +11,16 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import Layout from "@/components/Layout";
 import {
@@ -349,6 +359,14 @@ const AdminDashboard = () => {
     setIsFetching(false);
   };
 
+  // Rejecting or blocking someone takes effect at once and is easy to hit by accident: ask first.
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    run: () => void;
+  } | null>(null);
+
   const verifyContractor = async (id: string) => {
     const { error } = await supabase
       .from("contractor_profiles")
@@ -570,7 +588,7 @@ const AdminDashboard = () => {
                         <Button size="sm" variant="ghost" className="h-8 w-8 p-0 text-primary hover:text-primary hover:bg-emerald-50" onClick={() => verifyContractor(c.id)} title="Verify Contractor">
                           <CheckCircle2 className="h-4 w-4" />
                         </Button>
-                        <Button size="sm" variant="ghost" className="h-8 w-8 p-0 text-destructive hover:text-destructive hover:bg-destructive/5" onClick={() => rejectContractor(c.id)} title="Reject Application">
+                        <Button size="sm" variant="ghost" className="h-8 w-8 p-0 text-destructive hover:text-destructive hover:bg-destructive/5" onClick={() => setPendingConfirm({ title: `Reject ${c.business_name}?`, description: "Their application is marked rejected and they will not appear as a verified professional.", confirmLabel: "Reject application", run: () => rejectContractor(c.id) })} title="Reject Application">
                           <XCircle className="h-4 w-4" />
                         </Button>
                       </div>
@@ -697,14 +715,14 @@ const AdminDashboard = () => {
                               <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Verify
                             </Button>
                             {c.approval_status === "pending" && (
-                              <Button size="sm" variant="destructive" onClick={() => rejectContractor(c.id)} className="h-8">
+                              <Button size="sm" variant="destructive" onClick={() => setPendingConfirm({ title: `Reject ${c.business_name}?`, description: "Their application is marked rejected and they will not appear as a verified professional.", confirmLabel: "Reject application", run: () => rejectContractor(c.id) })} className="h-8">
                                 <XCircle className="h-3.5 w-3.5 mr-1" /> Reject
                               </Button>
                             )}
                           </div>
                         )}
                         {c.approval_status === "approved" && (
-                          <Button size="sm" variant="outline" className="h-8 text-destructive border-destructive px-2 ml-2" onClick={() => blockContractor(c.id)}>
+                          <Button size="sm" variant="outline" className="h-8 text-destructive border-destructive px-2 ml-2" onClick={() => setPendingConfirm({ title: `Block ${c.business_name}?`, description: "The contractor is removed from public listings until you verify them again.", confirmLabel: "Block contractor", run: () => blockContractor(c.id) })}>
                             <Ban className="h-3.5 w-3.5 mr-1" /> Block
                           </Button>
                         )}
@@ -852,7 +870,7 @@ const AdminDashboard = () => {
                                     size="sm"
                                     variant={p.is_blocked ? "outline" : "ghost"}
                                     className={`h-8 text-xs px-2.5 rounded-lg ${p.is_blocked ? 'text-emerald-600 border-emerald-300' : 'text-destructive hover:bg-destructive/10'}`}
-                                    onClick={() => toggleBlockUser(p.id, p.is_blocked)}
+                                    onClick={() => (p.is_blocked ? toggleBlockUser(p.id, p.is_blocked) : setPendingConfirm({ title: `Block ${p.full_name || "this user"}?`, description: "They will not be able to use their account until you unblock them.", confirmLabel: "Block user", run: () => toggleBlockUser(p.id, p.is_blocked) }))}
                                     title={p.is_blocked ? "Unblock user" : "Block user"}
                                   >
                                     {p.is_blocked ? <Unlock className="h-3.5 w-3.5" /> : <Ban className="h-3.5 w-3.5" />}
@@ -1589,13 +1607,18 @@ const AdminDashboard = () => {
                         <Button
                           size="sm"
                           variant="outline"
-                          onClick={() => {
-                            rejectContractor(selectedUserForModal.contractor.id);
-                            setSelectedUserForModal((prev: any) => ({
-                              ...prev,
-                              contractor: { ...prev.contractor, is_verified: false, approval_status: 'pending' }
-                            }));
-                          }}
+                          onClick={() => setPendingConfirm({
+                            title: `Revoke verification for ${selectedUserForModal.contractor.business_name || "this contractor"}?`,
+                            description: "Their application is marked rejected and they will no longer appear as a verified professional.",
+                            confirmLabel: "Revoke verification",
+                            run: () => {
+                              rejectContractor(selectedUserForModal.contractor.id);
+                              setSelectedUserForModal((prev: any) => ({
+                                ...prev,
+                                contractor: { ...prev.contractor, is_verified: false, approval_status: 'rejected' }
+                              }));
+                            },
+                          })}
                           className="text-amber-700 border-amber-300 text-xs font-bold h-8"
                         >
                           Revoke Verification
@@ -1611,11 +1634,23 @@ const AdminDashboard = () => {
                   variant={selectedUserForModal.is_blocked ? "outline" : "destructive"}
                   size="sm"
                   onClick={() => {
-                    toggleBlockUser(selectedUserForModal.id, selectedUserForModal.is_blocked);
-                    setSelectedUserForModal((prev: any) => ({
-                      ...prev,
-                      is_blocked: !prev.is_blocked
-                    }));
+                    const flip = () => {
+                      toggleBlockUser(selectedUserForModal.id, selectedUserForModal.is_blocked);
+                      setSelectedUserForModal((prev: any) => ({
+                        ...prev,
+                        is_blocked: !prev.is_blocked
+                      }));
+                    };
+                    if (selectedUserForModal.is_blocked) {
+                      flip();
+                    } else {
+                      setPendingConfirm({
+                        title: `Block ${selectedUserForModal.full_name || "this user"}?`,
+                        description: "They will not be able to use their account until you unblock them.",
+                        confirmLabel: "Block account",
+                        run: flip,
+                      });
+                    }
                   }}
                   className="font-bold text-xs"
                 >
@@ -1633,6 +1668,27 @@ const AdminDashboard = () => {
           )}
         </DialogContent>
       </Dialog>
+
+      <AlertDialog open={pendingConfirm !== null} onOpenChange={(open) => !open && setPendingConfirm(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{pendingConfirm?.title}</AlertDialogTitle>
+            <AlertDialogDescription>{pendingConfirm?.description}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                const action = pendingConfirm;
+                setPendingConfirm(null);
+                action?.run();
+              }}
+            >
+              {pendingConfirm?.confirmLabel}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Layout>
   );
 };

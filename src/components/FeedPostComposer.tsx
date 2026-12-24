@@ -18,6 +18,7 @@ import {
   DialogHeader,
   DialogTitle,
   DialogFooter,
+  DialogSrOnly,
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
@@ -480,6 +481,7 @@ export const FeedPostComposer: React.FC<FeedPostComposerProps> = ({ onPostCreate
       {/* ── LinkedIn-Style Create Post Modal ── */}
       <Dialog open={isOpenModal} onOpenChange={setIsOpenModal}>
         <DialogContent className="max-w-xl p-0 overflow-hidden bg-white sm:rounded-2xl border border-gray-200">
+          <DialogSrOnly description="Write a post and add photos to share your work." />
           <DialogHeader className="px-5 pt-4 pb-3 border-b border-gray-100 flex flex-row items-center justify-between">
             <DialogTitle className="font-display text-base font-bold text-gray-900">
               Create a post

@@ -30,6 +30,7 @@ import {
   DialogTitle,
   DialogDescription,
   DialogFooter,
+  DialogSrOnly,
 } from "@/components/ui/dialog";
 import ScrewwIcon from "@/components/ScrewwIcon";
 import { motion } from "framer-motion";
@@ -51,6 +52,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { getDefaultTradeBanner, getDefaultTradeBio, normalizeCategoryToEnum } from "@/lib/tradeBanners";
 import { isGenericContractorName, sanitizeContractorName } from "@/lib/contractorUtils";
+import { publicOrigin } from "@/lib/siteUrl";
 import { isContractorSaved, toggleSaveContractor, SAVED_CONTRACTORS_UPDATED_EVENT } from "@/services/savedContractorsService";
 
 const REVIEWS_PER_PAGE = 6;
@@ -1225,7 +1227,7 @@ const ContractorProfile = () => {
 
   const handleShareProfile = async () => {
     const profileId = contractor?.id || id;
-    const shareUrl = `${window.location.origin}/contractor/${profileId}`;
+    const shareUrl = `${publicOrigin()}/contractor/${profileId}`;
     const contractorName = contractor?.business_name || (contractor?.profiles as any)?.full_name || "Contractor";
     const shareTitle = `${contractorName} | Verified Professional on SCREWW`;
     const shareText = `Check out ${contractorName}'s profile and projects on SCREWW: ${shareUrl}`;
@@ -1540,7 +1542,7 @@ const ContractorProfile = () => {
                   <button
                     type="button"
                     onClick={handleShareProfile}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-gray-200 bg-white hover:bg-gray-100 text-gray-700 hover:text-gray-950 text-xs font-semibold shadow-2xs transition-all active:scale-95 cursor-pointer"
+                    className="inline-flex min-h-[40px] items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-gray-200 bg-white hover:bg-gray-100 text-gray-700 hover:text-gray-950 text-xs font-semibold shadow-2xs transition-all active:scale-95 cursor-pointer"
                     title={`Share ${contractor.business_name || "contractor"}'s profile`}
                     aria-label="Share contractor profile"
                   >
@@ -1846,7 +1848,7 @@ const ContractorProfile = () => {
                 <button
                   type="button"
                   onClick={() => setIsReviewsModalOpen(true)}
-                  className="inline-flex items-center text-xs sm:text-sm font-bold text-gray-900 hover:text-black group cursor-pointer"
+                  className="inline-flex min-h-[40px] items-center text-xs sm:text-sm font-bold text-gray-900 hover:text-black group cursor-pointer"
                 >
                   {reviewList.length > 0 ? "Read reviews" : "View reviews & ratings"}{" "}
                   <span className="ml-1 group-hover:translate-x-0.5 transition-transform">→</span>
@@ -1940,7 +1942,7 @@ const ContractorProfile = () => {
                 <button
                   type="button"
                   onClick={handleShareProfile}
-                  className="p-1.5 rounded-lg border border-gray-200 bg-white hover:bg-gray-100 text-gray-600 hover:text-gray-950 transition cursor-pointer shrink-0"
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-gray-200 bg-white hover:bg-gray-100 text-gray-600 hover:text-gray-950 transition cursor-pointer shrink-0"
                   title="Share profile"
                   aria-label="Share profile"
                 >
@@ -1997,6 +1999,7 @@ const ContractorProfile = () => {
       {/* Reviews Modal */}
       <Dialog open={isReviewsModalOpen} onOpenChange={setIsReviewsModalOpen}>
         <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto bg-white text-gray-900 border-gray-200 p-6">
+          <DialogSrOnly description="Reviews and ratings from clients of this professional." />
           <DialogHeader>
             <DialogTitle className="text-xl font-bold text-gray-900 flex items-center justify-between">
               <span>Client Reviews</span>

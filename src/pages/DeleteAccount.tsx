@@ -36,7 +36,13 @@ import Layout from "@/components/Layout";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
-import { deleteMyAccount, downloadMyData, clearLocalAccountData } from "@/services/accountService";
+import {
+  deleteMyAccount,
+  downloadMyData,
+  clearLocalAccountData,
+  isValidDeletionIdentifier,
+  requestAccountDeletion,
+} from "@/services/accountService";
 
 export const DeleteAccount = () => {
   const navigate = useNavigate();
@@ -91,28 +97,23 @@ export const DeleteAccount = () => {
       return;
     }
 
+    if (!isValidDeletionIdentifier(cleanIdentifier)) {
+      toast.error("Enter a valid 10-digit mobile number or an email address.");
+      return;
+    }
+
     setIsSubmittingRequest(true);
     try {
-      // Create a high-priority account deletion request in support_tickets
-      const ticketPayload = {
-        subject: "ACCOUNT_DELETION_REQUEST",
-        category: "Account & Data Erasure (DPDP Act)",
-        message: `Deletion Request for: ${cleanIdentifier}\nRole: ${roleType}\nReason: ${reason || "User requested permanent erasure via web form"}\nTimestamp: ${new Date().toISOString()}`,
-        status: "open",
-        created_at: new Date().toISOString(),
-      };
-
-      try {
-        await supabase.from("support_tickets").insert(ticketPayload);
-      } catch (err) {
-        console.warn("Could not insert ticket directly, falling back to local acknowledgment:", err);
-      }
-
+      await requestAccountDeletion(cleanIdentifier, roleType, reason);
       setRequestSubmitted(true);
       toast.success("Account deletion request received.");
     } catch (err: any) {
       console.error("Failed to submit request:", err);
-      toast.error("Unable to submit request. Please email info@screww.in directly.");
+      toast.error(
+        /too many/i.test(String(err?.message))
+          ? "Too many requests from this network. Please wait a while, or email info@screww.in."
+          : "We could not file your request. Please email info@screww.in from your registered address."
+      );
     } finally {
       setIsSubmittingRequest(false);
     }

@@ -80,6 +80,22 @@ describe("createNotification", () => {
     expect(payload.targets).toEqual(expect.arrayContaining([USER, PROFILE]));
   });
 
+  it("never falls back to the professional who showed interest when the homeowner's row is refused", async () => {
+    const HOMEOWNER = "33333333-3333-4333-8333-333333333333";
+    const SENDER = "44444444-4444-4444-8444-444444444444";
+    // the profile lookup is mocked to return USER/PROFILE for any id, so use a homeowner id that is not either
+    rpc.mockResolvedValue({ data: null, error: { message: "Not allowed" } });
+    await createNotification({
+      userId: HOMEOWNER,
+      type: "job_interest",
+      title: "New Contractor Interested",
+      message: "A contractor expressed interest",
+      data: { contractorId: SENDER },
+    });
+    const targets = rpc.mock.calls.map((c) => (c[1] as { _target: string })._target);
+    expect(targets).not.toContain(SENDER);
+  });
+
   it("sends no ping when nothing was saved", async () => {
     rpc.mockResolvedValue({ data: null, error: { message: "Not allowed" } });
     await createNotification({ userId: USER, type: "general", title: "t", message: "m" });

@@ -33,6 +33,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogSrOnly,
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
@@ -66,6 +67,7 @@ import { isGenericContractorName, sanitizeContractorName } from "@/lib/contracto
 import { RealtimeTimeAgo, formatRealtimeTimeAgo, getNowIST } from "@/lib/timeUtils";
 import { fallbackToOriginal, thumbnailUrl } from "@/lib/mediaUpload";
 import { deleteContractorPost } from "@/services/contractorPostService";
+import { publicOrigin } from "@/lib/siteUrl";
 
 export interface FeedMediaItem {
   type: "image" | "video";
@@ -495,7 +497,7 @@ export const FeedPostCard: React.FC<{
   };
 
   const handleShare = async () => {
-    const shareUrl = `${window.location.origin}/feed?post=${encodeURIComponent(post.id)}`;
+    const shareUrl = `${publicOrigin()}/feed?post=${encodeURIComponent(post.id)}`;
     const shareTitle = `${post.contractorName || "Contractor"} on SCREWW Feed`;
     const shareText = post.content
       ? `Check out this project by ${post.contractorName}: "${post.content.slice(0, 90)}..."`
@@ -856,13 +858,13 @@ export const FeedPostCard: React.FC<{
       )}
 
       {/* Actions Bar: Like, Comment, Share */}
-      <div className="px-4 py-2 border-t border-gray-100 dark:border-[#27272a] flex items-center justify-between shrink-0 bg-white dark:bg-[#161618]">
-        <div className="flex items-center gap-4">
+      <div className="pl-2 pr-4 py-0 border-t border-gray-100 dark:border-[#27272a] flex items-center justify-between shrink-0 bg-white dark:bg-[#161618]">
+        <div className="flex items-center gap-1">
           {/* Like */}
           <button
             type="button"
             onClick={handleToggleLike}
-            className={`flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+            className={`flex min-h-[44px] items-center gap-1.5 px-2 text-xs font-semibold transition-colors cursor-pointer ${
               liked ? "text-neutral-950 dark:text-white font-bold" : "text-neutral-600 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white"
             }`}
             aria-label="Like post"
@@ -879,7 +881,7 @@ export const FeedPostCard: React.FC<{
           <button
             type="button"
             onClick={() => setShowComments(!showComments)}
-            className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 hover:text-primary transition-colors cursor-pointer"
+            className="flex min-h-[44px] items-center gap-1.5 px-2 text-xs font-semibold text-gray-600 hover:text-primary transition-colors cursor-pointer"
             aria-label="Comment on post"
           >
             <MessageSquare className="h-4 w-4" />
@@ -890,7 +892,7 @@ export const FeedPostCard: React.FC<{
           <button
             type="button"
             onClick={handleShare}
-            className="flex items-center gap-1.5 text-xs font-semibold text-gray-600 hover:text-gray-950 transition-colors cursor-pointer"
+            className="flex min-h-[44px] items-center gap-1.5 px-2 text-xs font-semibold text-gray-600 hover:text-gray-950 transition-colors cursor-pointer"
             aria-label="Share post"
           >
             <Share2 className="h-4 w-4" />
@@ -901,7 +903,7 @@ export const FeedPostCard: React.FC<{
           <button
             type="button"
             onClick={handleToggleSavePost}
-            className={`flex items-center gap-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+            className={`flex min-h-[44px] items-center gap-1.5 px-2 text-xs font-semibold transition-colors cursor-pointer ${
               isPostSavedState
                 ? "text-black dark:text-white font-bold"
                 : "text-neutral-600 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white"
@@ -2249,6 +2251,7 @@ const Feed = () => {
       {isContractorUser && (
         <Dialog open={showComposerModal} onOpenChange={setShowComposerModal}>
           <DialogContent className="sm:max-w-xl max-h-[90vh] overflow-y-auto">
+            <DialogSrOnly description="Write a post and add photos to share your work." />
             <DialogHeader>
               <DialogTitle className="font-display font-bold text-lg text-gray-900">
                 Publish Project Showcase

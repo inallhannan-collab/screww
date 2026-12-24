@@ -144,6 +144,16 @@ export const SavedContractors: React.FC = () => {
               <p className="text-sm font-semibold text-neutral-800">
                 No Saved Contractors
               </p>
+              <p className="text-xs text-neutral-500">
+                Tap the bookmark on a contractor's profile to keep them here.
+              </p>
+              <button
+                type="button"
+                onClick={() => navigate("/contractors")}
+                className="mt-2 inline-flex min-h-[40px] items-center rounded-lg bg-black px-4 text-xs font-bold text-white hover:bg-neutral-800 transition-colors cursor-pointer"
+              >
+                Browse contractors
+              </button>
             </div>
           )}
 

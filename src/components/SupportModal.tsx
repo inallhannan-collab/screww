@@ -160,10 +160,12 @@ export const SupportModal: React.FC<SupportModalProps> = ({
               ? "My Support Requests"
               : "Help Desk"}
           </DialogTitle>
-          {submittedTicket && (
+          {submittedTicket ? (
             <DialogDescription className="text-xs">
               Our admin team has received your ticket and will assist you shortly.
             </DialogDescription>
+          ) : (
+            <DialogDescription className="sr-only">Contact the Screww support team or see your earlier requests.</DialogDescription>
           )}
         </DialogHeader>
 

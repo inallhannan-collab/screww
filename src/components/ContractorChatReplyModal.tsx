@@ -1,4 +1,4 @@
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogSrOnly } from "@/components/ui/dialog";
 import ConversationBox from "@/components/ConversationBox";
 
 export interface ContractorInquiry {
@@ -30,6 +30,7 @@ export default function ContractorChatReplyModal({
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-w-2xl h-[85vh] p-0 rounded-2xl bg-white border border-gray-200 shadow-2xl overflow-hidden">
+        <DialogSrOnly title="Conversation with the homeowner" description="Messages about this project." />
         <ConversationBox
           projectId={inquiry.jobId}
           projectTitle={inquiry.projectTitle}

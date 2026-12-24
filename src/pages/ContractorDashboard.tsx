@@ -141,6 +141,42 @@ const ContractorDashboard = () => {
   });
   const [isUpdatingAvailability, setIsUpdatingAvailability] = useState(false);
 
+  // Real per-day profile views for the last 7 days (oldest first, today last).
+  // The owner can read their own rows (RLS: target_user_id = auth.uid()).
+  const [weeklyViews, setWeeklyViews] = useState<{ day: string; count: number }[] | null>(null);
+  useEffect(() => {
+    if (!user?.id) return;
+    let cancelled = false;
+    (async () => {
+      const start = new Date();
+      start.setHours(0, 0, 0, 0);
+      start.setDate(start.getDate() - 6);
+      const { data, error } = await supabase
+        .from("profile_views" as any)
+        .select("created_at")
+        .eq("target_user_id", user.id)
+        .gte("created_at", start.toISOString());
+      if (cancelled) return;
+      if (error) {
+        setWeeklyViews(null);
+        return;
+      }
+      const days = Array.from({ length: 7 }, (_, i) => {
+        const d = new Date(start);
+        d.setDate(start.getDate() + i);
+        return { key: d.toDateString(), day: d.toLocaleDateString("en-IN", { weekday: "short" }), count: 0 };
+      });
+      for (const row of (data || []) as unknown as { created_at: string }[]) {
+        const slot = days.find((d) => d.key === new Date(row.created_at).toDateString());
+        if (slot) slot.count += 1;
+      }
+      setWeeklyViews(days.map(({ day, count }) => ({ day, count })));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
+
   // Close avatar popup on Escape key
   useEffect(() => {
     if (!isAvatarModalOpen) return;
@@ -2114,43 +2150,31 @@ const ContractorDashboard = () => {
                     <Activity className="h-4 w-4 text-gray-700" /> Profile Views (Weekly Trend)
                   </h3>
                   {(() => {
-                    const realViews = profileViewsCount;
-                    const weeklyTrend = [
-                      { day: "Mon", count: Math.round(realViews * 0.12) },
-                      { day: "Tue", count: Math.round(realViews * 0.15) },
-                      { day: "Wed", count: Math.round(realViews * 0.18) },
-                      { day: "Thu", count: Math.round(realViews * 0.14) },
-                      { day: "Fri", count: Math.round(realViews * 0.22) },
-                      { day: "Sat", count: Math.round(realViews * 0.1) },
-                      {
-                        day: "Sun",
-                        count: Math.max(
-                          0,
-                          realViews -
-                            (Math.round(realViews * 0.12) +
-                              Math.round(realViews * 0.15) +
-                              Math.round(realViews * 0.18) +
-                              Math.round(realViews * 0.14) +
-                              Math.round(realViews * 0.22) +
-                              Math.round(realViews * 0.1))
-                        ),
-                      },
-                    ];
+                    // Real counts per day (see weeklyViews). Until they load, or if they cannot be read,
+                    // show empty bars rather than invented ones.
+                    const weeklyTrend = weeklyViews ?? ["", "", "", "", "", "", ""].map((_, i) => {
+                      const d = new Date();
+                      d.setDate(d.getDate() - (6 - i));
+                      return { day: d.toLocaleDateString("en-IN", { weekday: "short" }), count: 0 };
+                    });
+                    const realViews = weeklyTrend.reduce((sum, d) => sum + d.count, 0);
                     const maxCount = Math.max(...weeklyTrend.map((d) => d.count), 1);
 
                     return (
                       <>
                         <div className="h-32 sm:h-36 flex items-end justify-between gap-2.5 pt-3 px-1">
                           {weeklyTrend.map((item) => (
-                            <div key={item.day} className="flex-1 flex flex-col items-center gap-2">
-                              <div
-                                className={`w-full rounded-t-md transition-all ${
-                                  item.count > 0 ? "bg-black" : "bg-gray-100 h-1"
-                                }`}
-                                style={{
-                                  height: item.count > 0 ? `${Math.max(14, (item.count / maxCount) * 100)}%` : '4px',
-                                }}
-                              />
+                            <div key={item.day} className="flex-1 h-full flex flex-col items-center gap-2">
+                              <div className="flex-1 min-h-0 w-full flex items-end" title={`${item.count} ${item.count === 1 ? "view" : "views"}`}>
+                                <div
+                                  className={`w-full rounded-t-md transition-all ${
+                                    item.count > 0 ? "bg-black" : "bg-gray-100"
+                                  }`}
+                                  style={{
+                                    height: item.count > 0 ? `${Math.max(14, (item.count / maxCount) * 100)}%` : '4px',
+                                  }}
+                                />
+                              </div>
                               <span className="text-[11px] font-semibold text-gray-500 uppercase">
                                 {item.day}
                               </span>
@@ -2158,8 +2182,8 @@ const ContractorDashboard = () => {
                           ))}
                         </div>
                         <div className="pt-3 border-t border-gray-100 text-xs sm:text-sm flex justify-between items-center text-gray-600">
-                          <span>Total Tracked This Week:</span>
-                          <strong className="text-black">{realViews} views</strong>
+                          <span>Views in the last 7 days:</span>
+                          <strong className="text-black">{realViews} {realViews === 1 ? "view" : "views"}</strong>
                         </div>
                       </>
                     );

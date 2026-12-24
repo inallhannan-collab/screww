@@ -44,6 +44,7 @@ import {
 import { RealtimeTimeAgo, formatRealtimeTimeAgo } from "@/lib/timeUtils";
 import { fallbackToOriginal, thumbnailUrl, uploadMedia } from "@/lib/mediaUpload";
 import { deleteContractorPost, publishContractorPost } from "@/services/contractorPostService";
+import { publicOrigin } from "@/lib/siteUrl";
 
 export type PostMediaType = "image" | "video" | "document" | "before_after";
 
@@ -657,7 +658,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
   };
 
   const handleShare = async (post: ContractorPost) => {
-    const shareUrl = `${window.location.origin}/contractor/${contractorId}?tab=posts&post=${post.id}`;
+    const shareUrl = `${publicOrigin()}/feed?post=${encodeURIComponent(post.id)}`;
     if (navigator.share) {
       try {
         await navigator.share({
@@ -1192,7 +1193,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
                     <button
                       type="button"
                       onClick={() => handleToggleLike(post.id)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors ${
+                      className={`inline-flex min-h-[40px] items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors ${
                         post.likedByMe
                           ? "text-neutral-950 font-bold bg-neutral-100 hover:bg-neutral-200"
                           : "text-gray-600 hover:bg-gray-100"
@@ -1211,7 +1212,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
                           [post.id]: !prev[post.id],
                         }))
                       }
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold text-gray-600 hover:bg-gray-100 transition-colors"
+                      className="inline-flex min-h-[40px] items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold text-gray-600 hover:bg-gray-100 transition-colors"
                     >
                       <MessageSquare className="h-4 w-4 text-gray-500" />
                       <span>
@@ -1225,7 +1226,7 @@ export const ContractorPostsFeed: React.FC<ContractorPostsFeedProps> = ({
                     <button
                       type="button"
                       onClick={() => handleShare(post)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold text-gray-600 hover:bg-gray-100 transition-colors"
+                      className="inline-flex min-h-[40px] items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold text-gray-600 hover:bg-gray-100 transition-colors"
                     >
                       <Share2 className="h-4 w-4 text-gray-500" />
                       <span>{post.sharesCount && post.sharesCount > 0 ? `${post.sharesCount} Shares` : "Share"}</span>

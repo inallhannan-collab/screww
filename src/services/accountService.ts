@@ -53,6 +53,26 @@ export async function deleteMyAccount(uid: string): Promise<void> {
   if (error) throw new Error(error.message || "Account deletion failed");
 }
 
+/** A 10-digit Indian mobile number (optionally with 91 / +91 in front) or an email address. */
+export function isValidDeletionIdentifier(value: string): boolean {
+  const v = value.trim();
+  if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) return true;
+  return /^(91)?[6-9]\d{9}$/.test(v.replace(/\D/g, ""));
+}
+
+/**
+ * Files a deletion request from the web form (works signed out). Throws when it was not filed,
+ * so the page never says "received" for a request that was lost.
+ */
+export async function requestAccountDeletion(identifier: string, role: string, reason: string): Promise<void> {
+  const { error } = await supabase.rpc("request_account_deletion" as never, {
+    p_identifier: identifier.trim(),
+    p_role: role,
+    p_reason: reason.trim(),
+  } as never);
+  if (error) throw new Error(error.message || "Request failed");
+}
+
 /** Downloads everything stored about the user as a JSON file. */
 export async function downloadMyData(): Promise<void> {
   const { data, error } = await supabase.rpc("export_my_data");

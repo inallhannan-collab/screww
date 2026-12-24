@@ -26,6 +26,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import ScrewwIcon from "@/components/ScrewwIcon";
 import ContractorEditProfileModal from "@/components/ContractorEditProfileModal";
+import CityAutocomplete from "@/components/CityAutocomplete";
 import { getNowIST } from "@/lib/timeUtils";
 import {
   User,
@@ -269,22 +270,15 @@ const ProfilePage: React.FC = () => {
       });
 
       if (user?.id) {
-        await supabase
+        const { error: profileError } = await supabase
           .from("profiles")
           .update({
             full_name: cleanName,
             location: cleanLocation,
           })
           .eq("id", user.id);
-
-        if (role === "contractor" || isContractorUser) {
-          await supabase
-            .from("contractor_profiles")
-            .update({
-              business_name: cleanName,
-            })
-            .eq("user_id", user.id);
-        }
+        if (profileError) throw profileError;
+        // A contractor's business name is edited in the business profile form, never from here.
       }
       if (user) setAuthenticatedUser({ id: user.id, user_metadata: { full_name: cleanName, location: cleanLocation } }, role);
 
@@ -744,18 +738,31 @@ const ProfilePage: React.FC = () => {
                 </p>
               </div>
 
+              <form onSubmit={handleSavePersonalInfo} className="space-y-4">
               <div className="bg-white rounded-2xl border border-neutral-200/80 divide-y divide-neutral-100 overflow-hidden shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
                 {/* Full Name */}
                 <div className="p-4 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
                     <div className="w-8 h-8 rounded-lg bg-neutral-100 text-neutral-600 flex items-center justify-center shrink-0">
                       <User className="h-4 w-4" />
                     </div>
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-medium text-neutral-500">Full Name</p>
-                      <p className="text-sm font-bold text-neutral-900 truncate">
-                        {name || userDisplayName || "—"}
-                      </p>
+                    <div className="min-w-0 flex-1">
+                      <Label htmlFor="profile-full-name" className="text-[11px] font-medium text-neutral-500">Full Name</Label>
+                      {isContractorUser ? (
+                        <p className="text-sm font-bold text-neutral-900 truncate">
+                          {name || userDisplayName || "—"}
+                        </p>
+                      ) : (
+                        <Input
+                          id="profile-full-name"
+                          value={name}
+                          onChange={(e) => setName(e.target.value)}
+                          maxLength={80}
+                          autoComplete="name"
+                          placeholder="Your full name"
+                          className="mt-1 h-10 rounded-xl border-neutral-200 text-sm font-semibold sm:max-w-sm"
+                        />
+                      )}
                     </div>
                   </div>
                 </div>
@@ -793,15 +800,26 @@ const ProfilePage: React.FC = () => {
 
                 {/* Location */}
                 <div className="p-4 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
                     <div className="w-8 h-8 rounded-lg bg-neutral-100 text-neutral-600 flex items-center justify-center shrink-0">
                       <MapPin className="h-4 w-4" />
                     </div>
-                    <div>
+                    <div className="min-w-0 flex-1">
                       <p className="text-[11px] font-medium text-neutral-500">City / Location</p>
-                      <p className="text-sm font-bold text-neutral-900">
-                        {location || "Not specified"}
-                      </p>
+                      {isContractorUser ? (
+                        <p className="text-sm font-bold text-neutral-900">
+                          {location || "Not specified"}
+                        </p>
+                      ) : (
+                        <div className="mt-1 sm:max-w-sm">
+                          <CityAutocomplete
+                            value={location}
+                            onChange={setLocation}
+                            placeholder="Select your city"
+                            inputClassName="h-10 rounded-xl border-neutral-200 text-sm font-semibold"
+                          />
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -821,6 +839,26 @@ const ProfilePage: React.FC = () => {
                   </div>
                 </div>
               </div>
+
+              {isContractorUser ? (
+                <Button
+                  type="button"
+                  onClick={() => setIsEditContractorOpen(true)}
+                  className="h-11 w-full rounded-xl bg-black text-white hover:bg-neutral-800 text-sm font-bold sm:w-auto sm:px-6"
+                >
+                  Edit business profile
+                </Button>
+              ) : (
+                <Button
+                  type="submit"
+                  disabled={isSavingProfile}
+                  className="h-11 w-full rounded-xl bg-black text-white hover:bg-neutral-800 text-sm font-bold sm:w-auto sm:px-6"
+                >
+                  {isSavingProfile ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Save className="h-4 w-4 mr-2" />}
+                  Save changes
+                </Button>
+              )}
+              </form>
             </div>
           )}
 
